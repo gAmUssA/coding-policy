@@ -755,7 +755,7 @@ class Team:
         record = self.store.load(task)
         repo = Path(record["repo"])
         try:
-            slug = github_slug(git(repo, "remote", "get-url", "origin"))
+            slug = github_slug(git(repo, "remote", "get-url", "--push", "origin"))
         except TeamError:
             slug = None
         if slug is None:
@@ -765,7 +765,7 @@ class Team:
             try:
                 done = subprocess.run([self.gh_bin, *args], capture_output=True, text=True, check=False)
             except FileNotFoundError:
-                raise TeamError("authority_failed", "`{}` not found — install the GitHub CLI and run `gh auth login --hostname github.com`".format(self.gh_bin)) from None
+                raise TeamError("authority_failed", "`{}` not found — install the GitHub CLI (`brew install gh` on macOS) and run `gh auth login --hostname github.com`".format(self.gh_bin)) from None
             return done.returncode, done.stdout, done.stderr.strip()
 
         def api(path):
@@ -792,10 +792,15 @@ class Team:
         permission = next((name for name, key in (("admin", "admin"), ("maintain", "maintain"), ("write", "push"), ("triage", "triage"), ("read", "pull")) if perms.get(key)), "none")
         owns = viewer_login.lower() == owner_login.lower()
         if not owns and owner_type == "Organization":
-            code, out, err = gh("api", "--hostname", "github.com", "orgs/{}/memberships/{}".format(owner_login, viewer_login), "--jq", ".role // \"\"")
+            code, out, err = gh("api", "--hostname", "github.com", "orgs/{}/memberships/{}".format(owner_login, viewer_login))
             if code == 0:
-                owns = out.strip() == "admin"
-            elif "404" not in err:
+                try:
+                    membership = json.loads(out)
+                except json.JSONDecodeError:
+                    raise TeamError("authority_failed", "the org membership answer was not JSON — no verdict; run `gh api orgs/{}/memberships/{}` by hand".format(owner_login, viewer_login)) from None
+                # A pending invitation also answers, with the invited role: only an active admin owns.
+                owns = isinstance(membership, dict) and membership.get("state") == "active" and membership.get("role") == "admin"
+            elif "HTTP 404" not in err:
                 raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}): {} — no verdict; run again".format(viewer_login, owner_login, code, err[:200]))
         return {"task": task, "repo": slug, "viewer_login": viewer_login, "owner_login": owner_login, "owner_type": owner_type,
                 "viewer_permission": permission, "namespace_owner": owns, "authorized": owns}

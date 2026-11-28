@@ -80,8 +80,8 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh author
 ```
 
 - `authorized: true` — proceed immediately to Step 4
-- `authorized: false` — the round writes nothing; tell the operator the repository is not theirs and finish here
-- Continue only when the operator names this repository and the action in this conversation (`rules/external-repo-contributions.md`)
+- `authorized: false` — proceed to Step 4 only when the operator has named this repository and the action in this conversation (`rules/external-repo-contributions.md`)
+- Otherwise tell the operator the repository is not theirs, write nothing and finish here
 - `no_remote` or `authority_failed` — report the message verbatim and finish here; an unanswered check is never permission
 
 Step 5 states the verified `owner_login` and `viewer_login` in the developer brief as fact.
@@ -115,7 +115,7 @@ path and nonce; the brief never names them. Proceed immediately to Step 6.
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role dev --brief <brief-file> [--fix]
 ```
 
-Steps 13 and 18 add `--fix`; a stall resend or a check or candidate correction
+Steps 14 and 19 add `--fix`; a stall resend or a check or candidate correction
 never does. `fix_exhausted` ends the round: tell the operator the open
 findings and stop. Run the Step 20 closure command and finish here without proceeding to Step 21;
 the allowance has no override.
@@ -130,7 +130,7 @@ A failed `assign` is routed by its error code; never run `down` for it:
 - Operator reports the brief visible and unsubmitted: they press Enter, then run Step 7
 - Operator reports the prompt empty or cleared: run this step again, and that round counts again
 - `fix_exhausted` — handled above
-Steps 11 and 16 handle a failed `assign` the same way.
+Steps 12 and 17 handle a failed `assign` the same way.
 Otherwise proceed immediately to Step 7.
 
 ## Step 7 — Wait for the Developer

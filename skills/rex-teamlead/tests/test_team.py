@@ -582,7 +582,7 @@ class AuthorityTest(Fixture):
                 "api --hostname github.com user": [0, json.dumps({"login": viewer}), ""],
                 "api --hostname github.com repos/gAmUssA/coding-policy": [0, json.dumps({"owner": {"login": owner, "type": owner_type}, "permissions": perms}), ""]}
         if membership is not None:
-            base["api --hostname github.com orgs/{}/memberships/{} --jq .role // \"\"".format(owner, viewer)] = membership
+            base["api --hostname github.com orgs/{}/memberships/{}".format(owner, viewer)] = membership
         return base
 
     def verdict(self, answers, **kw):
@@ -600,12 +600,16 @@ class AuthorityTest(Fixture):
         self.assertEqual((code, out["authorized"], out["viewer_permission"]), (0, False, "write"))
 
     def test_an_org_admin_owns_the_org_namespace(self):
-        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"push": True}, membership=[0, "admin\n", ""])
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"push": True}, membership=[0, json.dumps({"role": "admin", "state": "active"}), ""])
         code, out, _ = self.verdict(answers)
         self.assertEqual((code, out["authorized"], out["owner_type"]), (0, True, "Organization"))
 
+    def test_a_pending_admin_invitation_is_not_ownership(self):
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[0, json.dumps({"role": "admin", "state": "pending"}), ""])
+        self.assertEqual(self.verdict(answers)[1]["authorized"], False)
+
     def test_an_org_member_who_is_not_an_admin_is_not_authorized(self):
-        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"push": True}, membership=[0, "member\n", ""])
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"push": True}, membership=[0, json.dumps({"role": "member", "state": "active"}), ""])
         self.assertEqual(self.verdict(answers)[1]["authorized"], False)
 
     def test_a_404_from_the_membership_lookup_is_a_non_member_not_a_failure(self):
@@ -645,6 +649,16 @@ class AuthorityTest(Fixture):
     def test_a_repo_whose_origin_is_not_github_stays_read_only(self):
         code, _, err = self.verdict(self.answers(), remote="https://gitlab.com/o/r.git")
         self.assertEqual((code, err["error"]["code"]), (1, "no_remote"))
+
+    def test_a_404_that_is_not_gh_http_status_is_no_verdict(self):
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[1, "", "gh: proxy error request id 4041"])
+        self.assertEqual(self.verdict(answers)[2]["error"]["code"], "authority_failed")
+
+    def test_the_push_url_decides_which_repo_is_checked(self):
+        self.gh(self.answers(), remote="https://github.com/gAmUssA/coding-policy.git")
+        git("remote", "set-url", "--push", "origin", "https://github.com/gAmUssA/fork.git", cwd=self.repo)
+        err = self.cli(FakeRex(), "authority", "--task", "t1")[2]
+        self.assertIn("repos/gAmUssA/fork", err["error"]["message"])
 
     def test_ssh_and_https_origins_name_the_same_repo(self):
         for url in ("git@github.com:gAmUssA/coding-policy.git", "https://github.com/gAmUssA/coding-policy", "ssh://git@github.com/gAmUssA/coding-policy.git"):
