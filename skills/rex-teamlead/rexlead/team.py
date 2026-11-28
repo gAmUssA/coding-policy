@@ -537,7 +537,7 @@ class Team:
     def assign(self, task, role, brief, fix=False):
         record = self.store.load(task)
         worker = self._worker(record, role)
-        self._settle_pending(record, worker)
+        self._settle_pending(record, role, worker)
         rounds = sum(1 for d in worker["dispatches"] if d.get("fix"))
         if fix and not worker.get("branch"):
             raise UsageError("{} is a read-only worker; only a writer has fix rounds".format(role))
@@ -573,11 +573,13 @@ class Team:
             # The brief sits in the worker's prompt: the dispatch stays recorded and counted.
             dispatch["pending"] = True
             self.store.save(record)
-            raise TeamError("not_submitted", "the brief for {} is pasted but Enter failed ({}) — press Enter in tab {}-{}, then `team wait`; do not assign again".format(role, exc.message, task, role)) from None
+            if exc.timed_out:
+                raise TeamError("not_submitted", "`rex` did not answer the Enter for the brief for {}, so whether it was submitted is unknown — tell the operator to look at tab {}-{}; do not assign again until they have".format(role, task, role)) from None
+            raise TeamError("not_submitted", "the brief for {} is pasted but Enter was refused ({}) — press Enter in tab {}-{}, then `team wait`; do not assign again".format(role, exc.message, task, role)) from None
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
 
-    def _settle_pending(self, record, worker):
+    def _settle_pending(self, record, role, worker):
         """Resolve a dispatch left `pending` by `not_submitted`: replace it if the worker never
         reacted to it, keep it (and its fix round) if the worker's status moved after it was sent."""
         if not worker["dispatches"] or not worker["dispatches"][-1].get("pending"):
@@ -585,7 +587,10 @@ class Team:
         last = worker["dispatches"][-1]
         sent = parse_time(last["sent_at"])
         changed = parse_time((self.rex.status(record["session"], worker["block"]) or {}).get("updated_at"))
-        if changed is None or sent is None or changed < sent:
+        if changed is None or sent is None:
+            # No usable status is no evidence either way: history is never rewritten on it.
+            raise TeamError("status_unknown", "{} has an unconfirmed brief and Rex gave no usable status for it — look at tab {}-{}, then run `team wait` or `team assign` again".format(role, record["task"], role))
+        if changed < sent:
             worker["dispatches"].pop()
         else:
             del last["pending"]

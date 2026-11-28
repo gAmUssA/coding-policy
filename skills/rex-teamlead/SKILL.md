@@ -128,7 +128,8 @@ limit than that budget.
 - Never commit a stalled worker's changes yourself
 - `unknown_base` — nothing is established about the checkout; relay `stall.reason` when present
 - Tell the operator which tab
-- Stop and continue only on the operator's instruction
+- Stop
+- Continue only on the operator's instruction
 - `state: error` — the agent itself failed; tell the operator which tab
 - Once the operator reports it recovered, route on `stall.kind` as above
 - `state: timeout` — the worker is still working

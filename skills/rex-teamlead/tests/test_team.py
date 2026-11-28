@@ -95,7 +95,7 @@ class Stream:
 class FakeRex:
     """The `rex` CLI: sessions, blocks with a current status, and recorded writes."""
 
-    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False, fail_paste: bool | str = False, fail_keys=False):
+    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False, fail_paste: bool | str = False, fail_keys: bool | str = False):
         self.statuses = dict(statuses or {})
         self.fail_run = fail_run
         self.fail_label = fail_label
@@ -148,6 +148,8 @@ class FakeRex:
             raise subprocess.TimeoutExpired(argv, 1)
         if verb == "api" and self.fail_paste:
             return Done(1, "", "Error: paste refused")
+        if verb == "send-key" and self.fail_keys == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1)
         if verb == "send-key" and self.fail_keys:
             return Done(1, "", "Error: key refused")
         if verb == "api":
@@ -535,6 +537,26 @@ class FixAllowanceTest(Fixture):
     def test_a_pending_fix_round_the_worker_started_is_kept_and_counted(self):
         rounds, dispatches = self.retried_after_timeout(status("done", at=AFTER))
         self.assertEqual((rounds, len(dispatches)), (2, 2))
+
+    def test_an_enter_rex_never_answered_leaves_submission_unknown_and_never_says_to_press_it(self):
+        fake = FakeRex(fail_keys="timeout")
+        block = self.spawned(fake)["block"]
+        fake.statuses[block] = status("done", at=BEFORE)
+        code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        self.assertEqual((code, err["error"]["code"], "unknown" in err["error"]["message"], "press Enter" in err["error"]["message"]), (1, "not_submitted", True, False))
+        self.assertEqual(len(self.state()["workers"]["dev"]["dispatches"]), 1)
+
+    def test_a_pending_dispatch_is_kept_when_rex_gives_no_status(self):
+        fake = FakeRex(fail_paste="timeout")
+        block = self.spawned(fake)["block"]
+        fake.statuses[block] = status("done", at=BEFORE)
+        args = ("assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        self.cli(fake, *args)
+        before = self.state()["workers"]["dev"]["dispatches"]
+        fake.fail_paste = False
+        del fake.statuses[block]
+        code, _, err = self.cli(fake, *args)
+        self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["dispatches"]), (1, "status_unknown", before))
 
     def test_a_fix_round_pasted_but_not_submitted_stays_counted_and_says_what_to_do(self):
         code, error, dispatches = self.failed_delivery(fail_keys=True)
