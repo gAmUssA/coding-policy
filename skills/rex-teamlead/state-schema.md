@@ -31,7 +31,7 @@ Worker:
 | `worktree` | string | Absolute worktree path |
 | `branch` | string or null, optional | `team/<task>-<role>` for a writer; absent or null for a read-only checkout |
 | `commit` | string | Commit the worktree started at |
-| `dispatches` | array | Each `assign`: `{nonce, report, sent_at, head, fix}`; the last is current. `head` is the worktree's `HEAD` at `assign` and `fix` is `true` on a counted fix round (absent otherwise); both added in `schema_version` 3, absent on a dispatch made before it |
+| `dispatches` | array | Each `assign`: `{nonce, report, sent_at, head, fix, pending}`; the last is current. `head` is the worktree's `HEAD` at `assign` and `fix` is `true` on a counted fix round and `pending` is `true` after `not_submitted` (absent otherwise); both added in `schema_version` 3, absent on a dispatch made before it |
 | `check` | object or null, optional | The latest `check` of a writer: `{candidate, verdict, checked_at}`; absent or null means none ran. Added in `schema_version` 2 |
 
 `check.candidate` is the commit the runs tested, `check.verdict` is `pass`,
@@ -107,5 +107,5 @@ A writer's fix rounds are the dispatches `assign --fix` marked (`fix: true`);
 the first assignment, stall resends and correction briefs for a failed check or
 a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
 `FIX_ALLOWANCE` were sent; `status`
-shows `fix_rounds` and `fix_allowance`. An `assign` whose paste failed removes its dispatch again, so an unsent round is never counted; one whose Enter failed, or whose paste got no answer from Rex, keeps it, answers `not_submitted`, and leaves the lead to look at the tab. `down` of a writer forgets its
+shows `fix_rounds` and `fix_allowance`. An `assign` whose paste failed removes its dispatch again, so an unsent round is never counted; one whose Enter failed, or whose paste got no answer from Rex, keeps it, answers `not_submitted`, and leaves the lead to look at the tab and marks the dispatch `pending`. The next `assign` replaces a `pending` dispatch the worker never reacted to (its status is older than `sent_at`) and keeps one it did, so a retried fix round is counted once. `down` of a writer forgets its
 dispatches, so the lead never downs the developer mid-loop.

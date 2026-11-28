@@ -180,10 +180,10 @@ def invalid(record, version=SCHEMA_VERSION):
                 return "worker {} has a dispatch without nonce, report and sent_at".format(role)
             if not utc_stamp(dispatch["sent_at"]):
                 return "worker {} has a dispatch whose sent_at is not an ISO-8601 UTC timestamp".format(role)
-            if ("head" in dispatch or "fix" in dispatch) and version < 3:
+            if ("head" in dispatch or "fix" in dispatch or "pending" in dispatch) and version < 3:
                 return "worker {} has a dispatch whose head or fix predates schema_version 3".format(role)
-            if "fix" in dispatch and dispatch["fix"] is not True:
-                return "worker {} has a dispatch whose fix is not true".format(role)
+            if any(name in dispatch and dispatch[name] is not True for name in ("fix", "pending")):
+                return "worker {} has a dispatch whose fix or pending is not true".format(role)
             if "head" in dispatch and not isinstance(dispatch["head"], str):
                 return "worker {} has a dispatch whose head is not a string".format(role)
         check = worker.get("check")
@@ -537,6 +537,7 @@ class Team:
     def assign(self, task, role, brief, fix=False):
         record = self.store.load(task)
         worker = self._worker(record, role)
+        self._settle_pending(record, worker)
         rounds = sum(1 for d in worker["dispatches"] if d.get("fix"))
         if fix and not worker.get("branch"):
             raise UsageError("{} is a read-only worker; only a writer has fix rounds".format(role))
@@ -559,6 +560,8 @@ class Team:
         except RexError as exc:
             if exc.timed_out:
                 # No answer: the brief may sit in the worker's prompt, so the dispatch stays recorded.
+                dispatch["pending"] = True
+                self.store.save(record)
                 raise TeamError("not_submitted", "`rex` did not answer the paste of the brief for {} — look at tab {}-{}: if the brief is there press Enter and `team wait`; if the prompt is empty, run `team assign` again (the earlier attempt stays recorded)".format(role, task, role)) from None
             # Refused: nothing reached the worker, so the dispatch must not count as sent.
             worker["dispatches"].pop()
@@ -568,9 +571,25 @@ class Team:
             self.rex.keys(record["session"], worker["block"], "enter")
         except RexError as exc:
             # The brief sits in the worker's prompt: the dispatch stays recorded and counted.
+            dispatch["pending"] = True
+            self.store.save(record)
             raise TeamError("not_submitted", "the brief for {} is pasted but Enter failed ({}) — press Enter in tab {}-{}, then `team wait`; do not assign again".format(role, exc.message, task, role)) from None
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
+
+    def _settle_pending(self, record, worker):
+        """Resolve a dispatch left `pending` by `not_submitted`: replace it if the worker never
+        reacted to it, keep it (and its fix round) if the worker's status moved after it was sent."""
+        if not worker["dispatches"] or not worker["dispatches"][-1].get("pending"):
+            return
+        last = worker["dispatches"][-1]
+        sent = parse_time(last["sent_at"])
+        changed = parse_time((self.rex.status(record["session"], worker["block"]) or {}).get("updated_at"))
+        if changed is None or sent is None or changed < sent:
+            worker["dispatches"].pop()
+        else:
+            del last["pending"]
+        self.store.save(record)
 
     def wait(self, task, role, timeout=DEFAULT_WAIT_TIMEOUT_SEC):
         record = self.store.load(task)

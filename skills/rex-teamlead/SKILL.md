@@ -29,7 +29,7 @@ skills/rex-teamlead/state-schema.md
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `tab_label` | Creates or reuses the task's Rex session and state record |
 | `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `tab_label` | Creates or adopts a worktree, opens the worker's tab |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent |
-| `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
+| `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
 | `check` | `--task`, `--role`, `--candidate`, one or more `--run`, optional `--timeout` | `candidate`, `verdict`, `runs[]`: `command`, `exit`, `verdict`, `reason`, `seconds`; `tab_label` | Runs each command in the writer's worktree, keeps none of its output, kills what is left in its process group (a process that left the group with `setsid` survives), records the check; exit 1 `check_mismatch`, `check_unsupported` or `check_dirty` before any run; exit 1 `check_interrupted` if interrupted, including during a run |
 | `verdict` | `--task`, `--role`, `--candidate` | `reviewed`, `verdict`, `report` | None; exit 1 `review_mismatch`, `no_verdict`, `not_delivered`, or `candidate_mismatch` once the developer's branch moved |
@@ -126,8 +126,9 @@ limit than that budget.
 - `no_work` — the dispatch produced nothing; send the same brief once more through Step 5
 - `partial_work`, `committed` or `diverged` — the worker's output is unreviewed; send one correction brief through Step 5 that names `stall.dirty` and `stall.ahead`
 - Never commit a stalled worker's changes yourself
-- `unknown_base` — nothing is established about the checkout; tell the operator which tab and stop
-- Continue only on the operator's instruction
+- `unknown_base` — nothing is established about the checkout; relay `stall.reason` when present
+- Tell the operator which tab
+- Stop and continue only on the operator's instruction
 - `state: error` — the agent itself failed; tell the operator which tab
 - Once the operator reports it recovered, route on `stall.kind` as above
 - `state: timeout` — the worker is still working

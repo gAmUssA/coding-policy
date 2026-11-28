@@ -95,7 +95,7 @@ class Stream:
 class FakeRex:
     """The `rex` CLI: sessions, blocks with a current status, and recorded writes."""
 
-    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False, fail_paste=False, fail_keys=False):
+    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False, fail_paste: bool | str = False, fail_keys=False):
         self.statuses = dict(statuses or {})
         self.fail_run = fail_run
         self.fail_label = fail_label
@@ -516,6 +516,25 @@ class FixAllowanceTest(Fixture):
     def test_a_fix_round_whose_paste_got_no_answer_stays_counted(self):
         code, error, dispatches = self.failed_delivery(fail_paste="timeout")
         self.assertEqual((code, error, len(dispatches)), (1, "not_submitted", 1))
+
+    def retried_after_timeout(self, status_after):
+        fake = FakeRex(fail_paste="timeout")
+        block = self.spawned(fake)["block"]
+        fake.statuses[block] = status("done", at=BEFORE)
+        args = ("assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        self.assertEqual(self.cli(fake, *args)[2]["error"]["code"], "not_submitted")
+        fake.fail_paste = False
+        fake.statuses[block] = status_after
+        self.assertEqual(self.cli(fake, *args)[0], 0)
+        return self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_rounds"], self.state()["workers"]["dev"]["dispatches"]
+
+    def test_a_fix_round_retried_after_an_unanswered_paste_is_counted_once(self):
+        rounds, dispatches = self.retried_after_timeout(status("idle", at=BEFORE))
+        self.assertEqual((rounds, len(dispatches), "pending" in dispatches[0]), (1, 1, False))
+
+    def test_a_pending_fix_round_the_worker_started_is_kept_and_counted(self):
+        rounds, dispatches = self.retried_after_timeout(status("done", at=AFTER))
+        self.assertEqual((rounds, len(dispatches)), (2, 2))
 
     def test_a_fix_round_pasted_but_not_submitted_stays_counted_and_says_what_to_do(self):
         code, error, dispatches = self.failed_delivery(fail_keys=True)
