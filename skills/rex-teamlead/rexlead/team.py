@@ -556,8 +556,11 @@ class Team:
         self.store.save(record)
         try:
             self.rex.paste(record["session"], worker["block"], text)
-        except RexError:
-            # Nothing reached the worker, so the dispatch must not count as sent.
+        except RexError as exc:
+            if exc.timed_out:
+                # No answer: the brief may sit in the worker's prompt, so the dispatch stays recorded.
+                raise TeamError("not_submitted", "`rex` did not answer the paste of the brief for {} — look at tab {}-{}: if the brief is there press Enter and `team wait`; if the prompt is empty, `team down --task {} --role {}` and spawn again".format(role, task, role, task, role)) from None
+            # Refused: nothing reached the worker, so the dispatch must not count as sent.
             worker["dispatches"].pop()
             self.store.save(record)
             raise

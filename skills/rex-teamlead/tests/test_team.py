@@ -144,6 +144,8 @@ class FakeRex:
             block = argv[5].split("([[", 1)[1].split("]]", 1)[0].strip('"')
             record = self.statuses.get(block)
             return Done(0, json.dumps({"records": [record] if record else {}}))
+        if verb == "api" and self.fail_paste == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1)
         if verb == "api" and self.fail_paste:
             return Done(1, "", "Error: paste refused")
         if verb == "send-key" and self.fail_keys:
@@ -509,6 +511,10 @@ class FixAllowanceTest(Fixture):
     def test_a_fix_round_whose_paste_failed_is_not_counted(self):
         code, error, dispatches = self.failed_delivery(fail_paste=True)
         self.assertEqual((code, error, dispatches), (1, "rex_failed", []))
+
+    def test_a_fix_round_whose_paste_got_no_answer_stays_counted(self):
+        code, error, dispatches = self.failed_delivery(fail_paste="timeout")
+        self.assertEqual((code, error, len(dispatches)), (1, "not_submitted", 1))
 
     def test_a_fix_round_pasted_but_not_submitted_stays_counted_and_says_what_to_do(self):
         code, error, dispatches = self.failed_delivery(fail_keys=True)

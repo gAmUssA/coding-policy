@@ -107,5 +107,5 @@ A writer's fix rounds are the dispatches `assign --fix` marked (`fix: true`);
 the first assignment, stall resends and correction briefs for a failed check or
 a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
 `FIX_ALLOWANCE` were sent; `status`
-shows `fix_rounds` and `fix_allowance`. An `assign` whose paste failed removes its dispatch again, so an unsent round is never counted; one whose Enter failed keeps it, answers `not_submitted`, and leaves the lead to press Enter in the tab. `down` of a writer forgets its
+shows `fix_rounds` and `fix_allowance`. An `assign` whose paste failed removes its dispatch again, so an unsent round is never counted; one whose Enter failed, or whose paste got no answer from Rex, keeps it, answers `not_submitted`, and leaves the lead to look at the tab. `down` of a writer forgets its
 dispatches, so the lead never downs the developer mid-loop.

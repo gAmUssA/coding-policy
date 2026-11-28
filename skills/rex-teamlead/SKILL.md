@@ -100,9 +100,10 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign
 
 Steps 13 and 18 add `--fix`; a stall resend or a check or candidate correction
 never does. `fix_exhausted` ends the round: tell the operator the open
-findings and stop. Run Step 19 to close the round; the allowance has no override.
-`not_submitted` means the brief is pasted but Enter failed: press Enter in the
-named tab and run Step 6, never assign again.
+findings and stop. Run the Step 19 closure command and finish here without proceeding to Step 20;
+the allowance has no override.
+`not_submitted` means the brief may sit in the worker's prompt: follow its
+message, then run Step 6, never assign again.
 Otherwise proceed immediately to Step 6.
 
 ## Step 6 — Wait for the Developer
