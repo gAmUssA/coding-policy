@@ -559,7 +559,7 @@ class Team:
         except RexError as exc:
             if exc.timed_out:
                 # No answer: the brief may sit in the worker's prompt, so the dispatch stays recorded.
-                raise TeamError("not_submitted", "`rex` did not answer the paste of the brief for {} — look at tab {}-{}: if the brief is there press Enter and `team wait`; if the prompt is empty, `team down --task {} --role {}` and spawn again".format(role, task, role, task, role)) from None
+                raise TeamError("not_submitted", "`rex` did not answer the paste of the brief for {} — look at tab {}-{}: if the brief is there press Enter and `team wait`; if the prompt is empty, run `team assign` again (the earlier attempt stays recorded)".format(role, task, role)) from None
             # Refused: nothing reached the worker, so the dispatch must not count as sent.
             worker["dispatches"].pop()
             self.store.save(record)

@@ -428,7 +428,8 @@ class StallTest(Fixture):
             git("checkout", "-q", "-", cwd=w)
             (w / "lib.py").write_text("main\n")
             git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "main", cwd=w)
-            subprocess.run(["git", "merge", "side"], cwd=w, capture_output=True, check=False)
+            merged = subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "merge", "side"], cwd=w, capture_output=True, text=True, check=False)
+            assert merged.returncode == 1, merged.stderr  # a conflict leaves the merge in progress
         out = self.stalled(start_merge)
         self.assertIn("MERGE_HEAD", out["stall"]["dirty"])
         self.assertEqual(out["stall"]["kind"], "partial_work")

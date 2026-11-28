@@ -102,8 +102,10 @@ Steps 13 and 18 add `--fix`; a stall resend or a check or candidate correction
 never does. `fix_exhausted` ends the round: tell the operator the open
 findings and stop. Run the Step 19 closure command and finish here without proceeding to Step 20;
 the allowance has no override.
-`not_submitted` means the brief may sit in the worker's prompt: follow its
-message, then run Step 6, never assign again.
+`not_submitted` means the brief may sit in the worker's prompt. Look at the
+tab. If the brief is there, press Enter and run Step 6. If the prompt is empty,
+run Step 5 again: the dispatch stays recorded, so the fix history is kept and
+the next brief is numbered after it. Never run `down` for this.
 Otherwise proceed immediately to Step 6.
 
 ## Step 6 — Wait for the Developer
