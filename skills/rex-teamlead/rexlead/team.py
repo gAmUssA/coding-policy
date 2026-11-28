@@ -757,7 +757,8 @@ class Team:
         record = self.store.load(task)
         repo = Path(record["repo"])
         remote = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", "origin"], capture_output=True, text=True, check=False)
-        if remote.returncode != 0 and "No such remote" not in remote.stderr:
+        # Git exits 2 for a remote that does not exist; its message is localized, so only the code is read.
+        if remote.returncode not in (0, 2):
             raise TeamError("git_failed", "`git remote get-url` failed in {} (exit {}) — run it by hand to read its message, check the repository path, permissions and Git configuration, then retry".format(repo, remote.returncode))
         slug = github_slug(remote.stdout) if remote.returncode == 0 else None
         if slug is None:
