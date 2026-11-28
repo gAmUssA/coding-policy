@@ -95,10 +95,14 @@ path and nonce; the brief never names them. Proceed immediately to Step 5.
 ## Step 5 — Dispatch the Developer
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role dev --brief <brief-file>
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role dev --brief <brief-file> [--fix]
 ```
 
-Proceed immediately to Step 6.
+Steps 13 and 18 add `--fix`; a stall resend or a check or candidate correction
+never does. `fix_exhausted` ends the round: tell the operator the open
+findings and stop. Resume only on their instruction: run Step 19 to close, or
+send the correction they authorize through this step.
+Otherwise proceed immediately to Step 6.
 
 ## Step 6 — Wait for the Developer
 
@@ -118,7 +122,8 @@ limit than that budget.
 - `no_work` — the dispatch produced nothing; send the same brief once more through Step 5
 - `partial_work`, `committed` or `diverged` — the worker's output is unreviewed; send one correction brief through Step 5 that names `stall.dirty` and `stall.ahead`
 - Never commit a stalled worker's changes yourself
-- `unknown_base` — nothing is established about the checkout; tell the operator which tab
+- `unknown_base` — nothing is established about the checkout; tell the operator which tab and stop
+- Continue only on the operator's instruction
 - `state: error` — the agent itself failed; tell the operator which tab
 - Once the operator reports it recovered, route on `stall.kind` as above
 - `state: timeout` — the worker is still working

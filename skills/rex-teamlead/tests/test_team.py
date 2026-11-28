@@ -468,21 +468,21 @@ class FixAllowanceTest(Fixture):
                 return err
         return None
 
-    def test_the_allowed_fix_rounds_are_sent(self):
+    def test_five_fix_rounds_are_sent(self):
         fake = FakeRex()
-        self.assertIsNone(self.dispatches(fake, teammod.FIX_ALLOWANCE))
+        self.assertIsNone(self.dispatches(fake, 5))
         dev = self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]
-        self.assertEqual((dev["fix_rounds"], dev["fix_allowance"]), (teammod.FIX_ALLOWANCE, teammod.FIX_ALLOWANCE))
+        self.assertEqual((dev["fix_rounds"], dev["fix_allowance"]), (5, 5))
 
     def test_a_fix_round_past_the_allowance_is_refused(self):
-        err = self.dispatches(FakeRex(), 1 + teammod.FIX_ALLOWANCE)
+        err = self.dispatches(FakeRex(), 6)
         self.assertIsNotNone(err)
         assert err is not None  # narrows the Optional for pyright; the line above fails the test first
         self.assertEqual(err["error"]["code"], "fix_exhausted")
 
     def test_assignments_that_are_not_fix_rounds_never_spend_the_allowance(self):
         fake = FakeRex()
-        self.assertIsNone(self.dispatches(fake, 2 + teammod.FIX_ALLOWANCE, fix=False))
+        self.assertIsNone(self.dispatches(fake, 7, fix=False))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_rounds"], 0)
 
     def test_a_reviewer_cannot_be_assigned_a_fix_round(self):
@@ -497,7 +497,7 @@ class FixAllowanceTest(Fixture):
         fake = FakeRex()
         tip = self.spawned(fake)["commit"]
         block = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", tip, "--read-only")[1]["block"]
-        for _ in range(teammod.FIX_ALLOWANCE + 2):
+        for _ in range(7):
             fake.statuses[block] = status("done", at=BEFORE)
             self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "review", "--brief", str(self.brief))[0], 0)
 
