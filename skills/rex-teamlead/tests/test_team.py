@@ -667,6 +667,19 @@ class AuthorityTest(Fixture):
         code, _, err = self.cli(FakeRex(), "authority", "--task", "t1")
         self.assertEqual((code, err["error"]["code"]), (1, "git_failed"))
 
+    def test_no_gh_or_git_diagnostic_is_ever_echoed_into_the_error(self):
+        secret = "ghp_SECRET123 https://user:hunter2@github.com"
+        cases = []
+        a = self.answers(); a["auth status --hostname github.com"] = [1, "", secret]; cases.append(a)
+        a = self.answers(); a["api --hostname github.com user"] = [1, "", secret]; cases.append(a)
+        a = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[1, "", secret]); cases.append(a)
+        for answers in cases:
+            self.setUp()
+            err = self.verdict(answers)[2]
+            self.assertEqual(err["error"]["code"], "authority_failed")
+            self.assertNotIn("hunter2", err["error"]["message"])
+            self.assertNotIn("ghp_SECRET123", err["error"]["message"])
+
     def test_a_404_that_is_not_gh_http_status_is_no_verdict(self):
         answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[1, "", "gh: proxy error request id 4041"])
         self.assertEqual(self.verdict(answers)[2]["error"]["code"], "authority_failed")

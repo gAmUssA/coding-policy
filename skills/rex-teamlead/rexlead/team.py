@@ -758,7 +758,7 @@ class Team:
         repo = Path(record["repo"])
         remote = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", "origin"], capture_output=True, text=True, check=False)
         if remote.returncode != 0 and "No such remote" not in remote.stderr:
-            raise TeamError("git_failed", "`git remote get-url` failed in {}: {} — check the repository path, permissions and Git configuration, then retry".format(repo, remote.stderr.strip()[:200]))
+            raise TeamError("git_failed", "`git remote get-url` failed in {} (exit {}) — run it by hand to read its message, check the repository path, permissions and Git configuration, then retry".format(repo, remote.returncode))
         slug = github_slug(remote.stdout) if remote.returncode == 0 else None
         if slug is None:
             raise TeamError("no_remote", "{} has no github.com `origin` remote, so ownership cannot be checked — the round stays read-only until the operator names the repo and grants per-action permission (rules/external-repo-contributions.md)".format(repo))
@@ -775,7 +775,7 @@ class Team:
         def api(path):
             code, out, err = gh("api", "--hostname", "github.com", path)
             if code != 0:
-                raise TeamError("authority_failed", "`gh api {}` failed (exit {}): {} — no verdict; check `gh auth status --hostname github.com` and the network, then run again".format(path, code, err[:200]))
+                raise TeamError("authority_failed", "`gh api {}` failed (exit {}) — no verdict; run it by hand to read its message, check `gh auth status --hostname github.com` and the network, then run again".format(path, code))
             try:
                 return json.loads(out)
             except json.JSONDecodeError:
@@ -783,7 +783,7 @@ class Team:
 
         code, _, err = gh("auth", "status", "--hostname", "github.com")
         if code != 0:
-            raise TeamError("authority_failed", "not logged in to GitHub ({}) — run `gh auth login --hostname github.com`, then run again".format(err[:200]))
+            raise TeamError("authority_failed", "`gh auth status` failed (exit {}) — run `gh auth login --hostname github.com`, then run again".format(code))
         viewer, info = api("user"), api("repos/" + slug)
         viewer_login = viewer.get("login") if isinstance(viewer, dict) else None
         owner = info.get("owner") if isinstance(info, dict) else None
@@ -805,7 +805,7 @@ class Team:
                 # A pending invitation also answers, with the invited role: only an active admin owns.
                 owns = isinstance(membership, dict) and membership.get("state") == "active" and membership.get("role") == "admin"
             elif "HTTP 404" not in err:
-                raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}): {} — no verdict; run again".format(viewer_login, owner_login, code, err[:200]))
+                raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}) — no verdict; run `gh api orgs/{}/memberships/{}` by hand to read its message, then run again".format(viewer_login, owner_login, code, owner_login, viewer_login))
         return {"task": task, "repo": slug, "viewer_login": viewer_login, "owner_login": owner_login, "owner_type": owner_type,
                 "viewer_permission": permission, "namespace_owner": owns, "authorized": owns}
 
