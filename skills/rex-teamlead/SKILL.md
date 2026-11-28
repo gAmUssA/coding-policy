@@ -104,8 +104,8 @@ findings and stop. Run the Step 19 closure command and finish here without proce
 the allowance has no override.
 `not_submitted` means the brief may sit in the worker's prompt. Look at the
 tab. If the brief is there, press Enter and run Step 6. If the prompt is empty,
-run Step 5 again: the dispatch stays recorded, so the fix history is kept and
-the next brief is numbered after it. Never run `down` for this.
+run Step 5 again: `assign` replaces the unanswered attempt and counts a fix
+round once, so the history is kept. Never run `down` for this.
 Otherwise proceed immediately to Step 6.
 
 ## Step 6 — Wait for the Developer
