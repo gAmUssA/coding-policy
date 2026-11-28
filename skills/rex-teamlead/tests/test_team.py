@@ -95,12 +95,14 @@ class Stream:
 class FakeRex:
     """The `rex` CLI: sessions, blocks with a current status, and recorded writes."""
 
-    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False):
+    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False, fail_paste=False, fail_keys=False):
         self.statuses = dict(statuses or {})
         self.fail_run = fail_run
         self.fail_label = fail_label
         self.bad_ls = bad_ls
         self.bad_blocks = bad_blocks
+        self.fail_paste = fail_paste
+        self.fail_keys = fail_keys
         self.tab_labels = {}
         self.new_session_id = new_session
         self.queued = list(events)
@@ -142,6 +144,10 @@ class FakeRex:
             block = argv[5].split("([[", 1)[1].split("]]", 1)[0].strip('"')
             record = self.statuses.get(block)
             return Done(0, json.dumps({"records": [record] if record else {}}))
+        if verb == "api" and self.fail_paste:
+            return Done(1, "", "Error: paste refused")
+        if verb == "send-key" and self.fail_keys:
+            return Done(1, "", "Error: key refused")
         if verb == "api":
             payload = json.loads(argv[4])
             self.writes.append(("paste", payload["block_id"], payload["event"]["payload"]["text"]))
@@ -431,6 +437,14 @@ class StallTest(Fixture):
             git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "work", cwd=w)
         self.assertEqual(self.stalled(commit)["stall"], {"kind": "committed", "ahead": 1, "dirty": []})
 
+    def test_a_checkout_git_cannot_compare_establishes_nothing_and_wait_still_answers(self):
+        def orphan(w):
+            git("checkout", "-q", "--orphan", "lost", cwd=w)
+            git("rm", "-rfq", ".", cwd=w)
+        out = self.stalled(orphan)
+        self.assertEqual((out["state"], out["delivered"], out["stall"]["kind"]), ("done", False, "unknown_base"))
+        self.assertIn("reason", out["stall"])
+
     def test_a_dispatch_without_a_head_establishes_nothing(self):
         def forget_head(w):
             record = self.state()
@@ -484,6 +498,21 @@ class FixAllowanceTest(Fixture):
         fake = FakeRex()
         self.assertIsNone(self.dispatches(fake, 7, fix=False))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_rounds"], 0)
+
+    def refused_delivery(self, **failure):
+        fake = FakeRex(**failure)
+        block = self.spawned(fake)["block"]
+        fake.statuses[block] = status("done", at=BEFORE)
+        code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        self.assertEqual((code, err["error"]["code"]), (1, "rex_failed"))
+        self.assertEqual(self.state()["workers"]["dev"]["dispatches"], [])
+        return fake, block
+
+    def test_a_fix_round_whose_paste_failed_is_not_counted(self):
+        self.refused_delivery(fail_paste=True)
+
+    def test_a_fix_round_whose_enter_failed_is_not_counted(self):
+        self.refused_delivery(fail_keys=True)
 
     def test_a_reviewer_cannot_be_assigned_a_fix_round(self):
         fake = FakeRex()

@@ -101,11 +101,11 @@ precedence, comes from the worker's checkout against the dispatch's `head`:
 | `committed` | a clean tree with `ahead` commits past `head`, `head` still an ancestor | finished work whose report did not arrive |
 | `diverged` | a clean tree whose `HEAD` no longer descends from `head` (reset, rebase) | changed work; never retried as `no_work` |
 | `no_work` | a clean tree and no commit past `head` | the dispatch produced nothing; retryable |
-| `unknown_base` | the dispatch has no `head` | nothing is established |
+| `unknown_base` | the dispatch has no `head`, or git could not compare the checkout (then `reason` names the failure) | nothing is established |
 
 A writer's fix rounds are the dispatches `assign --fix` marked (`fix: true`);
 the first assignment, stall resends and correction briefs for a failed check or
 a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
 `FIX_ALLOWANCE` were sent; `status`
-shows `fix_rounds` and `fix_allowance`. `down` of a writer forgets its
+shows `fix_rounds` and `fix_allowance`. An `assign` whose paste or Enter failed removes its dispatch again, so an unsent round is never counted. `down` of a writer forgets its
 dispatches, so the lead never downs the developer mid-loop.

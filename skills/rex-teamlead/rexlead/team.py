@@ -203,7 +203,14 @@ def classify_stall(worktree, head):
     (commits past `head`), which outranks `no_work`; without `head` nothing is established."""
     if head is None:
         return {"kind": "unknown_base", "ahead": None, "dirty": []}
-    root = Path(worktree)
+    try:
+        return _classify_stall(Path(worktree), head)
+    except TeamError as exc:
+        # A checkout git cannot compare reaches no verdict, so it establishes nothing.
+        return {"kind": "unknown_base", "ahead": None, "dirty": [], "reason": exc.message}
+
+
+def _classify_stall(root, head):
     # Raw bytes: the porcelain's first column is a space for an unstaged change.
     dirty = git_bytes(root, "status", "--porcelain", "--untracked-files=all").decode(errors="replace").splitlines()
     markers = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
@@ -211,7 +218,10 @@ def classify_stall(worktree, head):
     ongoing = [name for name, path in zip(markers, paths) if (root / path).exists()]
     ahead = int(git(root, "rev-list", "--count", head + "..HEAD"))
     # A branch the worker moved off the dispatch's head (reset, rebase) is changed work, whatever `ahead` says.
-    descends = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"], capture_output=True, check=False).returncode == 0
+    ancestry = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"], capture_output=True, check=False).returncode
+    if ancestry not in (0, 1):
+        raise TeamError("git_failed", "`git merge-base` failed in {} (exit {}) — check the worktree and its object store".format(root, ancestry))
+    descends = ancestry == 0
     kind = "partial_work" if dirty or ongoing else "committed" if ahead and descends else "diverged" if not descends else "no_work"
     return {"kind": kind, "ahead": ahead, "dirty": dirty[:5] + ongoing}
 
@@ -544,8 +554,14 @@ class Team:
             dispatch["fix"] = True
         worker["dispatches"].append(dispatch)
         self.store.save(record)
-        self.rex.paste(record["session"], worker["block"], text)
-        self.rex.keys(record["session"], worker["block"], "enter")
+        try:
+            self.rex.paste(record["session"], worker["block"], text)
+            self.rex.keys(record["session"], worker["block"], "enter")
+        except RexError:
+            # Nothing reached the worker, so the dispatch must not count as sent.
+            worker["dispatches"].pop()
+            self.store.save(record)
+            raise
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
 
