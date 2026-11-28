@@ -517,14 +517,14 @@ class FixAllowanceTest(Fixture):
 
     def test_a_fix_round_whose_paste_got_no_answer_stays_counted(self):
         code, error, dispatches = self.failed_delivery(fail_paste="timeout")
-        self.assertEqual((code, error, len(dispatches)), (1, "not_submitted", 1))
+        self.assertEqual((code, error, len(dispatches)), (1, "paste_unanswered", 1))
 
     def retried_after_timeout(self, status_after):
         fake = FakeRex(fail_paste="timeout")
         block = self.spawned(fake)["block"]
         fake.statuses[block] = status("done", at=BEFORE)
         args = ("assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
-        self.assertEqual(self.cli(fake, *args)[2]["error"]["code"], "not_submitted")
+        self.assertEqual(self.cli(fake, *args)[2]["error"]["code"], "paste_unanswered")
         fake.fail_paste = False
         fake.statuses[block] = status_after
         self.assertEqual(self.cli(fake, *args)[0], 0)
@@ -543,7 +543,7 @@ class FixAllowanceTest(Fixture):
         block = self.spawned(fake)["block"]
         fake.statuses[block] = status("done", at=BEFORE)
         code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
-        self.assertEqual((code, err["error"]["code"], "unknown" in err["error"]["message"], "press Enter" in err["error"]["message"]), (1, "not_submitted", True, False))
+        self.assertEqual((code, err["error"]["code"], "unknown" in err["error"]["message"], "press Enter" in err["error"]["message"]), (1, "enter_unanswered", True, False))
         self.assertEqual(len(self.state()["workers"]["dev"]["dispatches"]), 1)
 
     def test_a_pending_dispatch_is_kept_when_rex_gives_no_status(self):
@@ -560,7 +560,7 @@ class FixAllowanceTest(Fixture):
 
     def test_a_fix_round_pasted_but_not_submitted_stays_counted_and_says_what_to_do(self):
         code, error, dispatches = self.failed_delivery(fail_keys=True)
-        self.assertEqual((code, error, len(dispatches), dispatches[0].get("fix")), (1, "not_submitted", 1, True))
+        self.assertEqual((code, error, len(dispatches), dispatches[0].get("fix")), (1, "enter_refused", 1, True))
 
     def test_a_reviewer_cannot_be_assigned_a_fix_round(self):
         fake = FakeRex()

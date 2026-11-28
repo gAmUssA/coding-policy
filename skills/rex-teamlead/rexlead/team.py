@@ -562,7 +562,7 @@ class Team:
                 # No answer: the brief may sit in the worker's prompt, so the dispatch stays recorded.
                 dispatch["pending"] = True
                 self.store.save(record)
-                raise TeamError("not_submitted", "`rex` did not answer the paste of the brief for {} — look at tab {}-{}: if the brief is there press Enter and `team wait`; if the prompt is empty, run `team assign` again (it replaces this unanswered attempt and counts the round once)".format(role, task, role)) from None
+                raise TeamError("paste_unanswered", "`rex` did not answer the paste of the brief for {} — look at tab {}-{}: if the brief is there press Enter and `team wait`; if the prompt is empty, run `team assign` again (it replaces this unanswered attempt and counts the round once)".format(role, task, role)) from None
             # Refused: nothing reached the worker, so the dispatch must not count as sent.
             worker["dispatches"].pop()
             self.store.save(record)
@@ -574,13 +574,13 @@ class Team:
             dispatch["pending"] = True
             self.store.save(record)
             if exc.timed_out:
-                raise TeamError("not_submitted", "`rex` did not answer the Enter for the brief for {}, so whether it was submitted is unknown — tell the operator to look at tab {}-{}; do not assign again until they have".format(role, task, role)) from None
-            raise TeamError("not_submitted", "the brief for {} is pasted but Enter was refused ({}) — press Enter in tab {}-{}, then `team wait`; do not assign again".format(role, exc.message, task, role)) from None
+                raise TeamError("enter_unanswered", "`rex` did not answer the Enter for the brief for {}, so whether it was submitted is unknown — tell the operator to look at tab {}-{}; do not assign again until they have".format(role, task, role)) from None
+            raise TeamError("enter_refused", "the brief for {} is pasted but Enter was refused ({}) — press Enter in tab {}-{}, then `team wait`; do not assign again".format(role, exc.message, task, role)) from None
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
 
     def _settle_pending(self, record, role, worker):
-        """Resolve a dispatch left `pending` by `not_submitted`: replace it if the worker never
+        """Resolve a dispatch left `pending` by `paste_unanswered`, `enter_refused` or `enter_unanswered`: replace it if the worker never
         reacted to it, keep it (and its fix round) if the worker's status moved after it was sent."""
         if not worker["dispatches"] or not worker["dispatches"][-1].get("pending"):
             return
