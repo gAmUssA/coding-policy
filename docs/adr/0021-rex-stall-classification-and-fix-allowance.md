@@ -21,8 +21,9 @@ Options considered:
 ## Decision
 
 - `schema_version` 3 adds the optional dispatch `head`, the worktree's `HEAD` at `assign`.
-- `wait` adds `stall` when a `done` or `error` worker left no report: `partial_work`, `committed`, `no_work` or `unknown_base` (state-schema.md Stalls and Fix Rounds). A dispatch without `head` establishes nothing.
-- A writer's fix rounds are its dispatches after the first. `assign` refuses a round past `FIX_ALLOWANCE` (five, Herdr's default) with `fix_exhausted`; `status` reports `fix_rounds` and `fix_allowance`.
+- `wait` adds `stall` when a `done` or `error` worker left no report: `partial_work`, `committed`, `diverged`, `no_work` or `unknown_base` (state-schema.md Stalls and Fix Rounds). A dispatch without `head` establishes nothing.
+- `diverged` covers a branch the worker moved off the dispatch's head.
+- A writer's fix rounds are the dispatches `assign --fix` marks. `assign --fix` is refused past `FIX_ALLOWANCE` (five, Herdr's default) with `fix_exhausted`; stall resends and check or candidate corrections never spend it. `status` reports `fix_rounds` and `fix_allowance`.
 
 ## Consequences
 

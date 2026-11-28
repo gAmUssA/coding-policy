@@ -31,7 +31,7 @@ Worker:
 | `worktree` | string | Absolute worktree path |
 | `branch` | string or null, optional | `team/<task>-<role>` for a writer; absent or null for a read-only checkout |
 | `commit` | string | Commit the worktree started at |
-| `dispatches` | array | Each `assign`: `{nonce, report, sent_at, head}`; the last is current. `head` is the worktree's `HEAD` at `assign`, added in `schema_version` 3; absent on a dispatch made before it |
+| `dispatches` | array | Each `assign`: `{nonce, report, sent_at, head, fix}`; the last is current. `head` is the worktree's `HEAD` at `assign` and `fix` is `true` on a counted fix round (absent otherwise); both added in `schema_version` 3, absent on a dispatch made before it |
 | `check` | object or null, optional | The latest `check` of a writer: `{candidate, verdict, checked_at}`; absent or null means none ran. Added in `schema_version` 2 |
 
 `check.candidate` is the commit the runs tested, `check.verdict` is `pass`,
@@ -77,7 +77,7 @@ agent and its latest outcome.
 ## Contract
 
 - `2` adds the optional worker `check`, an additive change.
-- `3` adds the optional dispatch `head`, an additive change. A version-1 or 2 record is stamped `3` by the owner on read and rewritten; its dispatches keep no `head`. A `head` on a dispatch of a record below version 3 was written by no plugin and is refused with `state_corrupt`.
+- `3` adds the optional dispatch `head` and `fix`, an additive change. A version-1 or 2 record is stamped `3` by the owner on read and rewritten; its dispatches keep no `head`. A `head` on a dispatch of a record below version 3 was written by no plugin and is refused with `state_corrupt`.
 - A `schema_version` 1 record is upgraded by the owner on read: each worker gets `check: null`, it is stamped with the current version, and it is rewritten before the command continues. A version-1 worker carrying `check` was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
@@ -98,11 +98,14 @@ precedence, comes from the worker's checkout against the dispatch's `head`:
 | `kind` | Evidence | Meaning |
 | --- | --- | --- |
 | `partial_work` | a merge, cherry-pick, revert or rebase in progress, or staged, modified or untracked files (`dirty`, first five) | recoverable work, preserved as evidence |
-| `committed` | a clean tree with `ahead` commits past `head` | finished work whose report did not arrive |
+| `committed` | a clean tree with `ahead` commits past `head`, `head` still an ancestor | finished work whose report did not arrive |
+| `diverged` | a clean tree whose `HEAD` no longer descends from `head` (reset, rebase) | changed work; never retried as `no_work` |
 | `no_work` | a clean tree and no commit past `head` | the dispatch produced nothing; retryable |
 | `unknown_base` | the dispatch has no `head` | nothing is established |
 
-A writer's fix rounds are its dispatches after the first. `assign` refuses the
-next one with `fix_exhausted` once `FIX_ALLOWANCE` rounds were sent; `status`
+A writer's fix rounds are the dispatches `assign --fix` marked (`fix: true`);
+the first assignment, stall resends and correction briefs for a failed check or
+a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
+`FIX_ALLOWANCE` were sent; `status`
 shows `fix_rounds` and `fix_allowance`. `down` of a writer forgets its
 dispatches, so the lead never downs the developer mid-loop.

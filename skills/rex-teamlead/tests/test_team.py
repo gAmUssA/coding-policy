@@ -394,6 +394,20 @@ class StallTest(Fixture):
     def test_a_clean_checkout_with_no_commits_is_no_work(self):
         self.assertEqual(self.stalled()["stall"], {"kind": "no_work", "ahead": 0, "dirty": []})
 
+    def test_an_unstaged_change_keeps_its_leading_status_column(self):
+        out = self.stalled(lambda w: (w / "lib.py").write_text("x = 9\n"))
+        self.assertEqual(out["stall"]["dirty"], [" M lib.py"])
+
+    def test_a_branch_rewound_by_the_worker_is_diverged_not_no_work(self):
+        def rewind(w):
+            (w / "lib.py").write_text("x = 3\n")
+            git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "work", cwd=w)
+            record = self.state()
+            record["workers"]["dev"]["dispatches"][-1]["head"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=w, capture_output=True, text=True, check=True).stdout.strip()
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+            git("reset", "-q", "--hard", "HEAD~1", cwd=w)
+        self.assertEqual(self.stalled(rewind)["stall"]["kind"], "diverged")
+
     def test_untracked_or_modified_files_are_partial_work(self):
         out = self.stalled(lambda w: (w / "new.py").write_text("y = 1\n"))
         self.assertEqual((out["stall"]["kind"], out["stall"]["dirty"]), ("partial_work", ["?? new.py"]))
@@ -445,26 +459,39 @@ class StallTest(Fixture):
 
 
 class FixAllowanceTest(Fixture):
-    def dispatches(self, fake, count):
+    def dispatches(self, fake, count, fix=True):
         block = self.spawned(fake)["block"]
         for _ in range(count):
             fake.statuses[block] = status("done", at=BEFORE)
-            code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+            code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), *(["--fix"] if fix else []))
             if code:
                 return err
         return None
 
-    def test_the_first_assignment_and_the_allowed_fix_rounds_are_sent(self):
+    def test_the_allowed_fix_rounds_are_sent(self):
         fake = FakeRex()
-        self.assertIsNone(self.dispatches(fake, 1 + teammod.FIX_ALLOWANCE))
+        self.assertIsNone(self.dispatches(fake, teammod.FIX_ALLOWANCE))
         dev = self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]
         self.assertEqual((dev["fix_rounds"], dev["fix_allowance"]), (teammod.FIX_ALLOWANCE, teammod.FIX_ALLOWANCE))
 
     def test_a_fix_round_past_the_allowance_is_refused(self):
-        err = self.dispatches(FakeRex(), 2 + teammod.FIX_ALLOWANCE)
+        err = self.dispatches(FakeRex(), 1 + teammod.FIX_ALLOWANCE)
         self.assertIsNotNone(err)
         assert err is not None  # narrows the Optional for pyright; the line above fails the test first
         self.assertEqual(err["error"]["code"], "fix_exhausted")
+
+    def test_assignments_that_are_not_fix_rounds_never_spend_the_allowance(self):
+        fake = FakeRex()
+        self.assertIsNone(self.dispatches(fake, 2 + teammod.FIX_ALLOWANCE, fix=False))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_rounds"], 0)
+
+    def test_a_reviewer_cannot_be_assigned_a_fix_round(self):
+        fake = FakeRex()
+        tip = self.spawned(fake)["commit"]
+        block = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", tip, "--read-only")[1]["block"]
+        fake.statuses[block] = status("done", at=BEFORE)
+        code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "review", "--brief", str(self.brief), "--fix")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
 
     def test_a_reviewer_is_never_limited_by_the_fix_allowance(self):
         fake = FakeRex()

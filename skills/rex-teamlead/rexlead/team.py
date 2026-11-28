@@ -180,8 +180,10 @@ def invalid(record, version=SCHEMA_VERSION):
                 return "worker {} has a dispatch without nonce, report and sent_at".format(role)
             if not utc_stamp(dispatch["sent_at"]):
                 return "worker {} has a dispatch whose sent_at is not an ISO-8601 UTC timestamp".format(role)
-            if "head" in dispatch and version < 3:
-                return "worker {} has a dispatch whose head predates schema_version 3".format(role)
+            if ("head" in dispatch or "fix" in dispatch) and version < 3:
+                return "worker {} has a dispatch whose head or fix predates schema_version 3".format(role)
+            if "fix" in dispatch and dispatch["fix"] is not True:
+                return "worker {} has a dispatch whose fix is not true".format(role)
             if "head" in dispatch and not isinstance(dispatch["head"], str):
                 return "worker {} has a dispatch whose head is not a string".format(role)
         check = worker.get("check")
@@ -202,12 +204,15 @@ def classify_stall(worktree, head):
     if head is None:
         return {"kind": "unknown_base", "ahead": None, "dirty": []}
     root = Path(worktree)
-    dirty = git(root, "status", "--porcelain", "--untracked-files=all").splitlines()
-    ongoing = [name for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
-               if (root / git(root, "rev-parse", "--git-path", name)).exists()
-               or Path(git(root, "rev-parse", "--git-path", name)).exists()]
+    # Raw bytes: the porcelain's first column is a space for an unstaged change.
+    dirty = git_bytes(root, "status", "--porcelain", "--untracked-files=all").decode(errors="replace").splitlines()
+    markers = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+    paths = git(root, "rev-parse", *[arg for name in markers for arg in ("--git-path", name)]).splitlines()
+    ongoing = [name for name, path in zip(markers, paths) if (root / path).exists()]
     ahead = int(git(root, "rev-list", "--count", head + "..HEAD"))
-    kind = "partial_work" if dirty or ongoing else "committed" if ahead else "no_work"
+    # A branch the worker moved off the dispatch's head (reset, rebase) is changed work, whatever `ahead` says.
+    descends = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"], capture_output=True, check=False).returncode == 0
+    kind = "partial_work" if dirty or ongoing else "committed" if ahead and descends else "diverged" if not descends else "no_work"
     return {"kind": kind, "ahead": ahead, "dirty": dirty[:5] + ongoing}
 
 
@@ -519,11 +524,14 @@ class Team:
         if created_branch and branch:
             git(repo, "branch", "-d", branch)
 
-    def assign(self, task, role, brief):
+    def assign(self, task, role, brief, fix=False):
         record = self.store.load(task)
         worker = self._worker(record, role)
-        if worker.get("branch") and len(worker["dispatches"]) > FIX_ALLOWANCE:
-            raise TeamError("fix_exhausted", "{} has had {} fix rounds after its first assignment — stop the round and bring the remaining findings to the operator".format(role, len(worker["dispatches"]) - 1))
+        rounds = sum(1 for d in worker["dispatches"] if d.get("fix"))
+        if fix and not worker.get("branch"):
+            raise UsageError("{} is a read-only worker; only a writer has fix rounds".format(role))
+        if fix and rounds >= FIX_ALLOWANCE:
+            raise TeamError("fix_exhausted", "{} has had {} fix rounds — stop the round and bring the remaining findings to the operator".format(role, rounds))
         nonce = self.nonce()
         report = self.store.reports(task) / "{}-{}.md".format(role, len(worker["dispatches"]) + 1)
         text = Path(brief).read_text() + DELIVERY.format(report=report, nonce=nonce)
@@ -532,6 +540,8 @@ class Team:
             raise TeamError("worker_busy", "{} reports {!r}, not a ready prompt — `team wait` for it, or answer its dialog in tab {}-{}".format(role, state, task, role))
         dispatch = {"nonce": nonce, "report": str(report), "sent_at": self.now().isoformat(),
                     "head": git(Path(worker["worktree"]), "rev-parse", "HEAD")}
+        if fix:
+            dispatch["fix"] = True
         worker["dispatches"].append(dispatch)
         self.store.save(record)
         self.rex.paste(record["session"], worker["block"], text)
@@ -705,7 +715,7 @@ class Team:
             out[role] = {"agent": worker["agent"], "state": state, "delivered": self._delivery(last)[0] if last else None,
                          "check": worker.get("check")}
             if worker.get("branch"):
-                out[role]["fix_rounds"] = max(len(worker["dispatches"]) - 1, 0)
+                out[role]["fix_rounds"] = sum(1 for d in worker["dispatches"] if d.get("fix"))
                 out[role]["fix_allowance"] = FIX_ALLOWANCE
         return {"task": task, "session": record["session"], "workers": out}
 
@@ -806,6 +816,7 @@ def parser():
     asg.add_argument("--task", required=True)
     asg.add_argument("--role", required=True)
     asg.add_argument("--brief", required=True)
+    asg.add_argument("--fix", action="store_true", help="count this assignment as one of the writer's fix rounds")
     wt = sub.add_parser("wait")
     wt.add_argument("--task", required=True)
     wt.add_argument("--role", required=True)
@@ -863,7 +874,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
         elif args.command == "spawn":
             result = team.spawn(args.task, args.role, args.agent, args.model, args.effort, args.ref, args.read_only, args.timeout)
         elif args.command == "assign":
-            result = team.assign(args.task, args.role, args.brief)
+            result = team.assign(args.task, args.role, args.brief, args.fix)
         elif args.command == "wait":
             result = team.wait(args.task, args.role, args.timeout)
         elif args.command == "status":

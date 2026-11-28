@@ -28,7 +28,7 @@ skills/rex-teamlead/state-schema.md
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `tab_label` | Creates or reuses the task's Rex session and state record |
 | `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `tab_label` | Creates or adopts a worktree, opens the worker's tab |
-| `assign` | `--task`, `--role`, `--brief` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; exit 1 `fix_exhausted` for a writer past its fix allowance |
+| `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
 | `check` | `--task`, `--role`, `--candidate`, one or more `--run`, optional `--timeout` | `candidate`, `verdict`, `runs[]`: `command`, `exit`, `verdict`, `reason`, `seconds`; `tab_label` | Runs each command in the writer's worktree, keeps none of its output, kills what is left in its process group (a process that left the group with `setsid` survives), records the check; exit 1 `check_mismatch`, `check_unsupported` or `check_dirty` before any run; exit 1 `check_interrupted` if interrupted, including during a run |
@@ -116,7 +116,7 @@ limit than that budget.
 - Once the operator answers, run this step again
 - `stall` present — the worker stopped without a valid report; route on `stall.kind`
 - `no_work` — the dispatch produced nothing; send the same brief once more through Step 5
-- `partial_work` or `committed` — the worker's output is unreviewed; send one correction brief through Step 5 that names `stall.dirty` and `stall.ahead`
+- `partial_work`, `committed` or `diverged` — the worker's output is unreviewed; send one correction brief through Step 5 that names `stall.dirty` and `stall.ahead`
 - Never commit a stalled worker's changes yourself
 - `unknown_base` — nothing is established about the checkout; tell the operator which tab
 - `state: error` — the agent itself failed; tell the operator which tab
@@ -244,9 +244,9 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - A `changes-requested` whose report lists no finding marked `blocking` is inconsistent
 - Route an inconsistent `changes-requested` as `approve`, carrying its advisory findings into the release
 - `verdict: changes-requested` — run `down --task <task> --role <review-role>`
-- Brief the developer with the findings verbatim through Step 5
+- Brief the developer with the findings verbatim through Step 5 with `--fix`
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 7
-- Stop when `assign` answers `fix_exhausted`
+- Stop when `assign --fix` answers `fix_exhausted`
 - Bring the remaining findings to the operator
 
 The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
@@ -325,7 +325,7 @@ The tester's classification of each finding binds as in Step 13:
 
 - `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 19
 - `verdict: fail` — run `down --task <task> --role <test-role>`
-- Brief the developer with the findings verbatim through Step 5
+- Brief the developer with the findings verbatim through Step 5 with `--fix`
 - Confirm, check, review and test the new candidate from Step 7
 - These loops count with Step 13's: they are the developer's fix rounds
 - A `pass` listing a `blocking` finding is routed as `fail`
