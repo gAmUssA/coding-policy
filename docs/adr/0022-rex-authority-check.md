@@ -25,7 +25,7 @@ Options considered:
 - A repository with no github.com `origin` answers `no_remote`; a `gh` that is absent, logged out or unanswering answers `authority_failed`. Neither is a verdict, and neither is permission.
 - A `gh` call that does not answer within `GH_TIMEOUT_SEC` answers `authority_failed`; a git failure other than a missing `origin` keeps `git_failed`.
 - A non-member's `HTTP 404` from the membership lookup is the answer `false`; every other failure is `authority_failed`.
-- The skill gains Step 3, which stops the round on anything but `authorized: true` unless the operator names the repository and action in the conversation.
+- The skill gains Step 3, which stops the round on anything but `authorized: true` unless a permission source `rules/external-repo-contributions.md` recognizes names the repository and the action.
 
 ## Consequences
 

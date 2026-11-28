@@ -80,7 +80,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh author
 ```
 
 - `authorized: true` — proceed immediately to Step 4
-- `authorized: false` — proceed to Step 4 only when the operator has named this repository and the action in this conversation (`rules/external-repo-contributions.md`)
+- `authorized: false` — proceed to Step 4 only when a permission source `rules/external-repo-contributions.md` recognizes names this repository and the action
 - Without that grant, tell the operator the repository is not theirs
 - Without that grant, write nothing
 - Without that grant, finish here after telling them

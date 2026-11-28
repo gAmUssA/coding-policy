@@ -414,7 +414,7 @@ def check_name(value, what):
         raise UsageError("{} must match [a-z][a-z0-9-]{{0,30}}".format(what))
 
 
-GITHUB_REMOTE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?")
+GITHUB_REMOTE = re.compile(r"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://(?:[^/@\s]+@)?github\.com(?::[0-9]+)?/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?")
 
 
 def github_slug(url):
@@ -762,7 +762,7 @@ class Team:
             raise TeamError("git_failed", "`git remote get-url` failed in {} (exit {}) — run it by hand to read its message, check the repository path, permissions and Git configuration, then retry".format(repo, remote.returncode))
         slug = github_slug(remote.stdout) if remote.returncode == 0 else None
         if slug is None:
-            raise TeamError("no_remote", "{} has no github.com `origin` remote, so ownership cannot be checked — the round stays read-only until the operator names the repo and grants per-action permission (rules/external-repo-contributions.md)".format(repo))
+            raise TeamError("no_remote", "{} has no github.com `origin` push URL in a shape this check reads (https, ssh, optional user and port), so ownership cannot be checked — set `origin` to the repository's github.com URL (`git remote add origin <url>`), then run again".format(repo))
 
         def gh(*args):
             try:
@@ -771,6 +771,8 @@ class Team:
                 raise TeamError("authority_failed", "`{} {}` did not answer within {}s — no verdict; check the network and `gh auth status --hostname github.com`, then run again".format(self.gh_bin, " ".join(args[:2]), GH_TIMEOUT_SEC)) from None
             except FileNotFoundError:
                 raise TeamError("authority_failed", "`{}` not found — install the GitHub CLI (`brew install gh` on macOS) and run `gh auth login --hostname github.com`".format(self.gh_bin)) from None
+            except OSError as exc:
+                raise TeamError("authority_failed", "`{}` could not be started ({}) — check that it is the GitHub CLI and executable (`ls -l $(command -v gh)`), then run again".format(self.gh_bin, type(exc).__name__)) from None
             return done.returncode, done.stdout, done.stderr.strip()
 
         def api(path):

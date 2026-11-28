@@ -635,6 +635,17 @@ class AuthorityTest(Fixture):
         self.assertEqual(err["error"]["code"], "authority_failed")
         self.assertIn("gh auth login", err["error"]["message"])
 
+    def test_a_gh_that_is_not_executable_is_authority_failed_with_its_own_advice(self):
+        self.gh(self.answers())
+        plain = Path(self.tmp.name) / "plain-gh"
+        plain.write_text("not a program\n")
+        plain.chmod(0o644)
+        self.env["REX_TEAM_GH_BIN"] = str(plain)
+        code, _, err = self.cli(FakeRex(), "authority", "--task", "t1")
+        self.assertEqual((code, err["error"]["code"]), (1, "authority_failed"))
+        self.assertIn("executable", err["error"]["message"])
+        self.assertNotIn("REX_TEAM_HOME", err["error"]["message"])
+
     def test_a_missing_gh_binary_says_to_install_it(self):
         self.gh(self.answers())
         self.env["REX_TEAM_GH_BIN"] = str(Path(self.tmp.name) / "no-such-gh")
@@ -691,7 +702,9 @@ class AuthorityTest(Fixture):
         self.assertIn("repos/gAmUssA/fork", err["error"]["message"])
 
     def test_ssh_and_https_origins_name_the_same_repo(self):
-        for url in ("git@github.com:gAmUssA/coding-policy.git", "https://github.com/gAmUssA/coding-policy", "ssh://git@github.com/gAmUssA/coding-policy.git"):
+        for url in ("git@github.com:gAmUssA/coding-policy.git", "https://github.com/gAmUssA/coding-policy", "ssh://git@github.com/gAmUssA/coding-policy.git",
+                    "https://user@github.com/gAmUssA/coding-policy", "https://x-access-token:tok@github.com/gAmUssA/coding-policy.git",
+                    "ssh://github.com/gAmUssA/coding-policy.git", "ssh://git@github.com:22/gAmUssA/coding-policy.git"):
             self.assertEqual(teammod.github_slug(url), "gAmUssA/coding-policy", url)
         self.assertIsNone(teammod.github_slug("https://example.com/gAmUssA/coding-policy.git"))
 
