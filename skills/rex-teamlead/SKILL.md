@@ -104,10 +104,14 @@ findings and stop. Run the Step 19 closure command and finish here without proce
 the allowance has no override.
 A failed `assign` is routed by its error code; never run `down` for it:
 
-- `rex_failed` — Rex refused the paste, so nothing was sent and nothing counted: fix what the message names, then run this step again
-- `delivery_unconfirmed` — the brief may sit in the worker's prompt: tell the operator which tab and stop
-- Run Step 6 only if they say the worker is running
-- Run this step again only if they say the prompt is empty; that round then counts again
+- `rex_failed` — Rex refused the paste, so nothing was sent and nothing counted
+- Fix what the message names
+- Run this step again
+- `delivery_unconfirmed` — the brief may sit in the worker's prompt
+- Tell the operator which tab and stop
+- Operator reports the worker running: run Step 6
+- Operator reports the brief visible and unsubmitted: they press Enter, then run Step 6
+- Operator reports the prompt empty or cleared: run this step again, and that round counts again
 - `fix_exhausted` — handled above
 Steps 11 and 16 handle a failed `assign` the same way.
 Otherwise proceed immediately to Step 6.
