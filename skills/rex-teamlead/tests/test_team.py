@@ -515,52 +515,25 @@ class FixAllowanceTest(Fixture):
         code, error, dispatches = self.failed_delivery(fail_paste=True)
         self.assertEqual((code, error, dispatches), (1, "rex_failed", []))
 
-    def test_a_fix_round_whose_paste_got_no_answer_stays_counted(self):
+    def test_a_fix_round_whose_paste_got_no_answer_stays_counted_as_unconfirmed(self):
         code, error, dispatches = self.failed_delivery(fail_paste="timeout")
-        self.assertEqual((code, error, len(dispatches)), (1, "paste_unanswered", 1))
+        self.assertEqual((code, error, len(dispatches)), (1, "delivery_unconfirmed", 1))
 
-    def retried_after_timeout(self, status_after):
-        fake = FakeRex(fail_paste="timeout")
-        block = self.spawned(fake)["block"]
-        fake.statuses[block] = status("done", at=BEFORE)
-        args = ("assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
-        self.assertEqual(self.cli(fake, *args)[2]["error"]["code"], "paste_unanswered")
-        fake.fail_paste = False
-        fake.statuses[block] = status_after
-        self.assertEqual(self.cli(fake, *args)[0], 0)
-        return self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_rounds"], self.state()["workers"]["dev"]["dispatches"]
+    def test_a_fix_round_whose_enter_got_no_answer_stays_counted_as_unconfirmed(self):
+        code, error, dispatches = self.failed_delivery(fail_keys="timeout")
+        self.assertEqual((code, error, len(dispatches)), (1, "delivery_unconfirmed", 1))
 
-    def test_a_fix_round_retried_after_an_unanswered_paste_is_counted_once(self):
-        rounds, dispatches = self.retried_after_timeout(status("idle", at=BEFORE))
-        self.assertEqual((rounds, len(dispatches), "pending" in dispatches[0]), (1, 1, False))
+    def test_a_fix_round_whose_enter_was_refused_stays_counted_as_unconfirmed(self):
+        code, error, dispatches = self.failed_delivery(fail_keys=True)
+        self.assertEqual((code, error, len(dispatches), dispatches[0].get("fix")), (1, "delivery_unconfirmed", 1, True))
 
-    def test_a_pending_fix_round_the_worker_started_is_kept_and_counted(self):
-        rounds, dispatches = self.retried_after_timeout(status("done", at=AFTER))
-        self.assertEqual((rounds, len(dispatches)), (2, 2))
-
-    def test_an_enter_rex_never_answered_leaves_submission_unknown_and_never_says_to_press_it(self):
+    def test_an_unconfirmed_delivery_never_tells_the_lead_to_press_enter_or_assign_again(self):
         fake = FakeRex(fail_keys="timeout")
         block = self.spawned(fake)["block"]
         fake.statuses[block] = status("done", at=BEFORE)
-        code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
-        self.assertEqual((code, err["error"]["code"], "unknown" in err["error"]["message"], "press Enter" in err["error"]["message"]), (1, "enter_unanswered", True, False))
-        self.assertEqual(len(self.state()["workers"]["dev"]["dispatches"]), 1)
-
-    def test_a_pending_dispatch_is_kept_when_rex_gives_no_status(self):
-        fake = FakeRex(fail_paste="timeout")
-        block = self.spawned(fake)["block"]
-        fake.statuses[block] = status("done", at=BEFORE)
-        args = ("assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
-        self.cli(fake, *args)
-        before = self.state()["workers"]["dev"]["dispatches"]
-        fake.fail_paste = False
-        del fake.statuses[block]
-        code, _, err = self.cli(fake, *args)
-        self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["dispatches"]), (1, "status_unknown", before))
-
-    def test_a_fix_round_pasted_but_not_submitted_stays_counted_and_says_what_to_do(self):
-        code, error, dispatches = self.failed_delivery(fail_keys=True)
-        self.assertEqual((code, error, len(dispatches), dispatches[0].get("fix")), (1, "enter_refused", 1, True))
+        err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")[2]
+        self.assertIn("never assign again unless", err["error"]["message"])
+        self.assertNotIn("press Enter", err["error"]["message"])
 
     def test_a_reviewer_cannot_be_assigned_a_fix_round(self):
         fake = FakeRex()

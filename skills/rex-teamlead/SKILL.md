@@ -102,14 +102,14 @@ Steps 13 and 18 add `--fix`; a stall resend or a check or candidate correction
 never does. `fix_exhausted` ends the round: tell the operator the open
 findings and stop. Run the Step 19 closure command and finish here without proceeding to Step 20;
 the allowance has no override.
-A failed delivery names its shape in the error code; never run `down` for it:
+A failed `assign` is routed by its error code; never run `down` for it:
 
-- `enter_refused` — the brief is pasted and Rex refused Enter: press Enter in the named tab, then run Step 6
-- `paste_unanswered` — the brief may or may not be in the prompt: look at the tab
-- Brief present: press Enter, then run Step 6
-- Prompt empty: run Step 5 again; `assign` replaces the unanswered attempt and counts a fix round once
-- `enter_unanswered` — whether the brief was submitted is unknown: tell the operator which tab and stop
-- Run Step 6 only on the operator's instruction; never run Step 5 again for this code
+- `rex_failed` — Rex refused the paste, so nothing was sent and nothing counted: fix what the message names, then run this step again
+- `delivery_unconfirmed` — the brief may sit in the worker's prompt: tell the operator which tab and stop
+- Run Step 6 only if they say the worker is running
+- Run this step again only if they say the prompt is empty; that round then counts again
+- `fix_exhausted` — handled above
+Steps 11 and 16 handle a failed `assign` the same way.
 Otherwise proceed immediately to Step 6.
 
 ## Step 6 — Wait for the Developer
@@ -224,7 +224,8 @@ Proceed immediately to Step 11.
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role <review-role> --brief <brief-file>
 ```
 
-Proceed immediately to Step 12.
+A failed `assign` is routed as in Step 5, minus `--fix` and `fix_exhausted`.
+Otherwise proceed immediately to Step 12.
 
 ## Step 12 — Wait for the Reviewer
 
@@ -310,7 +311,8 @@ in Step 8 into a file outside the repository, then send it:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role <test-role> --brief <brief-file>
 ```
 
-Proceed immediately to Step 17.
+A failed `assign` is routed as in Step 5, minus `--fix` and `fix_exhausted`.
+Otherwise proceed immediately to Step 17.
 
 ## Step 17 — Wait for the Tester
 
