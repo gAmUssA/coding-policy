@@ -560,6 +560,98 @@ class FixAllowanceTest(Fixture):
             self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "review", "--brief", str(self.brief))[0], 0)
 
 
+class AuthorityTest(Fixture):
+    """`gh` is faked at the process boundary: a script answering from a table of argument strings."""
+
+    def gh(self, answers, remote="https://github.com/gAmUssA/coding-policy.git"):
+        script = Path(self.tmp.name) / "gh"
+        table = Path(self.tmp.name) / "gh.json"
+        table.write_text(json.dumps(answers))
+        script.write_text("#!{}\nimport json, sys\nrows = json.load(open({!r}))\nrow = rows.get(' '.join(sys.argv[1:]))\n"
+                          "if row is None:\n    sys.stderr.write('unexpected gh call: ' + ' '.join(sys.argv[1:]))\n    sys.exit(99)\n"
+                          "sys.stdout.write(row[1]); sys.stderr.write(row[2]); sys.exit(row[0])\n".format(sys.executable, str(table)))
+        script.chmod(0o755)
+        self.env["REX_TEAM_GH_BIN"] = str(script)
+        if remote:
+            git("remote", "add", "origin", remote, cwd=self.repo)
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+
+    @staticmethod
+    def answers(viewer="gAmUssA", owner="gAmUssA", owner_type="User", perms=None, membership=None):
+        base = {"auth status --hostname github.com": [0, "", ""],
+                "api --hostname github.com user": [0, json.dumps({"login": viewer}), ""],
+                "api --hostname github.com repos/gAmUssA/coding-policy": [0, json.dumps({"owner": {"login": owner, "type": owner_type}, "permissions": perms}), ""]}
+        if membership is not None:
+            base["api --hostname github.com orgs/{}/memberships/{} --jq .role // \"\"".format(owner, viewer)] = membership
+        return base
+
+    def verdict(self, answers, **kw):
+        self.gh(answers, **kw)
+        return self.cli(FakeRex(), "authority", "--task", "t1")
+
+    def test_the_operator_owning_the_namespace_is_authorized_whatever_the_case(self):
+        code, out, _ = self.verdict(self.answers(viewer="gamussa", perms={"admin": True}))
+        self.assertEqual((code, out["namespace_owner"], out["authorized"], out["repo"], out["viewer_permission"]), (0, True, True, "gAmUssA/coding-policy", "admin"))
+
+    def test_a_collaborator_with_write_access_is_reported_but_not_authorized(self):
+        answers = {"auth status --hostname github.com": [0, "", ""], "api --hostname github.com user": [0, json.dumps({"login": "octo"}), ""],
+                   "api --hostname github.com repos/gAmUssA/coding-policy": [0, json.dumps({"owner": {"login": "someone", "type": "User"}, "permissions": {"push": True, "pull": True}}), ""]}
+        code, out, _ = self.verdict(answers)
+        self.assertEqual((code, out["authorized"], out["viewer_permission"]), (0, False, "write"))
+
+    def test_an_org_admin_owns_the_org_namespace(self):
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"push": True}, membership=[0, "admin\n", ""])
+        code, out, _ = self.verdict(answers)
+        self.assertEqual((code, out["authorized"], out["owner_type"]), (0, True, "Organization"))
+
+    def test_an_org_member_who_is_not_an_admin_is_not_authorized(self):
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"push": True}, membership=[0, "member\n", ""])
+        self.assertEqual(self.verdict(answers)[1]["authorized"], False)
+
+    def test_a_404_from_the_membership_lookup_is_a_non_member_not_a_failure(self):
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[1, "", "gh: Not Found (HTTP 404)"])
+        code, out, _ = self.verdict(answers)
+        self.assertEqual((code, out["authorized"]), (0, False))
+
+    def test_any_other_membership_failure_is_no_verdict(self):
+        answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[1, "", "gh: HTTP 502"])
+        code, out, err = self.verdict(answers)
+        self.assertEqual((code, out, err["error"]["code"]), (1, {}, "authority_failed"))
+
+    def test_an_api_failure_is_no_verdict_never_not_owned(self):
+        answers = self.answers()
+        answers["api --hostname github.com user"] = [1, "", "gh: HTTP 500"]
+        code, out, err = self.verdict(answers)
+        self.assertEqual((code, out, err["error"]["code"]), (1, {}, "authority_failed"))
+
+    def test_a_session_that_is_not_logged_in_says_how_to_log_in(self):
+        answers = self.answers()
+        answers["auth status --hostname github.com"] = [1, "", "You are not logged into any GitHub hosts"]
+        err = self.verdict(answers)[2]
+        self.assertEqual(err["error"]["code"], "authority_failed")
+        self.assertIn("gh auth login", err["error"]["message"])
+
+    def test_a_missing_gh_binary_says_to_install_it(self):
+        self.gh(self.answers())
+        self.env["REX_TEAM_GH_BIN"] = str(Path(self.tmp.name) / "no-such-gh")
+        err = self.cli(FakeRex(), "authority", "--task", "t1")[2]
+        self.assertEqual(err["error"]["code"], "authority_failed")
+        self.assertIn("install the GitHub CLI", err["error"]["message"])
+
+    def test_a_repo_with_no_origin_stays_read_only(self):
+        code, _, err = self.verdict(self.answers(), remote=None)
+        self.assertEqual((code, err["error"]["code"]), (1, "no_remote"))
+
+    def test_a_repo_whose_origin_is_not_github_stays_read_only(self):
+        code, _, err = self.verdict(self.answers(), remote="https://gitlab.com/o/r.git")
+        self.assertEqual((code, err["error"]["code"]), (1, "no_remote"))
+
+    def test_ssh_and_https_origins_name_the_same_repo(self):
+        for url in ("git@github.com:gAmUssA/coding-policy.git", "https://github.com/gAmUssA/coding-policy", "ssh://git@github.com/gAmUssA/coding-policy.git"):
+            self.assertEqual(teammod.github_slug(url), "gAmUssA/coding-policy", url)
+        self.assertIsNone(teammod.github_slug("https://example.com/gAmUssA/coding-policy.git"))
+
+
 class WaitTest(Fixture):
     def dispatched(self, fake):
         block = self.spawned(fake)["block"]

@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `status`, `down` (see `--help`).
+          `package`, `authority`, `status`, `down` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -412,6 +412,15 @@ def check_name(value, what):
         raise UsageError("{} must match [a-z][a-z0-9-]{{0,30}}".format(what))
 
 
+GITHUB_REMOTE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?")
+
+
+def github_slug(url):
+    """`owner/repo` of a github.com remote URL, or None for any other host or shape."""
+    match = GITHUB_REMOTE.fullmatch(url.strip())
+    return match.group(1) if match else None
+
+
 def git_bytes(repo, *args):
     """Raw git stdout: a diff may hold text in any encoding, which `git` would refuse to decode."""
     done = subprocess.run(["git", "-C", str(repo)] + list(args), capture_output=True, check=False)
@@ -428,7 +437,8 @@ def git(repo, *args):
 
 
 class Team:
-    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8)):
+    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh"):
+        self.gh_bin = gh_bin
         self.rex = rex
         self.store = store
         self.worktrees = Path(worktrees)
@@ -740,6 +750,56 @@ class Team:
         os.replace(partial, path)
         return {"task": task, "package": str(path), "base": base, "candidate": candidate}
 
+    def authority(self, task):
+        """Does the operator own the repo the round writes in? Namespace ownership: write permission never decides."""
+        record = self.store.load(task)
+        repo = Path(record["repo"])
+        try:
+            slug = github_slug(git(repo, "remote", "get-url", "origin"))
+        except TeamError:
+            slug = None
+        if slug is None:
+            raise TeamError("no_remote", "{} has no github.com `origin` remote, so ownership cannot be checked — the round stays read-only until the operator names the repo and grants per-action permission (rules/external-repo-contributions.md)".format(repo))
+
+        def gh(*args):
+            try:
+                done = subprocess.run([self.gh_bin, *args], capture_output=True, text=True, check=False)
+            except FileNotFoundError:
+                raise TeamError("authority_failed", "`{}` not found — install the GitHub CLI and run `gh auth login --hostname github.com`".format(self.gh_bin)) from None
+            return done.returncode, done.stdout, done.stderr.strip()
+
+        def api(path):
+            code, out, err = gh("api", "--hostname", "github.com", path)
+            if code != 0:
+                raise TeamError("authority_failed", "`gh api {}` failed (exit {}): {} — no verdict; check `gh auth status --hostname github.com` and the network, then run again".format(path, code, err[:200]))
+            try:
+                return json.loads(out)
+            except json.JSONDecodeError:
+                raise TeamError("authority_failed", "`gh api {}` did not return JSON — no verdict; run it by hand and inspect the output".format(path)) from None
+
+        code, _, err = gh("auth", "status", "--hostname", "github.com")
+        if code != 0:
+            raise TeamError("authority_failed", "not logged in to GitHub ({}) — run `gh auth login --hostname github.com`, then run again".format(err[:200]))
+        viewer, info = api("user"), api("repos/" + slug)
+        viewer_login = viewer.get("login") if isinstance(viewer, dict) else None
+        owner = info.get("owner") if isinstance(info, dict) else None
+        owner = owner if isinstance(owner, dict) else {}
+        owner_login = owner.get("login")
+        if not isinstance(viewer_login, str) or not isinstance(owner_login, str):
+            raise TeamError("authority_failed", "`gh api` payloads lack a login — no verdict; run `gh api repos/{}` by hand and inspect it".format(slug))
+        owner_type = owner.get("type") if isinstance(owner.get("type"), str) else "unknown"
+        perms = info["permissions"] if isinstance(info.get("permissions"), dict) else {}
+        permission = next((name for name, key in (("admin", "admin"), ("maintain", "maintain"), ("write", "push"), ("triage", "triage"), ("read", "pull")) if perms.get(key)), "none")
+        owns = viewer_login.lower() == owner_login.lower()
+        if not owns and owner_type == "Organization":
+            code, out, err = gh("api", "--hostname", "github.com", "orgs/{}/memberships/{}".format(owner_login, viewer_login), "--jq", ".role // \"\"")
+            if code == 0:
+                owns = out.strip() == "admin"
+            elif "404" not in err:
+                raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}): {} — no verdict; run again".format(viewer_login, owner_login, code, err[:200]))
+        return {"task": task, "repo": slug, "viewer_login": viewer_login, "owner_login": owner_login, "owner_type": owner_type,
+                "viewer_permission": permission, "namespace_owner": owns, "authorized": owns}
+
     def status(self, task):
         record = self.store.load(task)
         out = {}
@@ -872,6 +932,8 @@ def parser():
     pk = sub.add_parser("package")
     pk.add_argument("--task", required=True)
     pk.add_argument("--candidate", required=True)
+    au = sub.add_parser("authority")
+    au.add_argument("--task", required=True)
     st = sub.add_parser("status")
     st.add_argument("--task", required=True)
     dn = sub.add_parser("down")
@@ -901,7 +963,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
     home = env.get("REX_TEAM_HOME") or str(Path.home() / ".rex-team")
     # Worker checkouts live under ~/.worktrees/ (rules/agent-team-operation.md Workers).
     team = Team(rex or Rex(binary=args.rex), Store(home), str(Path(env.get("HOME") or Path.home()) / ".worktrees"), now=now,
-                **({"nonce": nonce} if nonce else {}))
+                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", **({"nonce": nonce} if nonce else {}))
     try:
         if args.command == "up":
             result = team.up(args.task, args.repo)
@@ -927,6 +989,8 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
                     signal.signal(sig, handler)
         elif args.command == "verdict":
             result = team.verdict(args.task, args.role, args.candidate)
+        elif args.command == "authority":
+            result = team.authority(args.task)
         elif args.command == "package":
             result = team.package(args.task, args.candidate)
         else:
