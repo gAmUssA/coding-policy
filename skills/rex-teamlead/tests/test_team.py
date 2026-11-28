@@ -499,20 +499,20 @@ class FixAllowanceTest(Fixture):
         self.assertIsNone(self.dispatches(fake, 7, fix=False))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_rounds"], 0)
 
-    def refused_delivery(self, **failure):
+    def failed_delivery(self, **failure):
         fake = FakeRex(**failure)
         block = self.spawned(fake)["block"]
         fake.statuses[block] = status("done", at=BEFORE)
         code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
-        self.assertEqual((code, err["error"]["code"]), (1, "rex_failed"))
-        self.assertEqual(self.state()["workers"]["dev"]["dispatches"], [])
-        return fake, block
+        return code, err["error"]["code"], self.state()["workers"]["dev"]["dispatches"]
 
     def test_a_fix_round_whose_paste_failed_is_not_counted(self):
-        self.refused_delivery(fail_paste=True)
+        code, error, dispatches = self.failed_delivery(fail_paste=True)
+        self.assertEqual((code, error, dispatches), (1, "rex_failed", []))
 
-    def test_a_fix_round_whose_enter_failed_is_not_counted(self):
-        self.refused_delivery(fail_keys=True)
+    def test_a_fix_round_pasted_but_not_submitted_stays_counted_and_says_what_to_do(self):
+        code, error, dispatches = self.failed_delivery(fail_keys=True)
+        self.assertEqual((code, error, len(dispatches), dispatches[0].get("fix")), (1, "not_submitted", 1, True))
 
     def test_a_reviewer_cannot_be_assigned_a_fix_round(self):
         fake = FakeRex()

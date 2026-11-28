@@ -556,12 +556,16 @@ class Team:
         self.store.save(record)
         try:
             self.rex.paste(record["session"], worker["block"], text)
-            self.rex.keys(record["session"], worker["block"], "enter")
         except RexError:
             # Nothing reached the worker, so the dispatch must not count as sent.
             worker["dispatches"].pop()
             self.store.save(record)
             raise
+        try:
+            self.rex.keys(record["session"], worker["block"], "enter")
+        except RexError as exc:
+            # The brief sits in the worker's prompt: the dispatch stays recorded and counted.
+            raise TeamError("not_submitted", "the brief for {} is pasted but Enter failed ({}) — press Enter in tab {}-{}, then `team wait`; do not assign again".format(role, exc.message, task, role)) from None
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
 
