@@ -462,6 +462,8 @@ class FixAllowanceTest(Fixture):
 
     def test_a_fix_round_past_the_allowance_is_refused(self):
         err = self.dispatches(FakeRex(), 2 + teammod.FIX_ALLOWANCE)
+        self.assertIsNotNone(err)
+        assert err is not None  # narrows the Optional for pyright; the line above fails the test first
         self.assertEqual(err["error"]["code"], "fix_exhausted")
 
     def test_a_reviewer_is_never_limited_by_the_fix_allowance(self):
