@@ -205,7 +205,7 @@ class UpTest(Fixture):
         code, out, _ = self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual((code, out["session"], out["reused"]), (0, SESSION, False))
         record = self.state()
-        self.assertEqual((record["schema_version"], record["base"]), (2, out["base"]))
+        self.assertEqual((record["schema_version"], record["base"]), (3, out["base"]))
 
     def test_up_reuses_a_live_session_and_names_its_workers(self):
         fake = FakeRex()
@@ -375,6 +375,102 @@ class AssignTest(Fixture):
         fake.statuses[block] = status("working")
         code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
         self.assertEqual((code, err["error"]["code"], fake.writes), (1, "worker_busy", []))
+
+
+class StallTest(Fixture):
+    def stalled(self, edit=None):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        sent = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))[1]
+        fake.statuses[block] = status("working")
+        worktree = Path(self.state()["workers"]["dev"]["worktree"])
+        if edit:
+            edit(worktree)
+        fake.queued = [event(block, status("done"))]
+        code, out, err = self.cli(fake, "wait", "--task", "t1", "--role", "dev", "--timeout", "5")
+        self.assertEqual((code, out["delivered"]), (0, False), err)
+        return out
+
+    def test_a_clean_checkout_with_no_commits_is_no_work(self):
+        self.assertEqual(self.stalled()["stall"], {"kind": "no_work", "ahead": 0, "dirty": []})
+
+    def test_untracked_or_modified_files_are_partial_work(self):
+        out = self.stalled(lambda w: (w / "new.py").write_text("y = 1\n"))
+        self.assertEqual((out["stall"]["kind"], out["stall"]["dirty"]), ("partial_work", ["?? new.py"]))
+
+    def test_a_merge_in_progress_is_partial_work(self):
+        def start_merge(w):
+            git("-c", "user.email=t@t", "-c", "user.name=t", "checkout", "-qb", "side", cwd=w)
+            (w / "lib.py").write_text("side\n")
+            git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "side", cwd=w)
+            git("checkout", "-q", "-", cwd=w)
+            (w / "lib.py").write_text("main\n")
+            git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "main", cwd=w)
+            subprocess.run(["git", "merge", "side"], cwd=w, capture_output=True, check=False)
+        out = self.stalled(start_merge)
+        self.assertIn("MERGE_HEAD", out["stall"]["dirty"])
+        self.assertEqual(out["stall"]["kind"], "partial_work")
+
+    def test_commits_past_the_dispatch_head_on_a_clean_tree_are_committed_work(self):
+        def commit(w):
+            (w / "lib.py").write_text("x = 3\n")
+            git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "work", cwd=w)
+        self.assertEqual(self.stalled(commit)["stall"], {"kind": "committed", "ahead": 1, "dirty": []})
+
+    def test_a_dispatch_without_a_head_establishes_nothing(self):
+        def forget_head(w):
+            record = self.state()
+            del record["workers"]["dev"]["dispatches"][-1]["head"]
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        out = self.stalled(forget_head)
+        self.assertEqual(out["stall"]["kind"], "unknown_base")
+
+    def test_a_delivered_report_has_no_stall(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        sent = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))[1]
+        fake.statuses[block] = status("working")
+        Path(sent["report"]).write_text("task-nonce: {}\n".format(sent["nonce"]))
+        fake.queued = [event(block, status("done"))]
+        out = self.cli(fake, "wait", "--task", "t1", "--role", "dev", "--timeout", "5")[1]
+        self.assertNotIn("stall", out)
+
+    def test_a_timeout_is_not_a_stall(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+        fake.statuses[block] = status("working")
+        out = self.cli(fake, "wait", "--task", "t1", "--role", "dev", "--timeout", "0")[1]
+        self.assertEqual((out["state"], "stall" in out), ("timeout", False))
+
+
+class FixAllowanceTest(Fixture):
+    def dispatches(self, fake, count):
+        block = self.spawned(fake)["block"]
+        for _ in range(count):
+            fake.statuses[block] = status("done", at=BEFORE)
+            code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+            if code:
+                return err
+        return None
+
+    def test_the_first_assignment_and_the_allowed_fix_rounds_are_sent(self):
+        fake = FakeRex()
+        self.assertIsNone(self.dispatches(fake, 1 + teammod.FIX_ALLOWANCE))
+        dev = self.cli(fake, "status", "--task", "t1")[1]["workers"]["dev"]
+        self.assertEqual((dev["fix_rounds"], dev["fix_allowance"]), (teammod.FIX_ALLOWANCE, teammod.FIX_ALLOWANCE))
+
+    def test_a_fix_round_past_the_allowance_is_refused(self):
+        err = self.dispatches(FakeRex(), 2 + teammod.FIX_ALLOWANCE)
+        self.assertEqual(err["error"]["code"], "fix_exhausted")
+
+    def test_a_reviewer_is_never_limited_by_the_fix_allowance(self):
+        fake = FakeRex()
+        tip = self.spawned(fake)["commit"]
+        block = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", tip, "--read-only")[1]["block"]
+        for _ in range(teammod.FIX_ALLOWANCE + 2):
+            fake.statuses[block] = status("done", at=BEFORE)
+            self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "review", "--brief", str(self.brief))[0], 0)
 
 
 class WaitTest(Fixture):
@@ -1332,7 +1428,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         good = self.state()
         worker = {"agent": "claude", "window": "window:a", "block": "block:a", "worktree": "/w", "commit": "c", "dispatches": []}
-        cases = [({**good, "schema_version": 3}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
+        cases = [({**good, "schema_version": 4}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
                  ({**good, "schema_version": True}, "state_corrupt"), ({**good, "task": "t2"}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "model": 5}}}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "dispatches": [{"nonce": "n", "report": "/r", "sent_at": "yesterday"}]}}}, "state_corrupt"),
@@ -1357,7 +1453,28 @@ class StateTest(Fixture):
         path.write_text(json.dumps(old))
         code, out, err = self.cli(fake, "status", "--task", "t1")
         self.assertEqual((code, out["workers"]["dev"]["check"]), (0, None), err)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (2, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (3, None))
+
+    def test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        old = self.state()
+        old["schema_version"] = 2
+        old["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat()}]
+        path.write_text(json.dumps(old))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
+        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (3, False))
+
+    def test_a_head_on_a_version_2_dispatch_is_corrupt(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        bad = self.state()
+        bad["schema_version"] = 2
+        bad["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat(), "head": "abc"}]
+        path.write_text(json.dumps(bad))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
 
     def test_check_records_are_validated(self):
         fake = FakeRex()

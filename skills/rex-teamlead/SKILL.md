@@ -28,13 +28,13 @@ skills/rex-teamlead/state-schema.md
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `tab_label` | Creates or reuses the task's Rex session and state record |
 | `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `tab_label` | Creates or adopts a worktree, opens the worker's tab |
-| `assign` | `--task`, `--role`, `--brief` | `report`, `nonce`, `tab_label` | Pastes the brief plus its delivery section into the worker |
-| `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label` | Relabels the tab with the outcome |
+| `assign` | `--task`, `--role`, `--brief` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; exit 1 `fix_exhausted` for a writer past its fix allowance |
+| `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
 | `check` | `--task`, `--role`, `--candidate`, one or more `--run`, optional `--timeout` | `candidate`, `verdict`, `runs[]`: `command`, `exit`, `verdict`, `reason`, `seconds`; `tab_label` | Runs each command in the writer's worktree, keeps none of its output, kills what is left in its process group (a process that left the group with `setsid` survives), records the check; exit 1 `check_mismatch`, `check_unsupported` or `check_dirty` before any run; exit 1 `check_interrupted` if interrupted, including during a run |
 | `verdict` | `--task`, `--role`, `--candidate` | `reviewed`, `verdict`, `report` | None; exit 1 `review_mismatch`, `no_verdict`, `not_delivered`, or `candidate_mismatch` once the developer's branch moved |
 | `package` | `--task`, `--candidate` | `package`, `base`, `candidate` | Writes `review-<base7>..<candidate7>.diff` under the task's reports directory; exit 1 `candidate_mismatch` unless `--candidate` is the developer's branch tip, `package_conflict` if a different file holds the name |
-| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check` | None |
+| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance` | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; exit 1 `worktree_remove_failed` keeps the worker for a retry |
 
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
@@ -114,10 +114,13 @@ limit than that budget.
 - After reading it, proceed immediately to Step 7
 - `state: blocked` — relay the `kind` and tab to the operator
 - Once the operator answers, run this step again
-- `delivered: false` with `state: done` — the worker stopped without a valid report
-- Send it one correction brief through Step 5
+- `stall` present — the worker stopped without a valid report; route on `stall.kind`
+- `no_work` — the dispatch produced nothing; send the same brief once more through Step 5
+- `partial_work` or `committed` — the worker's output is unreviewed; send one correction brief through Step 5 that names `stall.dirty` and `stall.ahead`
+- Never commit a stalled worker's changes yourself
+- `unknown_base` — nothing is established about the checkout; tell the operator which tab
 - `state: error` — the agent itself failed; tell the operator which tab
-- Once the operator reports it recovered, send one correction brief through Step 5
+- Once the operator reports it recovered, route on `stall.kind` as above
 - `state: timeout` — the worker is still working
 - Run this step again
 
@@ -243,7 +246,7 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - `verdict: changes-requested` — run `down --task <task> --role <review-role>`
 - Brief the developer with the findings verbatim through Step 5
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 7
-- Stop after three such loops
+- Stop when `assign` answers `fix_exhausted`
 - Bring the remaining findings to the operator
 
 The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
@@ -324,7 +327,7 @@ The tester's classification of each finding binds as in Step 13:
 - `verdict: fail` — run `down --task <task> --role <test-role>`
 - Brief the developer with the findings verbatim through Step 5
 - Confirm, check, review and test the new candidate from Step 7
-- These loops count with Step 13's, three in all
+- These loops count with Step 13's: they are the developer's fix rounds
 - A `pass` listing a `blocking` finding is routed as `fail`
 - A `fail` listing no `blocking` finding is routed as `pass`
 

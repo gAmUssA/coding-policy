@@ -33,7 +33,9 @@ from pathlib import Path
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+#: Fix rounds after the first developer dispatch before `assign` refuses another.
+FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
 # Below the shell-tool limit of an agent lead (Claude Code's Bash caps at 600 s),
 # so a long turn ends as `state: timeout`, never as a killed command.
@@ -118,17 +120,18 @@ class Store:
             version = None  # JSON `true` would otherwise compare equal to 1
         if version is not None and version > SCHEMA_VERSION:
             raise TeamError("state_newer", "{} has schema_version {}, newer than this plugin reads ({}) — update coding-policy and retry".format(path, version, SCHEMA_VERSION))
-        if version not in (1, SCHEMA_VERSION):
+        if version not in (1, 2, SCHEMA_VERSION):
             # Version 1 has no predecessor, so any other value is corrupt, not older.
             raise TeamError("state_corrupt", "{} has schema_version {!r}, which no writer produced — restore it, or remove it and run `team up` again".format(path, version))
         problem = invalid(record, version) or (None if record["task"] == task else "it records task {!r}".format(record["task"]))
         if problem:
             raise TeamError("state_corrupt", "{} is malformed: {} — restore it, or remove it and run `team up` again".format(path, problem))
-        if version == 1:
-            # The owner migrates: version 2 only adds the optional worker `check`.
+        if version < SCHEMA_VERSION:
+            # The owner migrates: version 2 adds the optional worker `check`, version 3
+            # the optional dispatch `head`; an old dispatch has none and stays that way.
             record["schema_version"] = SCHEMA_VERSION
             for worker in record["workers"].values():
-                worker["check"] = None
+                worker.setdefault("check", None)
             self.save(record)
         return record
 
@@ -177,6 +180,10 @@ def invalid(record, version=SCHEMA_VERSION):
                 return "worker {} has a dispatch without nonce, report and sent_at".format(role)
             if not utc_stamp(dispatch["sent_at"]):
                 return "worker {} has a dispatch whose sent_at is not an ISO-8601 UTC timestamp".format(role)
+            if "head" in dispatch and version < 3:
+                return "worker {} has a dispatch whose head predates schema_version 3".format(role)
+            if "head" in dispatch and not isinstance(dispatch["head"], str):
+                return "worker {} has a dispatch whose head is not a string".format(role)
         check = worker.get("check")
         if "check" in worker and version < 2:
             return "worker {} field check predates schema_version 2".format(role)
@@ -185,6 +192,23 @@ def invalid(record, version=SCHEMA_VERSION):
                                   or not utc_stamp(check["checked_at"])):
             return "worker {} field check is not {{candidate, verdict, checked_at}} with a UTC checked_at".format(role)
     return None
+
+
+def classify_stall(worktree, head):
+    """What a worker that stopped without a report left in its checkout (state-schema.md Stalls).
+
+    `partial_work` (mid-operation, staged, modified or untracked files) outranks `committed`
+    (commits past `head`), which outranks `no_work`; without `head` nothing is established."""
+    if head is None:
+        return {"kind": "unknown_base", "ahead": None, "dirty": []}
+    root = Path(worktree)
+    dirty = git(root, "status", "--porcelain", "--untracked-files=all").splitlines()
+    ongoing = [name for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+               if (root / git(root, "rev-parse", "--git-path", name)).exists()
+               or Path(git(root, "rev-parse", "--git-path", name)).exists()]
+    ahead = int(git(root, "rev-list", "--count", head + "..HEAD"))
+    kind = "partial_work" if dirty or ongoing else "committed" if ahead else "no_work"
+    return {"kind": kind, "ahead": ahead, "dirty": dirty[:5] + ongoing}
 
 
 def worktree_entry(listing, path):
@@ -498,13 +522,16 @@ class Team:
     def assign(self, task, role, brief):
         record = self.store.load(task)
         worker = self._worker(record, role)
+        if worker.get("branch") and len(worker["dispatches"]) > FIX_ALLOWANCE:
+            raise TeamError("fix_exhausted", "{} has had {} fix rounds after its first assignment — stop the round and bring the remaining findings to the operator".format(role, len(worker["dispatches"]) - 1))
         nonce = self.nonce()
         report = self.store.reports(task) / "{}-{}.md".format(role, len(worker["dispatches"]) + 1)
         text = Path(brief).read_text() + DELIVERY.format(report=report, nonce=nonce)
         state = (self.rex.status(record["session"], worker["block"]) or {}).get("state")
         if state not in READY:
             raise TeamError("worker_busy", "{} reports {!r}, not a ready prompt — `team wait` for it, or answer its dialog in tab {}-{}".format(role, state, task, role))
-        dispatch = {"nonce": nonce, "report": str(report), "sent_at": self.now().isoformat()}
+        dispatch = {"nonce": nonce, "report": str(report), "sent_at": self.now().isoformat(),
+                    "head": git(Path(worker["worktree"]), "rev-parse", "HEAD")}
         worker["dispatches"].append(dispatch)
         self.store.save(record)
         self.rex.paste(record["session"], worker["block"], text)
@@ -541,8 +568,12 @@ class Team:
         else:
             outcome = OUTCOME_LABELS["delivered" if delivered else "undelivered"]
         tab = self._label(record, role, "#{} {}".format(len(worker["dispatches"]), outcome))
-        return {"task": task, "role": role, "state": state, "kind": status.get("kind"), "delivered": delivered,
-                "reason": reason, "report": dispatch["report"], **tab}
+        result = {"task": task, "role": role, "state": state, "kind": status.get("kind"), "delivered": delivered,
+                  "reason": reason, "report": dispatch["report"], **tab}
+        if not delivered and state in ("done", "error"):
+            # A stall: no report, a terminal status, the wait's budget spent.
+            result["stall"] = classify_stall(worker["worktree"], dispatch.get("head"))
+        return result
 
     def candidate(self, task, role, sha):
         """Is `sha` the tip of the writer's branch? The gate before review."""
@@ -673,6 +704,9 @@ class Team:
             last = worker["dispatches"][-1] if worker["dispatches"] else None
             out[role] = {"agent": worker["agent"], "state": state, "delivered": self._delivery(last)[0] if last else None,
                          "check": worker.get("check")}
+            if worker.get("branch"):
+                out[role]["fix_rounds"] = max(len(worker["dispatches"]) - 1, 0)
+                out[role]["fix_allowance"] = FIX_ALLOWANCE
         return {"task": task, "session": record["session"], "workers": out}
 
     def down(self, task, role=None):
