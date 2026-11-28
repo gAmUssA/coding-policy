@@ -217,14 +217,21 @@ def _classify_stall(root, head):
     markers = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
     paths = git(root, "rev-parse", *[arg for name in markers for arg in ("--git-path", name)]).splitlines()
     ongoing = [name for name, path in zip(markers, paths) if (root / path).exists()]
+    if dirty or ongoing:
+        # Established by the checkout alone: history that git cannot compare must not discard it.
+        try:
+            ahead = int(git(root, "rev-list", "--count", head + "..HEAD"))
+        except TeamError:
+            ahead = None
+        return {"kind": "partial_work", "ahead": ahead, "dirty": dirty[:5] + ongoing}
     ahead = int(git(root, "rev-list", "--count", head + "..HEAD"))
     # A branch the worker moved off the dispatch's head (reset, rebase) is changed work, whatever `ahead` says.
     ancestry = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"], capture_output=True, check=False).returncode
     if ancestry not in (0, 1):
         raise TeamError("git_failed", "`git merge-base` failed in {} (exit {}) — check the worktree and its object store".format(root, ancestry))
     descends = ancestry == 0
-    kind = "partial_work" if dirty or ongoing else "committed" if ahead and descends else "diverged" if not descends else "no_work"
-    return {"kind": kind, "ahead": ahead, "dirty": dirty[:5] + ongoing}
+    kind = "committed" if ahead and descends else "diverged" if not descends else "no_work"
+    return {"kind": kind, "ahead": ahead, "dirty": []}
 
 
 def worktree_entry(listing, path):

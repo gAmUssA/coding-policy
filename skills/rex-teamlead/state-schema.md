@@ -97,7 +97,7 @@ precedence, comes from the worker's checkout against the dispatch's `head`:
 
 | `kind` | Evidence | Meaning |
 | --- | --- | --- |
-| `partial_work` | a merge, cherry-pick, revert or rebase in progress, or staged, modified or untracked files (`dirty`, first five) | recoverable work, preserved as evidence |
+| `partial_work` | a merge, cherry-pick, revert or rebase in progress, or staged, modified or untracked files (`dirty`, first five); `ahead` is `null` when git cannot compare the history | recoverable work, preserved as evidence |
 | `committed` | a clean tree with `ahead` commits past `head`, `head` still an ancestor | finished work whose report did not arrive |
 | `diverged` | a clean tree whose `HEAD` no longer descends from `head` (reset, rebase) | changed work; never retried as `no_work` |
 | `no_work` | a clean tree and no commit past `head` | the dispatch produced nothing; retryable |

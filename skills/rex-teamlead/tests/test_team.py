@@ -450,6 +450,14 @@ class StallTest(Fixture):
         self.assertEqual((out["state"], out["delivered"], out["stall"]["kind"]), ("done", False, "unknown_base"))
         self.assertIn("reason", out["stall"])
 
+    def test_partial_work_survives_history_git_cannot_compare(self):
+        def orphan_with_file(w):
+            git("checkout", "-q", "--orphan", "lost", cwd=w)
+            git("rm", "-rfq", ".", cwd=w)
+            (w / "kept.py").write_text("z = 1\n")
+        out = self.stalled(orphan_with_file)
+        self.assertEqual((out["stall"]["kind"], out["stall"]["ahead"], out["stall"]["dirty"]), ("partial_work", None, ["?? kept.py"]))
+
     def test_a_dispatch_without_a_head_establishes_nothing(self):
         def forget_head(w):
             record = self.state()

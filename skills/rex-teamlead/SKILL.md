@@ -104,7 +104,7 @@ findings and stop. Run the Step 19 closure command and finish here without proce
 the allowance has no override.
 A failed `assign` is routed by its error code; never run `down` for it:
 
-- `rex_failed` — Rex refused the paste, so nothing was sent and nothing counted
+- `rex_failed` — Rex refused the paste; nothing was sent or counted
 - Fix what the message names
 - Run this step again
 - `delivery_unconfirmed` — the brief may sit in the worker's prompt
