@@ -23,6 +23,7 @@ Options considered:
 - `team authority --task` derives `owner/repo` from the task repository's github.com `origin` push URL and reports `viewer_login`, `owner_login`, `owner_type`, `viewer_permission`, `namespace_owner` and `authorized`.
 - Ownership is the viewer's own namespace, or an organization they administer with an active membership; a pending invitation is not ownership. Write permission is reported and never decides.
 - A repository with no github.com `origin` answers `no_remote`; a `gh` that is absent, logged out or unanswering answers `authority_failed`. Neither is a verdict, and neither is permission.
+- A `gh` call that does not answer within `GH_TIMEOUT_SEC` answers `authority_failed`; a git failure other than a missing `origin` keeps `git_failed`.
 - A non-member's `HTTP 404` from the membership lookup is the answer `false`; every other failure is `authority_failed`.
 - The skill gains Step 3, which stops the round on anything but `authorized: true` unless the operator names the repository and action in the conversation.
 

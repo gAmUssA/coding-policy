@@ -650,6 +650,23 @@ class AuthorityTest(Fixture):
         code, _, err = self.verdict(self.answers(), remote="https://gitlab.com/o/r.git")
         self.assertEqual((code, err["error"]["code"]), (1, "no_remote"))
 
+    def test_a_gh_that_never_answers_is_authority_failed_not_a_hang(self):
+        self.gh(self.answers())
+        slow = Path(self.tmp.name) / "slow-gh"
+        slow.write_text("#!/bin/sh\nexec sleep 30\n")
+        slow.chmod(0o755)
+        self.env["REX_TEAM_GH_BIN"] = str(slow)
+        with mock.patch.object(teammod, "GH_TIMEOUT_SEC", 0.3):
+            code, _, err = self.cli(FakeRex(), "authority", "--task", "t1")
+        self.assertEqual((code, err["error"]["code"]), (1, "authority_failed"))
+        self.assertIn("did not answer", err["error"]["message"])
+
+    def test_a_git_failure_other_than_a_missing_remote_keeps_its_own_error(self):
+        self.gh(self.answers())
+        shutil.rmtree(self.repo / ".git" / "refs")
+        code, _, err = self.cli(FakeRex(), "authority", "--task", "t1")
+        self.assertEqual((code, err["error"]["code"]), (1, "git_failed"))
+
     def test_a_404_that_is_not_gh_http_status_is_no_verdict(self):
         answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[1, "", "gh: proxy error request id 4041"])
         self.assertEqual(self.verdict(answers)[2]["error"]["code"], "authority_failed")

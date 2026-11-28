@@ -48,6 +48,8 @@ DEFAULT_CHECK_TIMEOUT_SEC = 1800
 CHECK_POLL_SEC = 0.05
 CHECK_KILL_SETTLE_SEC = 1
 CHECK_VERDICTS = ("pass", "fail", "invalid")
+#: Seconds one `gh` call may take in `authority` before it answers `authority_failed`.
+GH_TIMEOUT_SEC = 60
 REVIEW_VERDICTS = ("approve", "changes-requested")
 TEST_VERDICTS = ("pass", "fail")
 PACKAGE_SCHEMA_VERSION = 1
@@ -754,16 +756,18 @@ class Team:
         """Does the operator own the repo the round writes in? Namespace ownership: write permission never decides."""
         record = self.store.load(task)
         repo = Path(record["repo"])
-        try:
-            slug = github_slug(git(repo, "remote", "get-url", "--push", "origin"))
-        except TeamError:
-            slug = None
+        remote = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", "origin"], capture_output=True, text=True, check=False)
+        if remote.returncode != 0 and "No such remote" not in remote.stderr:
+            raise TeamError("git_failed", "`git remote get-url` failed in {}: {} — check the repository path, permissions and Git configuration, then retry".format(repo, remote.stderr.strip()[:200]))
+        slug = github_slug(remote.stdout) if remote.returncode == 0 else None
         if slug is None:
             raise TeamError("no_remote", "{} has no github.com `origin` remote, so ownership cannot be checked — the round stays read-only until the operator names the repo and grants per-action permission (rules/external-repo-contributions.md)".format(repo))
 
         def gh(*args):
             try:
-                done = subprocess.run([self.gh_bin, *args], capture_output=True, text=True, check=False)
+                done = subprocess.run([self.gh_bin, *args], capture_output=True, text=True, check=False, timeout=GH_TIMEOUT_SEC)
+            except subprocess.TimeoutExpired:
+                raise TeamError("authority_failed", "`{} {}` did not answer within {}s — no verdict; check the network and `gh auth status --hostname github.com`, then run again".format(self.gh_bin, " ".join(args[:2]), GH_TIMEOUT_SEC)) from None
             except FileNotFoundError:
                 raise TeamError("authority_failed", "`{}` not found — install the GitHub CLI (`brew install gh` on macOS) and run `gh auth login --hostname github.com`".format(self.gh_bin)) from None
             return done.returncode, done.stdout, done.stderr.strip()

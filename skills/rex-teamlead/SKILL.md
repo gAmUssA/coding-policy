@@ -73,7 +73,7 @@ Proceed immediately to Step 3.
 ## Step 3 — Verify the Authority
 
 Answers whether the operator owns the repository (namespace ownership; write
-permission never decides), from `gh` and the repository's `origin` remote:
+permission never decides), from `gh` and the repository's `origin` push URL:
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh authority --task <task>
@@ -81,10 +81,14 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh author
 
 - `authorized: true` — proceed immediately to Step 4
 - `authorized: false` — proceed to Step 4 only when the operator has named this repository and the action in this conversation (`rules/external-repo-contributions.md`)
-- Otherwise tell the operator the repository is not theirs, write nothing and finish here
-- `no_remote` or `authority_failed` — report the message verbatim and finish here; an unanswered check is never permission
+- Otherwise tell the operator the repository is not theirs
+- Otherwise write nothing and finish here
+- `no_remote` or `authority_failed` — report the message verbatim
+- Then finish here
+- An unanswered check is never permission
 
 Step 5 states the verified `owner_login` and `viewer_login` in the developer brief as fact.
+For an `authorized: false` round it also quotes the operator's grant: the repository, the action and every limit they gave.
 
 ## Step 4 — Spawn the Developer
 
@@ -106,7 +110,7 @@ Once `state` is `idle` or `done`, proceed immediately to Step 5.
 ## Step 5 — Write the Developer Brief
 
 Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-developer.md` for this task into a
-file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts. `assign` appends the delivery section, report
+file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
 path and nonce; the brief never names them. Proceed immediately to Step 6.
 
 ## Step 6 — Dispatch the Developer
