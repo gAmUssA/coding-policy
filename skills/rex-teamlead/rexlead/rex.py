@@ -23,9 +23,11 @@ FINISHED = ("done", "error")
 class RexError(Exception):
     """A Rex call failed; `message` says what to do next."""
 
-    def __init__(self, message):
+    def __init__(self, message, timed_out=False):
         super().__init__(message)
         self.message = message
+        #: The call got no answer, so its effect is unknown; an exit code means it was refused.
+        self.timed_out = timed_out
 
 
 class Timeout(RexError):
@@ -64,7 +66,7 @@ class Rex:
         except FileNotFoundError:
             raise RexError("`{}` not found — install Rex or pass --rex with its path".format(self.binary)) from None
         except subprocess.TimeoutExpired:
-            raise RexError("`rex {}` did not answer within {}s — check the server with `rex whoami`".format(args[0], CALL_TIMEOUT_SEC)) from None
+            raise RexError("`rex {}` did not answer within {}s — check the server with `rex whoami`".format(args[0], CALL_TIMEOUT_SEC), timed_out=True) from None
         if done.returncode != 0:
             detail = "(Rex's message withheld: the command carried text)" if quiet_payload else (done.stderr or "").strip()[:300]
             raise RexError("`rex {}` exited {}: {} — check the server with `rex whoami` and the session with `rex ls`".format(args[0], done.returncode, detail))
