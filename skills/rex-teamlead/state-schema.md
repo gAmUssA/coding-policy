@@ -1,7 +1,8 @@
 # Rex Team Lead State Schema
 
 Owner: `skills/rex-teamlead/rexlead/team.py` (the `team` command). It is the
-only writer and the only reader. One record per task at
+only writer. It is the only reader that migrates; `rexlead/supervision_hook.py`
+(the Stop gate, `hooks/rex-team-stop.sh`) is a non-owner reader, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file and `os.replace`. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
@@ -19,7 +20,7 @@ writer writes every field on every save.
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
 | `workers` | object | Role name → worker, below |
-| `lead_session` | string or null | Required at `schema_version` 7. The `REX_SESSION` of the terminal whose lead last ran `up`, which binds the Stop gate (`hooks/rex-team-stop.sh`) to that lead; null when `up` ran outside a Rex terminal. Added in `schema_version` 7 |
+| `lead_session` | string or null | Required at `schema_version` 7. The `REX_SESSION` of the terminal where `up` last ran inside Rex, which binds the Stop gate (`hooks/rex-team-stop.sh`) to that lead; null until `up` runs in a Rex terminal, and an `up` outside Rex leaves it as it was. Added in `schema_version` 7 |
 | `attention` | array | Required at `schema_version` 6, empty by default; each entry is an obligation, below. Added in `schema_version` 6 |
 | `stows` | array | Required at `schema_version` 6, empty by default; each entry is a stowed note, below. Added in `schema_version` 6 |
 | `ledger` | array | Required at `schema_version` 5, empty by default; each entry is a ledger entry, below. Added in `schema_version` 5 |
@@ -157,6 +158,18 @@ agent and its latest outcome.
 - `up` on a task whose session is gone opens a new session and keeps the base and the workers; their tabs are gone until `down` forgets them.
 - `spawn` of a role whose worker is live reconnects to it; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
 - `down` closes each live tab, removes a read-only checkout with `--force` only after `git worktree list` shows it is still detached at the recorded `commit`, keeps a writer's worktree, and forgets each worker once its own cleanup succeeded; a checkout it cannot remove keeps its worker recorded and fails the command with `worktree_remove_failed`, so the next `down` retries it. Reports stay.
+
+## Stop Gate Reader
+
+`rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
+writes, migrates or creates one. It accepts only `schema_version` 7: an older
+record has no `lead_session` and is no usable prior state, a newer one is the
+owner's to read (the gate warns to update coding-policy). From a version-7
+record it reads `lead_session`, each worker's last dispatch (`nonce`, `report`,
+`sent_at`), `attention` (`resolved_at`, `opened_at`) and `stows` (`path`,
+`sha256`, `at`). A stow counts only while its file still hashes to its
+`sha256`. An unreadable record warns and is skipped: a gate that cannot tell
+whether a terminal is bound does not hold it.
 
 ## Stalls and Fix Rounds
 

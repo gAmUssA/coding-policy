@@ -23,10 +23,11 @@ Options considered:
 - The task record is `schema_version` 7 with `lead_session`, the `REX_SESSION` of the terminal where `up` last ran (null outside Rex). A replaced lead binds the round by running `up` in its own terminal.
 - `hooks/rex-team-stop.sh` runs `rexlead.supervision_hook` as a Claude Code and Codex `Stop` hook. It gates only a terminal whose `REX_SESSION` equals a record's `lead_session`; every other session passes untouched.
 - It blocks once per handoff chain (`stop_hook_active` allows) while a bound task has a worker whose latest dispatch has no delivered report, or an open obligation. A stowed note newer than every one of them releases it.
-- It reads task records only: it writes, migrates and creates nothing. An unreadable record warns on stderr and never blocks, and any failure allows the stop.
+- It reads task records only: it writes, migrates and creates nothing, accepts only `schema_version` 7, and counts a stowed note only while its file still hashes to the recorded `sha256`. An unreadable record or any failure warns on stderr and allows the stop: a gate that cannot tell whether a terminal is bound has no ground to hold it, and a hook that wedges a handoff does more harm than the nudge prevents.
+- Both Rex and Herdr wrappers run Python with `-P`, so the project directory the agent runs hooks in never reaches `sys.path`.
 
 ## Consequences
 
 - Easier: a lead cannot end a round with a running worker or an unanswered obligation by accident, and a handoff note is the sanctioned way out.
-- Harder: the gate reads each record's stored state, so a worker that stalled and was re-checked live still blocks until its dispatch is delivered or a newer note is stowed; the match of `REX_SESSION` to the Rex terminal is unverified against a live Rex in this slice.
+- Harder: the gate reads each record's last-seen state without asking Rex, so it never sees a live recovery; so a worker that stalled and was re-checked live still blocks until its dispatch is delivered or a newer note is stowed; the match of `REX_SESSION` to the Rex terminal is unverified against a live Rex in this slice.
 - Later work must honor: any new field the gate reads is a schema change and a hook-test change together.

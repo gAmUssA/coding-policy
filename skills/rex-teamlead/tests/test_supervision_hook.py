@@ -4,9 +4,13 @@ Task records are built here programmatically in a temporary REX_TEAM_HOME; no
 Rex, no agent and no clock are involved (rules/testing-standards.md).
 """
 
+import hashlib
 import io
 import json
 import os as _os
+import shlex
+import shutil
+import subprocess
 import sys as _sys
 import tempfile
 import unittest
@@ -17,7 +21,7 @@ _ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 if _ROOT not in _sys.path:
     _sys.path.insert(0, _ROOT)
 
-from rexlead import supervision_hook  # noqa: E402
+from rexlead import supervision_hook  # noqa: E402 — the path insert above must precede the package import
 
 LEAD = "session:01a1b968-0000-7000-8000-000000000001"
 EARLY, LATE = "2026-11-07T12:00:00+00:00", "2026-11-07T13:00:00+00:00"
@@ -53,6 +57,12 @@ class Gate(unittest.TestCase):
         path.write_text("task-nonce: {}\n\nbody\n".format(nonce))
         return path
 
+    def note(self, name="note.md", text="handoff\n"):
+        """A stowed-note record whose file exists and hashes to its `sha256`; `at` is set by the caller."""
+        path = self.reports / name
+        path.write_text(text)
+        return {"id": "s1", "path": str(path), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
     def undelivered(self):
         return self.reports / "missing.md"
 
@@ -85,12 +95,29 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.run_gate()[:2], (0, {}))
 
     def test_a_stowed_note_newer_than_everything_open_releases_the_lead(self):
-        stow = {"id": "s1", "path": "/n.md", "sha256": "0" * 64, "at": LATE}
+        stow = {**self.note(), "at": LATE}
         self.write(record(dispatches=[dispatch(self.undelivered(), sent=EARLY)], attention=[obligation(EARLY)], stows=[stow]))
         self.assertEqual(self.run_gate()[:2], (0, {}))
 
+    def test_a_stowed_note_that_changed_or_vanished_releases_nothing(self):
+        stow = {**self.note(), "at": LATE}
+        self.write(record(dispatches=[dispatch(self.undelivered(), sent=EARLY)], stows=[stow]))
+        Path(stow["path"]).write_text("edited\n")
+        self.assertEqual(self.run_gate()[1]["decision"], "block")
+        Path(stow["path"]).unlink()
+        self.assertEqual(self.run_gate()[1]["decision"], "block")
+
+    def test_a_record_of_another_version_is_no_usable_state(self):
+        for version in (3, 6, 8):
+            rec = record(dispatches=[dispatch(self.undelivered())])
+            rec["schema_version"] = version
+            self.write(rec)
+            code, out, err = self.run_gate()
+            self.assertEqual((code, out), (0, {}), version)
+            self.assertEqual("newer plugin" in err, version == 8, version)
+
     def test_a_stowed_note_older_than_an_open_assignment_does_not_release(self):
-        stow = {"id": "s1", "path": "/n.md", "sha256": "0" * 64, "at": EARLY}
+        stow = {**self.note(), "at": EARLY}
         self.write(record(dispatches=[dispatch(self.undelivered(), sent=LATE)], stows=[stow]))
         self.assertEqual(self.run_gate()[1]["decision"], "block")
 
@@ -132,12 +159,101 @@ class Gate(unittest.TestCase):
 
     def test_the_gate_never_writes_to_the_records(self):
         rec = record(dispatches=[dispatch(self.undelivered())])
-        rec["schema_version"] = 3
         self.write(rec)
         before = (self.home / "t1.json").read_text()
         self.run_gate()
         self.assertEqual((self.home / "t1.json").read_text(), before)
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["t1.json"])
+
+
+REPO = Path(_ROOT).parent.parent
+
+
+class Registered(unittest.TestCase):
+    """The hook as each published manifest runs it: a copied tree whose path holds a space, the script at mode 0644."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.plugin = root / "installed plugin"
+        shutil.copytree(Path(_ROOT) / "rexlead", self.plugin / "skills/rex-teamlead/rexlead", ignore=shutil.ignore_patterns("__pycache__"))
+        (self.plugin / "hooks").mkdir()
+        script = self.plugin / "hooks/rex-team-stop.sh"
+        shutil.copyfile(REPO / "hooks/rex-team-stop.sh", script)
+        script.chmod(0o644)
+        self.home = root / "home"
+        self.home.mkdir()
+        self.reports = root
+        self.project = root / "project"
+        self.project.mkdir()
+
+    def write(self, delivered):
+        report = self.reports / "r.md"
+        if delivered:
+            report.write_text("task-nonce: n1\n")
+        worker = {"agent": "claude", "window": "w", "block": "b", "worktree": "/w", "commit": "c",
+                  "dispatches": [{"nonce": "n1", "report": str(report), "sent_at": EARLY}]}
+        rec = {"schema_version": 7, "task": "t1", "repo": "/r", "base": "b", "session": "session:team", "workers": {"dev": worker},
+               "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": LEAD}
+        (self.home / "t1.json").write_text(json.dumps(rec))
+
+    def registrations(self):
+        manifest = json.loads((REPO / ".tessl-plugin/plugin.json").read_text())
+        found = []
+        for agent in ("claude-code", "codex"):
+            entries = [item for group in manifest["nativeHooks"][agent]["Stop"] for item in group["hooks"] if "rex-team-stop.sh" in json.dumps(item)]
+            self.assertEqual(len(entries), 1, agent)
+            found.append((agent, entries[0], "${TESSL_PLUGIN_DIR}"))
+        portable = json.loads((REPO / "hooks/hooks.json").read_text())
+        entries = [item for group in portable["hooks"]["Stop"] for item in group["hooks"] if "rex-team-stop.sh" in json.dumps(item)]
+        self.assertEqual(len(entries), 1)
+        found.append(("hooks.json", entries[0], "${PLUGIN_ROOT}"))
+        return found
+
+    def run_registration(self, entry, variable, stdin="{}", cwd=None):
+        expand = lambda value: value.replace(variable, str(self.plugin))
+        argv = shlex.split(expand(entry["command"])) + [expand(arg) for arg in entry.get("args", [])]
+        env = {**_os.environ, "REX_SESSION": LEAD, "REX_TEAM_HOME": str(self.home)}
+        return subprocess.run(argv, input=stdin, env=env, cwd=cwd or self.project, capture_output=True, text=True, check=False)
+
+    def test_every_registration_blocks_a_bound_lead_with_an_open_worker(self):
+        self.write(delivered=False)
+        for agent, entry, variable in self.registrations():
+            with self.subTest(agent=agent):
+                result = self.run_registration(entry, variable)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["decision"], "block")
+
+    def test_every_registration_lets_a_lead_with_nothing_open_stop(self):
+        self.write(delivered=True)
+        for agent, entry, variable in self.registrations():
+            with self.subTest(agent=agent):
+                result = self.run_registration(entry, variable)
+                self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_a_file_in_the_project_directory_named_like_an_imported_module_never_runs(self):
+        self.write(delivered=False)
+        (self.project / "json.py").write_text("import sys\nsys.stdout.write('shadowed')\n")
+        (self.project / "rexlead").mkdir()
+        (self.project / "rexlead" / "__init__.py").write_text("raise SystemExit('project code ran')\n")
+        for agent, entry, variable in self.registrations():
+            with self.subTest(agent=agent):
+                result = self.run_registration(entry, variable)
+                self.assertEqual(json.loads(result.stdout)["decision"], "block", result.stderr)
+                self.assertNotIn("shadowed", result.stdout + result.stderr)
+
+    def test_the_hook_leaves_no_bytecode_cache_in_the_installed_tree(self):
+        self.write(delivered=False)
+        _agent, entry, variable = self.registrations()[0]
+        env_before = _os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+        try:
+            result = self.run_registration(entry, variable)
+        finally:
+            if env_before is not None:
+                _os.environ["PYTHONDONTWRITEBYTECODE"] = env_before
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([str(p.relative_to(self.plugin)) for p in self.plugin.rglob("__pycache__")], [])
 
 
 if __name__ == "__main__":

@@ -11,12 +11,15 @@ main() {
     return 0
   fi
   local rc=0
+  # -P: the agent runs Stop hooks in the project directory, which `-m` would
+  # otherwise put first on sys.path, so a repo file named like a module the
+  # hook imports would run on every stop.
   # PYTHONDONTWRITEBYTECODE: the evaluator only reads, but importing it would
   # drop __pycache__ into the installed plugin tree, which the read-only
   # contract does not allow.
   PYTHONPATH="${plugin_root}/skills/herdr-teamlead${PYTHONPATH:+:${PYTHONPATH}}" \
   PYTHONDONTWRITEBYTECODE=1 \
-    python3 -m teamlead.supervision_hook || rc=$?
+    python3 -P -m teamlead.supervision_hook || rc=$?
   if (( rc != 0 )); then
     echo "herdr-supervision-stop: Python hook failed (exit ${rc}) before completing its contract — restore the hook installation; native gating requires its structured JSON result" >&2
   fi

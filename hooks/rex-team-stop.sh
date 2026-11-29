@@ -12,12 +12,15 @@ main() {
     return 0
   fi
   local rc=0
+  # -P: the agent runs Stop hooks in the project directory, which `-m` would
+  # otherwise put first on sys.path, so a repo file named like a module the
+  # gate imports would run on every stop.
   # PYTHONDONTWRITEBYTECODE: the gate only reads, and importing it would drop
   # __pycache__ into the installed plugin tree, which the read-only contract
   # does not allow.
   PYTHONPATH="${plugin_root}/skills/rex-teamlead${PYTHONPATH:+:${PYTHONPATH}}" \
   PYTHONDONTWRITEBYTECODE=1 \
-    python3 -m rexlead.supervision_hook || rc=$?
+    python3 -P -m rexlead.supervision_hook || rc=$?
   if (( rc != 0 )); then
     echo "rex-team-stop: Python hook failed (exit ${rc}) before completing its contract — restore the hook installation" >&2
   fi

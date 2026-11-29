@@ -26,11 +26,24 @@ import os
 import sys
 from pathlib import Path
 
+import hashlib
+
 from .team import Team, parse_time
+
+#: The only record version this gate reads; an older record has no `lead_session`, a newer one is the owner's to read.
+SUPPORTED_VERSION = 7
 
 
 def _bare(session):
     return session[len("session:"):] if isinstance(session, str) and session.startswith("session:") else session
+
+
+def _verified(stow):
+    """Whether a stowed note is still the bytes that were stowed: a missing or changed note releases nothing."""
+    try:
+        return hashlib.sha256(Path(stow["path"]).read_bytes()).hexdigest() == stow["sha256"]
+    except (OSError, KeyError, TypeError):
+        return False
 
 
 def evaluate(env, stderr):
@@ -46,7 +59,12 @@ def evaluate(env, stderr):
         except (OSError, json.JSONDecodeError):
             print("rex-team-stop: {} is unreadable — run `team status` on that task".format(path.name), file=stderr)
             continue
-        if not isinstance(record, dict) or _bare(record.get("lead_session")) != lead:
+        if not isinstance(record, dict) or record.get("schema_version") != SUPPORTED_VERSION:
+            # A non-owner reader treats any other version as no usable prior state and never migrates it.
+            if isinstance(record, dict) and isinstance(record.get("schema_version"), int) and record["schema_version"] > SUPPORTED_VERSION:
+                print("rex-team-stop: {} was written by a newer plugin — update coding-policy to gate it".format(path.name), file=stderr)
+            continue
+        if _bare(record.get("lead_session")) != lead:
             continue
         task = record.get("task", path.stem)
         pending, newest = [], None
@@ -64,7 +82,7 @@ def evaluate(env, stderr):
             newest = max(filter(None, [newest, parse_time(entry.get("opened_at"))]), default=None)
         if not pending and not open_items:
             continue
-        stowed = max(filter(None, (parse_time(s.get("at")) for s in record.get("stows") or [] if isinstance(s, dict))), default=None)
+        stowed = max(filter(None, (parse_time(s.get("at")) for s in record.get("stows") or [] if isinstance(s, dict) and _verified(s))), default=None)
         if stowed is not None and newest is not None and stowed >= newest:
             continue
         reasons.append("task {}: {}".format(task, "; ".join(
@@ -81,10 +99,6 @@ def main(stdin=None, stdout=None, stderr=None, env=None):
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     env = os.environ if env is None else env
-    # outer-boundary-process-contract: the agent reads this hook's stdout JSON
-    # (or nothing) and treats a traceback as an unparseable result; any failure
-    # here warns on stderr and allows the stop, because a propagating exception
-    # would break the Stop contract for every handoff.
     try:
         try:
             payload = json.loads(stdin.read() or "{}")
@@ -93,6 +107,12 @@ def main(stdin=None, stdout=None, stderr=None, env=None):
         if isinstance(payload, dict) and payload.get("stop_hook_active"):
             return 0
         reason = evaluate(env, stderr)
+    # outer-boundary-process-contract: the agent's silent-failure shape is a
+    # Stop hook that prints a traceback or exits non-zero, which it reads as an
+    # unparseable result; this catch prints one warning to stderr and allows
+    # the stop, because a hook that cannot tell whether this terminal is bound
+    # cannot justify holding it, and a propagating exception would break the
+    # Stop contract for every handoff.
     except Exception as exc:  # noqa: BLE001 — outer-boundary-process-contract
         print("rex-team-stop: could not evaluate ({}) — the stop is allowed".format(type(exc).__name__), file=stderr)
         return 0
