@@ -11,6 +11,17 @@
 # terminal is allowed with a warning.
 set -euo pipefail
 
+# marker_ok <file>: the file is exactly the line `schema_version: 1` and a newline (`cmp` exits 1 on a
+# difference and 2 when it cannot read, which is a warning and no marker).
+marker_ok() {
+  local rc=0
+  printf 'schema_version: 1\n' | cmp -s - "$1" || rc=$?
+  if (( rc == 2 )); then
+    echo "rex-team-stop: could not read the lead marker $1" >&2
+  fi
+  return $(( rc != 0 ))
+}
+
 # hold_once <stop-json> <why>: block once in a Rex lead's terminal, else warn and allow.
 hold_once() {
   local input="$1" why="$2"
@@ -23,7 +34,7 @@ hold_once() {
   bare="${bare#session:}"
   if [[ -n "$bare" && -z "${REX_TEAM_ROLE:-}" && "$bare" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ \
         && -f "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads/${bare}" ]] \
-     && [[ "$(cat "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads/${bare}" 2>/dev/null)" == 'schema_version: 1' ]]; then
+     && marker_ok "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads/${bare}"; then
     printf '{"decision": "block", "reason": "The Rex team Stop gate could not run (%s) — run team status --task <task> for each task of this round, then stop; the next stop is allowed."}\n' "$why"
   fi
   return 0
@@ -33,7 +44,8 @@ main() {
   local plugin_root input out rc=0
   plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   if ! input="$(cat)"; then
-    hold_once "" 'the Stop input could not be read'
+    # No Stop JSON means no stop_hook_active to read: holding would repeat on every stop and wedge the handoff.
+    echo 'rex-team-stop: the Stop input could not be read — the stop is allowed' >&2
     return 0
   fi
   if ! command -v python3 >/dev/null 2>&1; then

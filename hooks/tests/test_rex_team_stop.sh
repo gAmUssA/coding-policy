@@ -22,7 +22,10 @@
 #   9. python3 exits non-zero, a Rex terminal        -> one structured block naming the exit.
 #  10. python3 exits non-zero, stop_hook_active      -> silent, exit 0.
 #  11. python3 exits non-zero, a Rex terminal `team up` never marked -> silent, warning, exit 0.
-#  12. stdin unreadable (a directory), a marked lead                   -> one structured block, exit 0.
+#  12. stdin unreadable (a directory), a marked lead -> silent, warning, exit 0.
+#  13. a marker that is not exactly `schema_version: 1` and a newline -> no hold.
+#  14. the exact marker -> one structured block.
+#  (case 12 label continues)                  -> one structured block, exit 0.
 #
 # Run: bash hooks/tests/test_rex_team_stop.sh
 set -uo pipefail
@@ -68,7 +71,7 @@ JSON
 link_tools() {
   local dir="$1" body="${2:-}" tool src
   mkdir -p "$dir" || die "cannot create $dir"
-  for tool in bash cat dirname env printf; do
+  for tool in bash cat cmp dirname env printf; do
     src="$(command -v "$tool")" || die "$tool not found"
     ln -sf "$src" "$dir/$tool" || die "cannot link $tool"
   done
@@ -158,7 +161,20 @@ main() {
   OUT="$(env -i PATH="$real_path" REX_TEAM_HOME="$TMP/open" REX_SESSION="$LEAD" "$BASH" "$HOOK" 2>"$TMP/err" <"$TMP")"
   RC=$?
   ERR="$(cat "$TMP/err")"
-  expect_block 12 'could not be read'
+  expect_silent 12
+  [[ "$ERR" == *'could not be read'* ]] || fail "12: expected the warning on stderr (err=$ERR)"
+
+  local marker="$TMP/open/leads/${LEAD#session:}" content
+  for content in 'schema_version: 1' 'schema_version: 1\n\n' 'schema_version: 2\n' '' 'leader\n'; do
+    printf '%b' "$content" > "$marker" || die "cannot rewrite the marker"
+    echo "== 13. a malformed marker ($content) marks nothing =="
+    run_hook "$no_python" "$TMP/open" "$LEAD" "" '{}'
+    expect_silent 13
+  done
+  printf 'schema_version: 1\n' > "$marker" || die "cannot restore the marker"
+  echo "== 14. the exact marker marks a lead =="
+  run_hook "$no_python" "$TMP/open" "$LEAD" "" '{}'
+  expect_block 14 'python3 is missing'
 
   echo "test-summary: passed=$PASS failed=$FAIL token=$SUMMARY_TOKEN"
   (( FAIL == 0 ))

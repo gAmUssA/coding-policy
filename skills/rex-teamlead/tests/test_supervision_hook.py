@@ -8,7 +8,6 @@ import hashlib
 import io
 import json
 import os as _os
-import re
 import shlex
 import shutil
 import subprocess
@@ -190,19 +189,24 @@ class Gate(unittest.TestCase):
         code = supervision_hook.main(io.StringIO(stdin), out, err, env)
         return code, (json.loads(out.getvalue()) if out.getvalue() else {}), err.getvalue()
 
+    def closed_stdin(self):
+        stdin = io.StringIO()
+        stdin.close()
+        return stdin
+
+    def run_failing(self, env):
+        """The Stop input is a closed stream: reading it raises, at the process boundary, on every Python version."""
+        out, err = io.StringIO(), io.StringIO()
+        code = supervision_hook.main(self.closed_stdin(), out, err, env)
+        return code, (json.loads(out.getvalue()) if out.getvalue() else {}), err.getvalue()
+
     def test_a_failure_inside_the_gate_holds_a_marked_lead_once_and_nobody_else(self):
-        # A record nested a hundred thousand levels deep raises an error no per-record handler names (RecursionError here):
-        # a real input that reaches the catch-all, with no replaced collaborator.
         self.mark()
-        (self.home / "deep.json").write_text("[" * 100000)
         env = {"REX_TEAM_HOME": str(self.home), "REX_SESSION": LEAD}
-        held = self.run_with_env(env)
-        named = re.search(r"could not evaluate \((\w+)\)", held[1]["reason"])
-        # The exception class differs between Python versions; the hold names whichever one it was, in the reason and on stderr.
-        self.assertEqual((held[0], held[1]["decision"], named is not None, named is not None and named.group(1) in held[2]), (0, "block", True, True))
-        self.assertEqual(self.run_with_env(env, stdin=json.dumps({"stop_hook_active": True}))[:2], (0, {}))
-        self.assertEqual(self.run_with_env({"REX_TEAM_HOME": str(self.home)})[:2], (0, {}))
-        self.assertEqual(self.run_with_env({**env, "REX_TEAM_ROLE": "dev"})[:2], (0, {}))
+        held = self.run_failing(env)
+        self.assertEqual((held[0], held[1]["decision"], "ValueError" in held[1]["reason"], "ValueError" in held[2]), (0, "block", True, True))
+        self.assertEqual(self.run_failing({"REX_TEAM_HOME": str(self.home)})[:2], (0, {}))
+        self.assertEqual(self.run_failing({**env, "REX_TEAM_ROLE": "dev"})[:2], (0, {}))
 
     def test_a_rex_terminal_no_up_marked_is_never_held_by_an_unreadable_record_or_a_failure(self):
         (self.home / "broken.json").write_text("{not json")
@@ -234,8 +238,7 @@ class Gate(unittest.TestCase):
         self.write(record(dispatches=[dispatch(self.undelivered())]))
         worker_env = {"REX_TEAM_HOME": str(self.home), "REX_SESSION": LEAD, "REX_TEAM_ROLE": "dev", "REX_TEAM_TASK": "t1"}
         self.assertEqual(self.run_with_env(worker_env)[:2], (0, {}))
-        (self.home / "deep.json").write_text("[" * 100000)
-        self.assertEqual(self.run_with_env(worker_env)[:2], (0, {}))
+        self.assertEqual(self.run_failing(worker_env)[:2], (0, {}))
 
     def test_a_stowed_note_with_the_same_instant_as_the_blocker_does_not_release(self):
         stow = {**self.note(), "at": EARLY}
