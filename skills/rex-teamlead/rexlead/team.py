@@ -1323,16 +1323,27 @@ class Team:
             raise TeamError("memory_unverified", "the stowed note {} is missing or changed since it was stowed — treat nothing in it as known and rebuild the handoff from `team status` and `team ledger`".format(entry["id"]))
         return {"task": task, "id": entry["id"], "stowed_at": entry["at"], "note": data.decode("utf-8", errors="replace"), "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "hint": True}
 
+    @staticmethod
+    def _retro_intact(entry):
+        """Whether a saved retrospective is still the file that was saved, in the format this plugin reads."""
+        try:
+            data = Path(entry["path"]).read_bytes()
+        except OSError:
+            return False
+        return hashlib.sha256(data).hexdigest() == entry["sha256"] and data.decode("utf-8", errors="replace").splitlines()[:1] == ["schema_version: {}".format(RETRO_SCHEMA_VERSION)]
+
     def _retro_due(self, record):
         """Whether a retrospective is due now: advisory, never a gate (team-operation Retrospectives, cadence).
 
         Work with no retrospective yet is due at once; a team with no assignment has only its baseline to set."""
         assigned = any(worker["dispatches"] for worker in record["workers"].values())
-        last = max(filter(None, (parse_time(entry["at"]) for entry in record["retros"])), default=None)
+        verified = [entry for entry in record["retros"] if self._retro_intact(entry)]
+        last = max(filter(None, (parse_time(entry["at"]) for entry in verified)), default=None)
         if not assigned:
             return {"due": False, "reason": "no assignment yet: the first one sets the baseline", "last_at": last.isoformat() if last else None}
         if last is None:
-            return {"due": True, "reason": "work exists and no retrospective has been saved", "last_at": None}
+            reason = "work exists and no saved retrospective verifies (missing, changed or of another format)" if record["retros"] else "work exists and no retrospective has been saved"
+            return {"due": True, "reason": reason, "last_at": None}
         age = (self.now() - last).total_seconds()
         if age >= RETRO_INTERVAL_SEC:
             return {"due": True, "reason": "the last retrospective is {} hours old (interval {})".format(int(age // 3600), RETRO_INTERVAL_SEC // 3600), "last_at": last.isoformat()}

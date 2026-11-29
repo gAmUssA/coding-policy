@@ -1528,11 +1528,17 @@ class RetroCadenceTest(Fixture):
             fake.statuses[block] = status("working")
         return fake
 
-    def retro_at(self, when):
+    def retro_at(self, when, text="schema_version: 1\n\n# Retrospective\n"):
+        """A saved retrospective whose file exists and hashes to its record, unless `text` is None (file never written)."""
         record = self.state()
-        record["retros"].append({"id": "r{}".format(len(record["retros"]) + 1), "path": "/r.md", "sha256": "0" * 64, "at": when.isoformat(),
+        number = len(record["retros"]) + 1
+        path = Path(self.tmp.name) / "retro-{}.md".format(number)
+        if text is not None:
+            path.write_text(text)
+        record["retros"].append({"id": "r{}".format(number), "path": str(path), "sha256": hashlib.sha256((text or "").encode()).hexdigest(), "at": when.isoformat(),
                                  "covers": {"ledger": 0, "diagnoses": 0, "attention": 0, "stows": 0, "workers": 1}})
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        return path
 
     def due(self, fake):
         return self.cli(fake, "status", "--task", "t1")[1]["retro"]
@@ -1559,6 +1565,30 @@ class RetroCadenceTest(Fixture):
         retro = self.due(fake)
         self.assertEqual(retro["due"], True)
         self.assertIn("24 hours old", retro["reason"])
+
+    def test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt(self):
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=1), text=None)
+        retro = self.due(fake)
+        self.assertEqual((retro["due"], retro["last_at"]), (True, None))
+        self.assertIn("no saved retrospective verifies", retro["reason"])
+        self.setUp()
+        fake = self.started()
+        path = self.retro_at(SENT - dt.timedelta(hours=1))
+        self.assertEqual(self.due(fake)["due"], False)
+        path.write_text(path.read_text() + "edited\n")
+        self.assertEqual(self.due(fake)["due"], True)
+        self.setUp()
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=1), text="schema_version: 2\n\n# Retrospective\n")
+        self.assertEqual(self.due(fake)["due"], True)
+
+    def test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one(self):
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=30))
+        self.retro_at(SENT - dt.timedelta(hours=1), text=None)
+        retro = self.due(fake)
+        self.assertEqual((retro["due"], retro["last_at"]), (True, (SENT - dt.timedelta(hours=30)).isoformat()))
 
     def test_the_latest_retrospective_decides_not_the_oldest(self):
         fake = self.started()

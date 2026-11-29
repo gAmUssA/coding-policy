@@ -451,8 +451,8 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagno
 
 ## Step 21 — Write the Retrospective
 
-Runs before the workers are closed, because closing them removes the assignments and
-fix rounds its digest counts, and on every route that ends the round, whether or not
+Runs before the workers are closed: closing them removes the assignments and fix
+rounds its digest counts. It runs on every route that ends the round, whether or not
 the branch ships. Read the ledger, the reports and the diagnoses,
 write what held up the round and what to change next time in a note file, and
 save it; the command prepends a digest it computes from the record:
@@ -463,8 +463,8 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro 
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
 - `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
-- Reached because `retro.due` said so mid-round, with workers still needed: return to the step that sent you here and skip Step 22
-- Reached because the round is ending: proceed immediately to Step 22
+- `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 22
+- Round ending: proceed immediately to Step 22
 
 ## Step 22 — Close the Round
 
