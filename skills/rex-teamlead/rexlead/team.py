@@ -213,7 +213,8 @@ def invalid(record, version=SCHEMA_VERSION):
                 or entry["kind"] not in ATTENTION_KINDS or not isinstance(entry["role"], str) or not isinstance(entry["detail"], str)
                 or not isinstance(entry["opened_at"], str) or not utc_stamp(entry["opened_at"])
                 or (entry["resolved_at"] is None) != (entry["resolution"] is None)
-                or (entry["resolved_at"] is not None and not (isinstance(entry["resolved_at"], str) and utc_stamp(entry["resolved_at"]) and isinstance(entry["resolution"], str)))):
+                or (entry["resolved_at"] is not None and not (isinstance(entry["resolved_at"], str) and utc_stamp(entry["resolved_at"]) and isinstance(entry["resolution"], str)
+                                                              and entry["resolution"].strip() and len(entry["resolution"]) <= RESOLUTION_MAX))):
             return "an attention entry is not {id, kind, role, detail, opened_at, resolved_at, resolution} in the documented shape"
         seen.add(entry["id"])
     seen = set()
@@ -798,9 +799,10 @@ class Team:
         if number is not None:
             entry["bound"] = number
         diagnoses.append(entry)
-        self.store.save(record)
         if remedy == "stop":
-            self._attend(task, "stopped", writers[0], "the judge ruled stop on {}: implementation has ended with blocking work open".format(candidate))
+            # One atomic save: a ruling that ends the task never lacks the obligation that tells the operator.
+            self._open(record, "stopped", writers[0], "the judge ruled stop on {}: implementation has ended with blocking work open".format(candidate))
+        self.store.save(record)
         return {"task": task, "role": role, "remedy": remedy, "bound": number, "allowance": self._allowance(record), "diagnoses": len(diagnoses), "report": verdict["report"]}
 
     def _unconfirmed(self, task, role, what) -> NoReturn:
@@ -843,7 +845,9 @@ class Team:
             # A stall: no report, a terminal status, the wait's budget spent.
             result["stall"] = classify_stall(worker["worktree"], dispatch.get("head"))
         if state == "blocked":
-            self._attend(task, "blocked", role, "{} is blocked on a {} prompt in tab {}-{}".format(role, status.get("kind") or "dialog", task, role))
+            # Only a kind this plugin knows is named; Rex's own text never reaches the record.
+            what = "permission" if status.get("kind") == "permission" else "dialog"
+            self._attend(task, "blocked", role, "{} is blocked on a {} prompt in tab {}-{}".format(role, what, task, role))
         elif state == "error":
             self._attend(task, "error", role, "{}'s agent reported an error in tab {}-{}".format(role, task, role))
         elif "stall" in result:
@@ -1052,14 +1056,19 @@ class Team:
         record["ledger"].append({"event": event, "at": self.now().isoformat(), **fields})
         return True
 
+    def _open(self, record, kind, role, detail):
+        """Add an obligation to `record` unless an open one for this kind and role exists; True when it was added."""
+        if any(entry["kind"] == kind and entry["role"] == role and entry["resolved_at"] is None for entry in record["attention"]):
+            return False
+        record["attention"].append({"id": "a{}".format(len(record["attention"]) + 1), "kind": kind, "role": role, "detail": detail,
+                                    "opened_at": self.now().isoformat(), "resolved_at": None, "resolution": None})
+        return True
+
     def _attend(self, task, kind, role, detail):
-        """Open an obligation for the operator on a freshly read record unless an open one for this kind and role exists."""
+        """Open an obligation on a freshly read record and save it."""
         fresh = self.store.load(task)
-        if any(entry["kind"] == kind and entry["role"] == role and entry["resolved_at"] is None for entry in fresh["attention"]):
-            return
-        fresh["attention"].append({"id": "a{}".format(len(fresh["attention"]) + 1), "kind": kind, "role": role, "detail": detail,
-                                   "opened_at": self.now().isoformat(), "resolved_at": None, "resolution": None})
-        self.store.save(fresh)
+        if self._open(fresh, kind, role, detail):
+            self.store.save(fresh)
 
     def attention(self, task, include_resolved=False):
         """The obligations the operator still owes an answer, oldest first."""
@@ -1084,7 +1093,10 @@ class Team:
     def stow(self, task, note):
         """Keep the lead's handoff note outside its conversation; the note is a hint for a later lead, never an authority."""
         record = self.store.load(task)
-        text = Path(note).read_bytes()
+        try:
+            text = Path(note).read_bytes()
+        except OSError as exc:
+            raise TeamError("note_unreadable", "the note {} could not be read ({}) — pass the path of a readable text file".format(note, type(exc).__name__)) from None
         if not text.strip() or len(text) > STOW_MAX_BYTES:
             raise UsageError("the note is 1 to {} bytes of text".format(STOW_MAX_BYTES))
         stow_id = "s{}".format(len(record["stows"]) + 1)

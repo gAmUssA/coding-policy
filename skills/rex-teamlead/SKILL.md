@@ -38,7 +38,7 @@ skills/rex-teamlead/state-schema.md
 | `diagnose` | `--task`, `--role` (the judge), `--assessment` (the investigator), `--candidate` | `remedy`, `bound`, `allowance`, `diagnoses`, `report`; `replayed` when the ruling was already recorded | Appends the judge's ruling to the task record, or returns it again; exit 1 `candidate_mismatch`, `replay_mismatch`, `checkout_moved`, `fix_overrun`, `diagnosis_unverified`, `not_exhausted`, `fix_stopped`, `diagnoses_spent`, `not_dispatched`, `not_delivered`, `review_mismatch`, `no_verdict`, `assessment_mismatch`, `assessment_stale`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing`; exit 2 when `--role` is not a judge role or `--assessment` is not an investigator role |
 | `attention` | `--task`, optional `--all` | `open`, `entries` (each `id`, `kind`, `role`, `detail`, `opened_at`, `resolved_at`, `resolution`) | None; the entries were opened by `wait`, `assign` and `diagnose` |
 | `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
-| `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 2 for an empty or over-long note |
+| `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 1 `note_unreadable`, exit 2 for an empty or over-long note |
 | `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `next_diagnosis`: the `investigator` and `judge` role names to use | None |
@@ -87,8 +87,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - Present each open obligation to the operator before any other action
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
 
-Whenever a later step tells you to tell the operator something, `attention`
-lists it. Before you hand the round to another lead, `stow` a note of where it
+Whenever a later step tells you to tell the operator about a blocked, errored
+or stalled worker, an exhausted allowance, an unconfirmed delivery or a `stop`
+ruling, `attention` lists it; every other refusal is in the command's error. Before you hand the round to another lead, `stow` a note of where it
 stands:
 
 ```bash
