@@ -866,6 +866,22 @@ class DiagnoseTest(Fixture):
         self.assertEqual(len(self.state()["diagnoses"]), 1)
         self.assertEqual(first[1]["allowance"], again[1]["allowance"])
 
+    def test_a_ruling_whose_report_changed_grants_no_fix_round(self):
+        self.exhaust()
+        self.diagnosis(remedy="continue", bound="2")
+        report = Path(self.state()["diagnoses"][0]["report"])
+        report.write_text(report.read_text() + "tampered\n")
+        code, _, err = self.cli(self.fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        self.assertEqual((code, err["error"]["code"]), (1, "diagnosis_unverified"))
+
+    def test_a_ruling_whose_report_is_gone_grants_no_fix_round(self):
+        self.exhaust()
+        self.diagnosis(remedy="continue", bound="2")
+        Path(self.state()["diagnoses"][0]["report"]).unlink()
+        self.fake.statuses[self.block] = status("done", at=BEFORE)
+        code, _, err = self.cli(self.fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        self.assertEqual((code, err["error"]["code"]), (1, "diagnosis_unverified"))
+
     def test_status_names_the_next_pair_of_diagnosis_roles(self):
         self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[1]["next_diagnosis"], {"investigator": "spec-investigator-1", "judge": "judge-1"})
         self.exhaust()
@@ -894,7 +910,7 @@ class DiagnoseTest(Fixture):
         self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
 
     def test_a_malformed_diagnosis_sequence_is_corrupt(self):
-        entry = {"judge": "judge", "nonce": "n", "candidate": "c", "assessment": "/r", "recorded_at": SENT.isoformat()}
+        entry = {"judge": "judge", "nonce": "n", "candidate": "c", "assessment": "/r", "report": "/j", "report_sha256": "0" * 64, "recorded_at": SENT.isoformat()}
         go, re_, stop = {**entry, "remedy": "continue", "bound": 1}, {**entry, "remedy": "restructure", "bound": 1}, {**entry, "remedy": "stop"}
         sequences = [[re_, go], [go, stop, go], [go, go, go], [stop, stop], [go, go, re_, re_, re_], [go] * 6]
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
@@ -2007,8 +2023,8 @@ class StateTest(Fixture):
         fake = FakeRex()
         self.spawned(fake)
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
-        good = {"judge": "judge", "nonce": "n", "remedy": "continue", "bound": 2, "candidate": "c", "assessment": "/r", "recorded_at": SENT.isoformat()}
-        for entry in ({**good, "remedy": "retry"}, {**good, "bound": 6}, {**good, "bound": 0}, {**good, "bound": True},
+        good = {"judge": "judge", "nonce": "n", "remedy": "continue", "bound": 2, "candidate": "c", "assessment": "/r", "report": "/j", "report_sha256": "0" * 64, "recorded_at": SENT.isoformat()}
+        for entry in ({**good, "remedy": "stop", "bound": None}, {**good, "report_sha256": 5}, {k: v for k, v in good.items() if k != "report"}, {**good, "remedy": "retry"}, {**good, "bound": 6}, {**good, "bound": 0}, {**good, "bound": True},
                       {k: v for k, v in good.items() if k != "bound"}, {**good, "remedy": "stop"}, {**good, "recorded_at": "2026-11-07"}, "x"):
             bad = self.state()
             bad["diagnoses"] = [entry]

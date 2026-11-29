@@ -28,8 +28,10 @@ Diagnosis, one per recorded `diagnose`:
 | `judge` | string | The judge role that ruled |
 | `nonce` | string | The judge dispatch's nonce; one dispatch records once |
 | `remedy` | string | `continue`, `restructure` or `stop` |
-| `bound` | integer, optional | 1 to `BOUND_CEILING`; present for `continue` and `restructure`, absent for `stop` |
+| `bound` | integer, optional | 1 to `BOUND_CEILING`; present for `continue` and `restructure`; absent, never null, for `stop` |
 | `candidate` | string | The commit the judge reviewed |
+| `report` | string | The judge's report path |
+| `report_sha256` | string | SHA-256 of that report when recorded; `assign --fix` refuses with `diagnosis_unverified` once the file is missing or differs |
 | `assessment` | string | The investigator report the judge cited |
 | `recorded_at` | string | ISO-8601 with a UTC offset (`+00:00`), as `sent_at` |
 

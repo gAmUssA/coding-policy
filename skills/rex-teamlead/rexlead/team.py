@@ -19,6 +19,7 @@ dispatch's nonce. Nothing parses pane text.
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -160,7 +161,7 @@ class Store:
 
 
 RECORD_FIELDS = {"task": str, "repo": str, "base": str, "session": str, "workers": dict}
-DIAGNOSIS_FIELDS = {"judge": str, "nonce": str, "remedy": str, "candidate": str, "assessment": str, "recorded_at": str}
+DIAGNOSIS_FIELDS = {"judge": str, "nonce": str, "remedy": str, "candidate": str, "assessment": str, "report": str, "report_sha256": str, "recorded_at": str}
 WORKER_FIELDS = {"agent": str, "window": str, "block": str, "worktree": str, "commit": str, "dispatches": list}
 #: What a finished `wait` shows on the worker's tab, by outcome.
 OUTCOME_LABELS = {"delivered": "delivered", "undelivered": "no report", "blocked": "blocked", "error": "error"}
@@ -188,9 +189,9 @@ def invalid(record, version=SCHEMA_VERSION):
     for entry in diagnoses:
         if (not isinstance(entry, dict) or any(not isinstance(entry.get(f), k) for f, k in DIAGNOSIS_FIELDS.items())
                 or entry["remedy"] not in LADDER or not utc_stamp(entry["recorded_at"])
-                or (entry["remedy"] == "stop") != (entry.get("bound") is None)
-                or (entry.get("bound") is not None and (type(entry["bound"]) is not int or not 1 <= entry["bound"] <= BOUND_CEILING))):
-            return "a diagnosis is not {judge, nonce, remedy, candidate, assessment, recorded_at, bound for a non-stop remedy}"
+                or ("bound" in entry) == (entry["remedy"] == "stop")
+                or ("bound" in entry and (type(entry["bound"]) is not int or not 1 <= entry["bound"] <= BOUND_CEILING))):
+            return "a diagnosis is not {judge, nonce, remedy, candidate, assessment, report, report_sha256, recorded_at, bound for a non-stop remedy only}"
     if len(diagnoses) > MAX_DIAGNOSES:
         return "more than {} diagnoses".format(MAX_DIAGNOSES)
     for position, entry in enumerate(diagnoses):
@@ -596,6 +597,8 @@ class Team:
         if fix and not worker.get("branch"):
             raise UsageError("{} is a read-only worker; only a writer has fix rounds".format(role))
         diagnoses = record.get("diagnoses", [])
+        if fix:
+            self._verify_diagnoses(diagnoses)
         if fix and diagnoses and diagnoses[-1]["remedy"] == "stop":
             raise TeamError("fix_stopped", "the judge's remedy is `stop`: implementation on this task has ended — bring the remaining findings to the operator")
         allowance = self._allowance(record)
@@ -628,6 +631,17 @@ class Team:
             self._unconfirmed(task, role, "the brief is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused"))
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
+
+    @staticmethod
+    def _verify_diagnoses(diagnoses):
+        """A recorded ruling grants rounds or ends the task only while its report is still the one that was read."""
+        for entry in diagnoses:
+            try:
+                digest = hashlib.sha256(Path(entry["report"]).read_bytes()).hexdigest()
+            except OSError:
+                digest = None
+            if digest != entry["report_sha256"]:
+                raise TeamError("diagnosis_unverified", "the judge report {} for the recorded {} ruling is missing or changed — no fix round is granted on it; bring the diagnosis to the operator".format(entry["report"], entry["remedy"]))
 
     @staticmethod
     def _allowance(record):
@@ -714,7 +728,8 @@ class Team:
                     raise TeamError("rung_spent", "the `{}` rung was already repeated once — descend the ladder".format(remedy))
                 if not progress:
                     raise TeamError("progress_missing", "repeating the `{}` rung needs one `progress:` line naming what the prior remedy changed".format(remedy))
-        entry = {"judge": role, "nonce": verdict["nonce"], "remedy": remedy, "candidate": candidate, "assessment": found["report"], "recorded_at": self.now().isoformat()}
+        entry = {"judge": role, "nonce": verdict["nonce"], "remedy": remedy, "candidate": candidate, "assessment": found["report"], "report": verdict["report"],
+                 "report_sha256": hashlib.sha256(Path(verdict["report"]).read_bytes()).hexdigest(), "recorded_at": self.now().isoformat()}
         if number is not None:
             entry["bound"] = number
         diagnoses.append(entry)
