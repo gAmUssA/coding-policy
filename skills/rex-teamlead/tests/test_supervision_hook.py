@@ -176,15 +176,25 @@ class Gate(unittest.TestCase):
         out = self.run_gate()[1]
         self.assertIn("could not read t1", out["reason"])
 
-    def test_an_unexpected_failure_holds_a_lead_in_rex_once_and_nobody_else(self):
-        original = supervision_hook.evaluate
-        supervision_hook.evaluate = lambda env, stderr: (_ for _ in ()).throw(RuntimeError("boom"))
-        try:
-            held = self.run_gate()
-            free = self.run_gate(session=None)
-        finally:
-            supervision_hook.evaluate = original
-        self.assertEqual((held[1]["decision"], "boom" in held[2], free[1], "RuntimeError" in held[2]), ("block", False, {}, True))
+    def run_with_env(self, env, stdin="{}"):
+        out, err = io.StringIO(), io.StringIO()
+        code = supervision_hook.main(io.StringIO(stdin), out, err, env)
+        return code, (json.loads(out.getvalue()) if out.getvalue() else {}), err.getvalue()
+
+    def test_a_failure_inside_the_gate_holds_a_lead_in_rex_once_and_nobody_else(self):
+        # A home path with a NUL byte makes the directory listing raise, a real input and no replaced collaborator.
+        bad = {"REX_TEAM_HOME": str(self.home) + "\x00"}
+        held = self.run_with_env({**bad, "REX_SESSION": LEAD})
+        self.assertEqual((held[0], held[1]["decision"], "ValueError" in held[1]["reason"], "ValueError" in held[2]), (0, "block", True, True))
+        self.assertEqual(self.run_with_env({**bad, "REX_SESSION": LEAD}, stdin=json.dumps({"stop_hook_active": True}))[:2], (0, {}))
+        self.assertEqual(self.run_with_env(bad)[:2], (0, {}))
+
+    def test_a_rex_worker_is_never_held_by_an_unreadable_record_or_an_open_round(self):
+        (self.home / "broken.json").write_text("{not json")
+        self.write(record(dispatches=[dispatch(self.undelivered())]))
+        worker_env = {"REX_TEAM_HOME": str(self.home), "REX_SESSION": LEAD, "REX_TEAM_ROLE": "dev", "REX_TEAM_TASK": "t1"}
+        self.assertEqual(self.run_with_env(worker_env)[:2], (0, {}))
+        self.assertEqual(self.run_with_env({**worker_env, "REX_TEAM_HOME": str(self.home) + "\x00"})[:2], (0, {}))
 
     def test_a_stowed_note_with_the_same_instant_as_the_blocker_does_not_release(self):
         stow = {**self.note(), "at": EARLY}

@@ -11,8 +11,11 @@ Contract:
           `~/.rex-team`).
   stdout: on a block, one JSON object `{"decision":"block","reason":"<text>"}`;
           otherwise nothing.
-  exit  : always 0. Anything it cannot read allows the stop and warns on
-          stderr: a supervision nudge never wedges a handoff.
+  exit  : always 0. A record it cannot read, or a failure inside the gate,
+          holds a Rex terminal once with a structured block that names the
+          problem; a terminal outside Rex, and a Rex worker (`REX_TEAM_ROLE`
+          set), is never held. The next stop in the chain is allowed, so the
+          gate cannot wedge a handoff.
   reads : task records only; nothing is written, migrated or created.
 
 Blocks, once per handoff chain (`stop_hook_active` allows immediately), while a
@@ -80,7 +83,8 @@ UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError)
 def evaluate(env, stderr):
     """The reason a lead in a Rex terminal may not stop yet, or None."""
     lead = _bare(env.get("REX_SESSION"))
-    if not lead:
+    if not lead or env.get("REX_TEAM_ROLE"):
+        # No Rex terminal, or a worker spawned by `team spawn`: never a lead.
         return None
     home = Path(env.get("REX_TEAM_HOME") or Path.home() / ".rex-team")
     reasons, unknown = [], []
@@ -131,7 +135,7 @@ def main(stdin=None, stdout=None, stderr=None, env=None):
     # for every handoff and the next stop in the chain is allowed anyway.
     except Exception as exc:  # noqa: BLE001 — outer-boundary-process-contract
         print("rex-team-stop: could not evaluate ({})".format(type(exc).__name__), file=stderr)
-        if env.get("REX_SESSION"):
+        if env.get("REX_SESSION") and not env.get("REX_TEAM_ROLE"):
             stdout.write(json.dumps({"decision": "block", "reason": "The Rex team Stop gate could not evaluate ({}) — run `team status --task <task>` for each task of this round, then stop; the next stop is allowed.".format(type(exc).__name__)}) + "\n")
         return 0
     if reason:
