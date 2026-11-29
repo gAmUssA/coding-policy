@@ -168,6 +168,11 @@ def utcnow():
     return dt.datetime.now(dt.timezone.utc)
 
 
+def budget_left(deadline, now):
+    """Seconds of a shared wait budget still unspent: never negative, so a spent budget still allows one status check."""
+    return max((deadline - now).total_seconds(), 0.0)
+
+
 def parse_time(text):
     try:
         return dt.datetime.fromisoformat(text)
@@ -702,22 +707,25 @@ class Team:
                     try:
                         record = json.loads(other.read_text())
                     except (OSError, ValueError):
-                        self.warn("team: keeping the lead marker: {} cannot be read".format(other.name))
+                        self.warn("team: keeping the lead marker: {} cannot be read — check its permissions, or restore or remove it, then run `team down` again".format(other.name))
                         return  # a record it cannot read might still be this terminal's round: keep the marker
                     version = record.get("schema_version") if isinstance(record, dict) else None
                     if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
-                        self.warn("team: keeping the lead marker: {} is of a schema_version this plugin does not read ({!r})".format(other.name, version))
+                        if type(version) is int and version > SCHEMA_VERSION:
+                            self.warn("team: keeping the lead marker: {} is of schema_version {}, newer than this plugin reads ({}) — update coding-policy, then run `team down` again".format(other.name, version, SCHEMA_VERSION))
+                        else:
+                            self.warn("team: keeping the lead marker: {} has an invalid schema_version ({!r}) — restore it from a backup, or remove it only if its round is over, then run `team down` again".format(other.name, version))
                         return  # a version this plugin does not read might be this terminal's round: keep the marker
                     problem = invalid(record, version) or (None if record["task"] == other.stem else "it records task {!r}".format(record["task"]))
                     if problem:
-                        self.warn("team: keeping the lead marker: {} is malformed ({})".format(other.name, problem))
+                        self.warn("team: keeping the lead marker: {} is malformed ({}) — restore it from a backup or remove it if its round is over, then run `team down` again".format(other.name, problem))
                         return
                     if version < 7 or record["lead_session"] != self.lead_session or not record["workers"]:
                         continue
                     try:
                         live = self.rex.live_blocks(record["session"])
                     except RexError as exc:
-                        self.warn("team: keeping the lead marker: Rex could not confirm the workers of {} ({})".format(other.stem, exc.message))
+                        self.warn("team: keeping the lead marker: Rex could not confirm the workers of {} ({}) — check the server with `rex whoami`, then run `team down` again".format(other.stem, exc.message))
                         return
                     if any(worker["block"] in live for worker in record["workers"].values()):
                         return  # a worker of another round this terminal leads is confirmed live
@@ -1497,7 +1505,7 @@ class Team:
             deadline = self.now() + dt.timedelta(seconds=timeout)
             for row in rows:
                 if row["ask"] == "pending":
-                    remaining = (deadline - self.now()).total_seconds()
+                    remaining = budget_left(deadline, self.now())
                     row["ask"], answer, observed, error = self._collect(record, row["role"], record["workers"][row["role"]], asked[row["role"]], remaining)
                     if answer:
                         row["answer"] = answer

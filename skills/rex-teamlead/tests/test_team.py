@@ -114,7 +114,8 @@ class FakeRex:
         self.live = list(live)
         self.launched, self.writes, self.closed = [], [], []
         self.responders = {}
-        self.wait_spy: "Callable[..., Any] | None" = None
+        self.event_batches: "list[list[str]] | None" = None  # one batch of stream lines per `rex events` call, in order
+        self.on_events: "Callable[[], None] | None" = None  # runs each time a `rex events` stream is opened
         self.fail_events = False
         self.next_block = 1
 
@@ -179,15 +180,15 @@ class FakeRex:
     def events(self, argv):
         if self.fail_events:
             raise OSError(2, "No such file or directory")
+        if self.on_events is not None:
+            self.on_events()
+        if self.event_batches is not None:
+            return Stream(self.event_batches.pop(0) if self.event_batches else [], self.close_stream)
         lines, self.queued = self.queued, []
         return Stream(lines, self.close_stream)
 
     def client(self):
-        rex = Rex(binary="rex", runner=self.runner, events=self.events)
-        if self.wait_spy is not None:
-            real, spy = rex.wait_status, self.wait_spy
-            setattr(rex, "wait_status", lambda session, block, accept, timeout_sec: spy(real, session, block, accept, timeout_sec))
-        return rex
+        return Rex(binary="rex", runner=self.runner, events=self.events)
 
 
 def git(*args, cwd):
@@ -1738,13 +1739,9 @@ class StandupAskTest(Fixture):
     def test_a_silent_worker_row_shows_the_state_observed_after_the_wait(self):
         fake = FakeRex()
         block = self.spawned(fake)["block"]
-
-        def spy(real, session, blk, accept, timeout_sec):
-            fake.statuses[block] = status("working")
-            raise Timeout("silent")
-
-        fake.wait_spy = spy
-        row = self.ask(fake)[1]["workers"][0]
+        # The worker starts a turn when the question lands and never finishes it: the real wait runs out its budget.
+        fake.responders[block] = lambda text: fake.statuses.__setitem__(block, status("working"))
+        row = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "1")[1]["workers"][0]
         self.assertEqual((row["ask"], row["state"]), ("no_answer", "working"))
 
     def test_a_paste_nobody_answered_is_unconfirmed_and_opens_an_obligation(self):
@@ -1771,18 +1768,40 @@ class StandupAskTest(Fixture):
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")
-        self.spawned(fake, "review")
-        calls = []
+        review = self.spawned(fake, "review")["block"]
 
-        def spy(real, session, block, accept, timeout_sec):
-            calls.append(timeout_sec)
-            self.offset += dt.timedelta(seconds=timeout_sec)  # a silent worker uses the whole of what it was given
-            raise Timeout("silent")
+        def respond(text):
+            # The worker writes its answer but its status change reaches the lead only as a stream event.
+            found, nonce = re.search(r"^    (/\S+)$", text, re.M), re.search(r"task-nonce: (\S+)", text)
+            assert found and nonce
+            Path(found.group(1)).write_text("task-nonce: {}\n{}".format(nonce.group(1), self.ANSWER))
 
-        fake.wait_spy = spy
-        out = self.ask(fake)[1]
-        self.assertEqual(calls, [5, 0])
-        self.assertEqual([r["ask"] for r in out["workers"]], ["no_answer", "no_answer"])
+        fake.responders[review] = respond
+        fake.event_batches = [[], [event(review, status("done"))]]
+        # Opening the first wait's stream stands for dev's silent wait using the whole budget.
+        fake.on_events = lambda: setattr(self, "offset", self.offset + dt.timedelta(seconds=1))
+        rows = {r["role"]: r["ask"] for r in self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "1")[1]["workers"]}
+        self.assertEqual(rows, {"dev": "no_answer", "review": "no_answer"})
+
+    def test_a_worker_still_gets_its_answer_when_the_budget_is_not_spent(self):
+        fake = FakeRex()
+        review = self.spawned(fake, "review")["block"]
+
+        def respond(text):
+            found, nonce = re.search(r"^    (/\S+)$", text, re.M), re.search(r"task-nonce: (\S+)", text)
+            assert found and nonce
+            Path(found.group(1)).write_text("task-nonce: {}\n{}".format(nonce.group(1), self.ANSWER))
+
+        fake.responders[review] = respond
+        fake.event_batches = [[event(review, status("done"))]]
+        self.assertEqual(self.ask(fake)[1]["workers"][0]["ask"], "answered")
+
+    def test_the_shared_budget_shrinks_as_time_passes_and_never_goes_negative(self):
+        deadline = SENT + dt.timedelta(seconds=5)
+        self.assertEqual(teammod.budget_left(deadline, SENT), 5.0)
+        self.assertEqual(teammod.budget_left(deadline, SENT + dt.timedelta(seconds=3.5)), 1.5)
+        self.assertEqual(teammod.budget_left(deadline, deadline), 0.0)
+        self.assertEqual(teammod.budget_left(deadline, deadline + dt.timedelta(seconds=9)), 0.0)
 
     def test_a_timeout_below_one_second_is_a_usage_error(self):
         fake = FakeRex()
@@ -2373,7 +2392,7 @@ class MarkerLifecycleTest(Fixture):
         fake.bad_sessions = {"session:t2-elsewhere"}
         self.cli(fake, "down", "--task", "t1")
         self.assertTrue(self.marker.exists())
-        self.assertTrue(any("Rex could not confirm the workers of t2" in w for w in self.warnings), self.warnings)
+        self.assertTrue(any("Rex could not confirm the workers of t2" in w and "rex whoami" in w for w in self.warnings), self.warnings)
 
     def test_a_malformed_record_of_any_readable_version_keeps_the_marker_and_says_so(self):
         fake = FakeRex()
@@ -2385,7 +2404,19 @@ class MarkerLifecycleTest(Fixture):
             other.write_text(json.dumps(broken))
             self.cli(fake, "down", "--task", "t1")
             self.assertTrue(self.marker.exists(), broken)
-            self.assertTrue(any("keeping the lead marker" in w and "t2.json" in w for w in self.warnings), self.warnings)
+            self.assertTrue(any("keeping the lead marker" in w and "t2.json" in w and "then run `team down` again" in w for w in self.warnings), self.warnings)
+            if broken["schema_version"] == 0:
+                self.assertTrue(any("invalid schema_version (0)" in w and "restore it from a backup" in w for w in self.warnings), self.warnings)
+
+    def test_a_newer_schema_version_tells_the_operator_to_update(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        other.write_text(json.dumps({**json.loads(other.read_text()), "schema_version": 99}))
+        self.cli(fake, "down", "--task", "t1")
+        self.assertTrue(self.marker.exists())
+        self.assertTrue(any("schema_version 99, newer than this plugin reads" in w and "update coding-policy" in w for w in self.warnings), self.warnings)
 
     def test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker(self):
         fake = FakeRex()
@@ -2403,7 +2434,7 @@ class MarkerLifecycleTest(Fixture):
         (Path(self.env["REX_TEAM_HOME"]) / "t2.json").write_text("{not json")
         self.cli(fake, "down", "--task", "t1")
         self.assertTrue(self.marker.exists())
-        self.assertTrue(any("t2.json cannot be read" in w for w in self.warnings), self.warnings)
+        self.assertTrue(any("t2.json cannot be read" in w and "check its permissions, or restore or remove it" in w for w in self.warnings), self.warnings)
 
     def test_the_release_never_removes_another_terminals_marker(self):
         fake = FakeRex()
