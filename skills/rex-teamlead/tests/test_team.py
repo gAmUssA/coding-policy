@@ -1480,10 +1480,11 @@ class StandupTest(Fixture):
         self.assertEqual((row["role"], row["agent"], row["state"], row["dispatches"], row["delivered"], row["fix_rounds"], row["check"], row["open_attention"]),
                          ("dev", "claude", "working", 1, False, 1, None, 0))
         lines = out["markdown"].splitlines()
-        self.assertEqual(len(lines), 3)
-        self.assertTrue(lines[0].startswith("| role") and set(lines[1]) <= set("| -"))
-        self.assertIn("working", lines[2])
-        self.assertEqual(len({len(line) for line in lines}), 1)
+        table = lines[:3]
+        self.assertEqual(lines[3:], ["", "retrospective: due — work exists and no retrospective has been saved"])
+        self.assertTrue(table[0].startswith("| role") and set(table[1]) <= set("| -"))
+        self.assertIn("working", table[2])
+        self.assertEqual(len({len(line) for line in table}), 1)
 
     def test_a_reviewer_has_no_fix_rounds_and_a_worker_with_no_assignment_is_not_delivered_or_unknown(self):
         fake = FakeRex()
@@ -1506,13 +1507,110 @@ class StandupTest(Fixture):
         fake = FakeRex()
         self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
         out = self.cli(fake, "standup", "--task", "t1")[1]
-        self.assertEqual((out["workers"], len(out["markdown"].splitlines())), ([], 2))
+        self.assertEqual((out["workers"], len(out["markdown"].splitlines())), ([], 4))
+        self.assertEqual(out["markdown"].splitlines()[-1], "retrospective: not due — no assignment yet: the first one sets the baseline")
 
     def test_a_worker_whose_tab_is_gone_reads_unknown(self):
         fake = FakeRex()
         block = self.spawned(fake)["block"]
         del fake.statuses[block]
         self.assertEqual(self.cli(fake, "standup", "--task", "t1")[1]["workers"][0]["state"], "unknown")
+
+
+class RetroCadenceTest(Fixture):
+    """Whether a retrospective is due: advisory, from the record and the lead's clock."""
+
+    def started(self, assigned=True):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        if assigned:
+            self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+            fake.statuses[block] = status("working")
+        return fake
+
+    def retro_at(self, when, text: "str | None" = "schema_version: 1\n\n# Retrospective\n"):
+        """A saved retrospective whose file exists and hashes to its record, unless `text` is None (file never written)."""
+        record = self.state()
+        number = len(record["retros"]) + 1
+        path = Path(self.tmp.name) / "retro-{}.md".format(number)
+        if text is not None:
+            path.write_text(text)
+        record["retros"].append({"id": "r{}".format(number), "path": str(path), "sha256": hashlib.sha256((text or "").encode()).hexdigest(), "at": when.isoformat(),
+                                 "covers": {"ledger": 0, "diagnoses": 0, "attention": 0, "stows": 0, "workers": 1}})
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        return path
+
+    def due(self, fake):
+        return self.cli(fake, "status", "--task", "t1")[1]["retro"]
+
+    def test_a_team_with_no_assignment_only_sets_its_baseline(self):
+        retro = self.due(self.started(assigned=False))
+        self.assertEqual((retro["due"], retro["last_at"]), (False, None))
+        self.assertIn("baseline", retro["reason"])
+
+    def test_work_with_no_retrospective_is_due_at_once(self):
+        retro = self.due(self.started())
+        self.assertEqual((retro["due"], retro["last_at"]), (True, None))
+        self.assertIn("no retrospective has been saved", retro["reason"])
+
+    def test_a_retrospective_inside_the_interval_means_not_due(self):
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=23, minutes=59, seconds=59))
+        retro = self.due(fake)
+        self.assertEqual((retro["due"], retro["last_at"]), (False, "2026-11-06T12:00:01+00:00"))
+
+    def test_a_retrospective_exactly_one_interval_old_is_due_again(self):
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=24))
+        retro = self.due(fake)
+        self.assertEqual(retro["due"], True)
+        self.assertIn("24 hours old", retro["reason"])
+
+    def test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt(self):
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=1), text=None)
+        retro = self.due(fake)
+        self.assertEqual((retro["due"], retro["last_at"]), (True, None))
+        self.assertIn("no saved retrospective verifies", retro["reason"])
+        self.setUp()
+        fake = self.started()
+        path = self.retro_at(SENT - dt.timedelta(hours=1))
+        self.assertEqual(self.due(fake)["due"], False)
+        path.write_text(path.read_text() + "edited\n")
+        self.assertEqual(self.due(fake)["due"], True)
+        self.setUp()
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=1), text="schema_version: 2\n\n# Retrospective\n")
+        self.assertEqual(self.due(fake)["due"], True)
+
+    def test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one(self):
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(hours=30))
+        self.retro_at(SENT - dt.timedelta(hours=1), text=None)
+        retro = self.due(fake)
+        self.assertEqual((retro["due"], retro["last_at"]), (True, (SENT - dt.timedelta(hours=30)).isoformat()))
+
+    def test_the_latest_retrospective_decides_not_the_oldest(self):
+        fake = self.started()
+        self.retro_at(SENT - dt.timedelta(days=9))
+        self.retro_at(SENT - dt.timedelta(hours=1))
+        self.assertEqual(self.due(fake)["due"], False)
+
+    def test_saving_a_retrospective_clears_it_and_standup_says_so(self):
+        fake = self.started()
+        note = Path(self.tmp.name) / "n.md"
+        note.write_text("what held up\n")
+        self.assertEqual(self.cli(fake, "standup", "--task", "t1")[1]["retro"]["due"], True)
+        self.assertEqual(self.cli(fake, "retro", "--task", "t1", "--note", str(note))[0], 0)
+        out = self.cli(fake, "standup", "--task", "t1")[1]
+        self.assertEqual(out["retro"]["due"], False)
+        self.assertTrue(out["markdown"].splitlines()[-1].startswith("retrospective: not due"))
+
+    def test_due_never_blocks_a_command(self):
+        fake = self.started()
+        self.assertEqual(self.due(fake)["due"], True)
+        for argv in (["status"], ["standup"], ["ledger"], ["attention"]):
+            self.assertEqual(self.cli(fake, *argv, "--task", "t1")[0], 0, argv)
 
 
 class RetroTest(Fixture):

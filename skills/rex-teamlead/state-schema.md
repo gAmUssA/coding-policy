@@ -213,6 +213,15 @@ shape this plugin does not accept keeps the marker. A marker that cannot be remo
 is a warning on stderr, never a failed `down`. A marker that outlives its round (a lead that never ran `down`) holds that
 terminal once, at most, when the gate itself fails.
 
+## Retrospective Cadence
+
+`status` and `standup` report `retro`: `{due, reason, last_at}`. A retrospective is due
+when any worker has an assignment and either no retrospective is saved or the latest
+one (by `at`, not by id) is `RETRO_INTERVAL_SEC` old or older. A team with no
+assignment is not due: its first assignment sets the baseline. The value is computed
+from the record and the lead's clock each time and stored nowhere; it is advice, and
+no command refuses on it.
+
 ## Stop Gate Reader
 
 `skills/rex-teamlead/rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
