@@ -2354,7 +2354,7 @@ class MarkerLifecycleTest(Fixture):
         fake.bad_sessions = {"session:t2-elsewhere"}
         self.cli(fake, "down", "--task", "t1")
         self.assertTrue(self.marker.exists())
-        self.assertTrue(any("Rex could not confirm the workers of t2" in w for w in self.warnings), self.warnings)
+        self.assertTrue(any("Rex could not confirm the workers of t2" in w and "rex whoami" in w for w in self.warnings), self.warnings)
 
     def test_a_malformed_record_of_any_readable_version_keeps_the_marker_and_says_so(self):
         fake = FakeRex()
@@ -2366,7 +2366,9 @@ class MarkerLifecycleTest(Fixture):
             other.write_text(json.dumps(broken))
             self.cli(fake, "down", "--task", "t1")
             self.assertTrue(self.marker.exists(), broken)
-            self.assertTrue(any("keeping the lead marker" in w and "t2.json" in w for w in self.warnings), self.warnings)
+            self.assertTrue(any("keeping the lead marker" in w and "t2.json" in w and "then run `team down` again" in w for w in self.warnings), self.warnings)
+            if broken["schema_version"] == 0:
+                self.assertTrue(any("does not read" in w and "update coding-policy" in w for w in self.warnings), self.warnings)
 
     def test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker(self):
         fake = FakeRex()
@@ -2384,7 +2386,7 @@ class MarkerLifecycleTest(Fixture):
         (Path(self.env["REX_TEAM_HOME"]) / "t2.json").write_text("{not json")
         self.cli(fake, "down", "--task", "t1")
         self.assertTrue(self.marker.exists())
-        self.assertTrue(any("t2.json cannot be read" in w for w in self.warnings), self.warnings)
+        self.assertTrue(any("t2.json cannot be read" in w and "check its permissions, or restore or remove it" in w for w in self.warnings), self.warnings)
 
     def test_the_release_never_removes_another_terminals_marker(self):
         fake = FakeRex()
