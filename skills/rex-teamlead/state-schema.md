@@ -218,9 +218,11 @@ terminal once, at most, when the gate itself fails.
 `standup --ask` pastes a four-line question to each worker whose Rex state is `idle` or
 `done` and asks every other worker nothing. The answer is a file under the task's
 `reports/` directory named `standup-<role>-<nonce suffix>.md`, whose first line must be
-`task-nonce: <nonce>` of that question. The command records nothing: no dispatch, no
-obligation, no ledger entry, so asking never counts toward fix rounds, transition
-coverage or a stall. A worker that is not asked, or whose answer is absent, carries
+`task-nonce: <nonce>` of that question. The command records no dispatch and no ledger
+entry, so asking never counts toward fix rounds, transition coverage or a stall. It
+opens an obligation only for a paste whose delivery cannot be confirmed
+(`delivery_unconfirmed`) or a question that ends the worker's turn `blocked` or in
+`error`. All waits share the one `--timeout` budget, which is at least 1 second. A worker that is not asked, or whose answer is absent, carries
 no nonce line or has none of the four labels, is answered from the record alone.
 
 ## Retrospective Cadence

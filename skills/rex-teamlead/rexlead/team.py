@@ -1395,13 +1395,20 @@ class Team:
         sent = self.now()
         try:
             self.rex.paste(record["session"], worker["block"], text)
+        except RexError as exc:
+            if exc.timed_out:
+                return {"unconfirmed": "`rex` did not answer the paste of the question"}
+            return {"refused": exc.message}  # nothing reached the worker
+        try:
             self.rex.keys(record["session"], worker["block"], "enter")
         except RexError as exc:
-            return {"refused": exc.message}
+            return {"unconfirmed": "the question is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused")}
         return {"nonce": nonce, "report": str(report), "sent": sent}
 
-    def _collect(self, record, role, worker, pending, timeout):
-        """Wait for one asked worker to finish its turn, then read its answer from the nonce-bound file."""
+    def _collect(self, record, role, worker, pending, remaining):
+        """Wait up to `remaining` seconds for one asked worker to finish its turn, then read its answer from the nonce-bound file.
+
+        Returns the row's `ask` label, its answer or None, the worker's state when it ended the turn blocked or in error, and a Rex diagnostic."""
         sent = pending["sent"]
 
         def settled(status):
@@ -1409,18 +1416,23 @@ class Team:
             return changed is not None and changed >= sent and status.get("state") in FINISHED + ("blocked", "error")
 
         try:
-            self.rex.wait_status(record["session"], worker["block"], settled, timeout)
-        except RexError:  # includes Timeout: a worker that cannot be awaited is reported as unanswered, never as an error of the standup
-            return "no_answer", None
+            final = self.rex.wait_status(record["session"], worker["block"], settled, max(remaining, 0))
+        except Timeout:
+            return "no_answer", None, None, None
+        except RexError as exc:
+            return "rex_failed", None, None, exc.message
         delivered, _ = self._delivery(pending)
         if not delivered:
-            return "no_answer", None
+            state = (final or {}).get("state")
+            if state in ("blocked", "error"):
+                return state, None, state, None
+            return "no_answer", None, None, None
         lines = Path(pending["report"]).read_text().splitlines()[1:]
         answer = {}
         for label in STANDUP_LABELS:
             found = next((line[len(label) + 1:].strip() for line in lines if line.startswith(label + ":")), None)
             answer[label.lower()] = found[:300] if found is not None else None
-        return ("answered", answer) if any(v is not None for v in answer.values()) else ("unparseable", None)
+        return ("answered", answer, None, None) if any(v is not None for v in answer.values()) else ("unparseable", None, None, None)
 
     def standup(self, task, ask=False, timeout=ASK_TIMEOUT_SEC):
         """Where every worker stands, from the record and Rex's live status: one row each and a table to present.
@@ -1438,19 +1450,35 @@ class Team:
                          "open_attention": sum(1 for e in record["attention"] if e["role"] == role and e["resolved_at"] is None)})
         asked = {}
         if ask:
+            if timeout < 1:
+                raise UsageError("--timeout must be at least 1 second")
             for row in rows:
                 worker = record["workers"][row["role"]]
                 row["answer"] = self._from_record(record, row["role"], worker)
                 if row["state"] in READY:
                     asked[row["role"]] = self._ask(task, record, row["role"], worker)
-                    row["ask"] = "refused" if "refused" in asked[row["role"]] else "pending"
+                    held = asked[row["role"]]
+                    row["ask"] = "refused" if "refused" in held else "unconfirmed" if "unconfirmed" in held else "pending"
+                    if row["ask"] == "refused":
+                        row["error"] = held["refused"]
+                    elif row["ask"] == "unconfirmed":
+                        row["error"] = held["unconfirmed"]
+                        self._attend(task, "delivery_unconfirmed", row["role"], "{} may have an unsubmitted standup question in tab {}-{}".format(row["role"], task, row["role"]))
                 else:
                     row["ask"] = "not_asked"
+            # One budget for the whole round: workers answer concurrently, so the waits share it rather than add up.
+            deadline = self.now() + dt.timedelta(seconds=timeout)
             for row in rows:
                 if row["ask"] == "pending":
-                    row["ask"], answer = self._collect(record, row["role"], record["workers"][row["role"]], asked[row["role"]], timeout)
+                    remaining = (deadline - self.now()).total_seconds()
+                    row["ask"], answer, ended, error = self._collect(record, row["role"], record["workers"][row["role"]], asked[row["role"]], remaining)
                     if answer:
                         row["answer"] = answer
+                    if error:
+                        row["error"] = error
+                    if ended:
+                        row["state"] = ended
+                        self._attend(task, ended, row["role"], "{} ended its standup turn {} in tab {}-{}".format(row["role"], ended, task, row["role"]))
         header = ("role", "agent", "state", "sent", "delivered", "fix", "check", "open")
         cells = [tuple(str(v) if v is not None else "-" for v in (r["role"], r["agent"], r["state"], r["dispatches"], r["delivered"], r["fix_rounds"], r["check"], r["open_attention"])) for r in rows]
         widths = [max(len(h), *(len(c[i]) for c in cells)) if cells else len(h) for i, h in enumerate(header)]
