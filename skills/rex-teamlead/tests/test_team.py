@@ -183,6 +183,8 @@ def git(*args, cwd):
 
 class Fixture(unittest.TestCase):
     offset = dt.timedelta(0)
+    #: A test that expects `down` to be refused for want of a retrospective sets this; any other refusal is a test that never checked its `down`.
+    expects_retro_refusal = False
 
     def clock(self):
         return SENT + self.offset
@@ -190,6 +192,8 @@ class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.unchecked_refusals = []
+        self.addCleanup(lambda: self.assertEqual(self.unchecked_refusals, [], "a `down` was refused with retro_required and the test never checked it"))
         root = Path(self.tmp.name)
         self.repo = root / "repo"
         self.repo.mkdir()
@@ -212,6 +216,8 @@ class Fixture(unittest.TestCase):
         lines = [line for line in err.getvalue().splitlines() if line.strip()]
         envelope = lines.pop() if lines and lines[-1].startswith("{") else None
         self.warnings = lines
+        if code == 1 and argv[0] == "down" and not self.expects_retro_refusal and '"retro_required"' in (envelope or ""):
+            self.unchecked_refusals.append(argv)
         return code, (json.loads(out.getvalue()) if out.getvalue() else {}), (json.loads(envelope) if envelope else {})
 
     def state(self):
@@ -1019,8 +1025,12 @@ class DiagnoseTest(Fixture):
         self.diagnosis(remedy="continue", bound="1")
         recorded = Path(self.state()["diagnoses"][0]["report"])
         before = recorded.read_text()
-        self.cli(self.fake, "down", "--task", "t1", "--role", "judge")
-        self.cli(self.fake, "down", "--task", "t1", "--role", "spec-investigator")
+        note = Path(self.tmp.name) / "note.md"
+        note.write_text("what held up\n")
+        self.assertEqual(self.cli(self.fake, "retro", "--task", "t1", "--note", str(note))[0], 0)
+        self.assertEqual(self.cli(self.fake, "down", "--task", "t1", "--role", "judge")[0], 0)
+        self.assertEqual(self.cli(self.fake, "down", "--task", "t1", "--role", "spec-investigator")[0], 0)
+        self.assertNotIn("judge", self.state()["workers"])
         self.exhaust()
         self.diagnosis(remedy="restructure", bound="1")
         self.assertEqual(recorded.read_text(), before)
@@ -1521,6 +1531,8 @@ class StandupTest(Fixture):
 
 class TransitionCoverageTest(Fixture):
     """`down` of a worker with an assignment needs a verified retrospective saved after its latest assignment."""
+
+    expects_retro_refusal = True
 
     def note(self):
         path = Path(self.tmp.name) / "note.md"
