@@ -18,8 +18,10 @@
 #   6. python3 absent, stop_hook_active              -> silent, warning, exit 0.
 #   7. python3 absent, a Rex worker (REX_TEAM_ROLE)  -> silent, warning, exit 0.
 #   8. python3 absent, outside Rex                   -> silent, warning, exit 0.
+#   8b. python3 absent, a Rex terminal `team up` never marked -> silent, warning, exit 0.
 #   9. python3 exits non-zero, a Rex terminal        -> one structured block naming the exit.
 #  10. python3 exits non-zero, stop_hook_active      -> silent, exit 0.
+#  11. python3 exits non-zero, a Rex terminal `team up` never marked -> silent, warning, exit 0.
 #
 # Run: bash hooks/tests/test_rex_team_stop.sh
 set -uo pipefail
@@ -38,15 +40,19 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 LEAD="session:01a1b968-0000-7000-8000-000000000001"
 ACTIVE='{"stop_hook_active": true}'
 
-# write_record <home> <delivered:yes|no>
+# write_record <home> <delivered:yes|no> <marked:yes|no>: the marker is what `team up` leaves in a lead's terminal.
 write_record() {
-  local home="$1" delivered="$2"
+  local home="$1" delivered="$2" marked="$3"
   local report="$home/report.md"
   mkdir -p "$home" || die "cannot create $home"
   if [[ "$delivered" == yes ]]; then
     printf 'task-nonce: n1\n\nbody\n' > "$report" || die "cannot write the report"
   else
     rm -f "$report" || die "cannot remove the report"
+  fi
+  if [[ "$marked" == yes ]]; then
+    mkdir -p "$home/leads" || die "cannot create $home/leads"
+    : > "$home/leads/${LEAD#session:}" || die "cannot write the lead marker"
   fi
   cat > "$home/t1.json" <<JSON || die "cannot write the record"
 {"schema_version": 8, "task": "t1", "repo": "/r", "base": "b", "session": "session:team",
@@ -103,8 +109,9 @@ main() {
   local real_path="$PATH" no_python="$TMP/nopy" failing_python="$TMP/failpy"
   link_tools "$no_python"
   link_tools "$failing_python" 'exit 7'
-  write_record "$TMP/open" no
-  write_record "$TMP/done" yes
+  write_record "$TMP/open" no yes
+  write_record "$TMP/done" yes yes
+  write_record "$TMP/unmarked" no no
 
   echo "== 1. bound lead, no delivered report =="
   run_hook "$real_path" "$TMP/open" "$LEAD" "" '{}'
@@ -132,6 +139,9 @@ main() {
   echo "== 8. python3 absent, outside Rex =="
   run_hook "$no_python" "$TMP/open" "" "" '{}'
   expect_silent 8
+  echo "== 8b. python3 absent, a Rex terminal no up marked =="
+  run_hook "$no_python" "$TMP/unmarked" "$LEAD" "" '{}'
+  expect_silent 8b
 
   echo "== 9. python3 exits non-zero, a Rex terminal =="
   run_hook "$failing_python" "$TMP/open" "$LEAD" "" '{}'
@@ -139,6 +149,9 @@ main() {
   echo "== 10. python3 exits non-zero, stop_hook_active =="
   run_hook "$failing_python" "$TMP/open" "$LEAD" "" "$ACTIVE"
   expect_silent 10
+  echo "== 11. python3 exits non-zero, a Rex terminal no up marked =="
+  run_hook "$failing_python" "$TMP/unmarked" "$LEAD" "" '{}'
+  expect_silent 11
 
   echo "test-summary: passed=$PASS failed=$FAIL token=$SUMMARY_TOKEN"
   (( FAIL == 0 ))

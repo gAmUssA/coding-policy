@@ -22,11 +22,13 @@ Options considered:
 
 Everything in ADR 0027 stands except its wrapper clause:
 
-- When `python3` is missing or exits non-zero, the wrapper holds a terminal with `REX_SESSION` set once, with a structured block naming the failure, built without Python. `stop_hook_active` allows the next stop, and a terminal without `REX_SESSION` is allowed with a warning.
+- `team up` leaves an empty marker `leads/<session id>` beside the task records when it runs in a Rex terminal. `REX_SESSION` alone marks nothing (`rules/agent-team-operation.md`), so every failure-path hold requires the marker.
+- When `python3` is missing or exits non-zero, the wrapper holds a terminal that has the marker once, with a structured block naming the failure, built without Python. `stop_hook_active` allows the next stop, and any other terminal is allowed with a warning.
 - A terminal with `REX_TEAM_ROLE` set is a Rex worker and is never held, by the wrapper or the gate.
+- The evaluator's unreadable-record hold and its catch-all follow the same rule: a marked lead only.
 
 ## Consequences
 
 - Easier: a lead whose gate is broken is told once instead of finishing a round unattended; workers never receive lead instructions.
-- Harder: every Rex terminal without Python gets one block per handoff chain.
+- Harder: a lead whose `up` ran before this change has no marker until it runs `up` again, so its failure paths allow the stop as before.
 - Still open by design: the gate reads stored state and does not ask Rex whether a worker has since recovered, so a recovered worker still holds the lead until its report is delivered or a newer note is stowed.

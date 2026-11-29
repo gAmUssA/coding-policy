@@ -31,7 +31,7 @@ from pathlib import Path
 
 import hashlib
 
-from .team import SCHEMA_VERSION, Team, parse_time
+from .team import LEAD_MARKER, SCHEMA_VERSION, Team, parse_time
 
 #: The oldest record version this gate reads: an older record has no `lead_session`. Every later version
 #: keeps the fields the gate reads; a version this plugin does not know is the owner's to read.
@@ -80,6 +80,17 @@ def _task_reason(record, path, lead):
 UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError)
 
 
+def marked_lead(env):
+    """Whether this terminal is positively a lead: `team up` ran in it, which left `leads/<session id>`.
+
+    `REX_SESSION` alone marks nothing (rules/agent-team-operation.md), and a worker (`REX_TEAM_ROLE`) never leads."""
+    lead = _bare(env.get("REX_SESSION"))
+    if not lead or env.get("REX_TEAM_ROLE") or not LEAD_MARKER.fullmatch(lead):
+        return False
+    home = Path(env.get("REX_TEAM_HOME") or Path.home() / ".rex-team")
+    return (home / "leads" / lead).is_file()
+
+
 def evaluate(env, stderr):
     """The reason a lead in a Rex terminal may not stop yet, or None."""
     lead = _bare(env.get("REX_SESSION"))
@@ -106,7 +117,7 @@ def evaluate(env, stderr):
             continue
         if reason:
             reasons.append(reason)
-    if unknown:
+    if unknown and marked_lead(env):
         reasons.append("could not read {} — run `team status --task <task>` on each".format(", ".join(unknown)))
     if not reasons:
         return None
@@ -135,7 +146,7 @@ def main(stdin=None, stdout=None, stderr=None, env=None):
     # for every handoff and the next stop in the chain is allowed anyway.
     except Exception as exc:  # noqa: BLE001 — outer-boundary-process-contract
         print("rex-team-stop: could not evaluate ({})".format(type(exc).__name__), file=stderr)
-        if env.get("REX_SESSION") and not env.get("REX_TEAM_ROLE"):
+        if marked_lead(env):
             stdout.write(json.dumps({"decision": "block", "reason": "The Rex team Stop gate could not evaluate ({}) — run `team status --task <task>` for each task of this round, then stop; the next stop is allowed.".format(type(exc).__name__)}) + "\n")
         return 0
     if reason:

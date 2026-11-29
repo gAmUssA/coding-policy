@@ -49,6 +49,11 @@ class Gate(unittest.TestCase):
         self.home.mkdir()
         self.reports = Path(self.tmp.name)
 
+    def mark(self, session=LEAD):
+        """What `team up` leaves in a lead's terminal: the marker the failure paths require."""
+        (self.home / "leads").mkdir(exist_ok=True)
+        (self.home / "leads" / supervision_hook._bare(session)).write_text("")
+
     def write(self, rec):
         (self.home / (rec["task"] + ".json")).write_text(json.dumps(rec))
 
@@ -152,6 +157,7 @@ class Gate(unittest.TestCase):
         self.assertTrue("task t1" in reason and "task t2" in reason)
 
     def test_an_unreadable_record_holds_a_lead_in_rex_once_and_names_it(self):
+        self.mark()
         (self.home / "broken.json").write_text("{not json")
         self.write(record(dispatches=[dispatch(self.delivered())]))
         code, out, _ = self.run_gate()
@@ -164,6 +170,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.run_gate(session=None)[:2], (0, {}))
 
     def test_a_report_path_that_is_a_directory_holds_only_that_task_and_the_rest_still_gate(self):
+        self.mark()
         folder = self.reports / "adir"
         folder.mkdir()
         self.write(record("t1", dispatches=[dispatch(folder)]))
@@ -172,6 +179,7 @@ class Gate(unittest.TestCase):
         self.assertTrue("task t2: no delivered report from dev" in reason and "could not read t1" in reason, reason)
 
     def test_a_dispatch_of_the_wrong_shape_is_unreadable_not_a_crash(self):
+        self.mark()
         self.write(record(dispatches=["not a dispatch"]))
         out = self.run_gate()[1]
         self.assertIn("could not read t1", out["reason"])
@@ -181,20 +189,40 @@ class Gate(unittest.TestCase):
         code = supervision_hook.main(io.StringIO(stdin), out, err, env)
         return code, (json.loads(out.getvalue()) if out.getvalue() else {}), err.getvalue()
 
-    def test_a_failure_inside_the_gate_holds_a_lead_in_rex_once_and_nobody_else(self):
-        # A home path with a NUL byte makes the directory listing raise, a real input and no replaced collaborator.
-        bad = {"REX_TEAM_HOME": str(self.home) + "\x00"}
-        held = self.run_with_env({**bad, "REX_SESSION": LEAD})
-        self.assertEqual((held[0], held[1]["decision"], "ValueError" in held[1]["reason"], "ValueError" in held[2]), (0, "block", True, True))
-        self.assertEqual(self.run_with_env({**bad, "REX_SESSION": LEAD}, stdin=json.dumps({"stop_hook_active": True}))[:2], (0, {}))
-        self.assertEqual(self.run_with_env(bad)[:2], (0, {}))
+    def test_a_failure_inside_the_gate_holds_a_marked_lead_once_and_nobody_else(self):
+        # A record nested a hundred thousand levels deep raises RecursionError, which no per-record handler names:
+        # a real input that reaches the catch-all, with no replaced collaborator.
+        self.mark()
+        (self.home / "deep.json").write_text("[" * 100000)
+        env = {"REX_TEAM_HOME": str(self.home), "REX_SESSION": LEAD}
+        held = self.run_with_env(env)
+        self.assertEqual((held[0], held[1]["decision"], "RecursionError" in held[1]["reason"], "RecursionError" in held[2]), (0, "block", True, True))
+        self.assertEqual(self.run_with_env(env, stdin=json.dumps({"stop_hook_active": True}))[:2], (0, {}))
+        self.assertEqual(self.run_with_env({"REX_TEAM_HOME": str(self.home)})[:2], (0, {}))
+        self.assertEqual(self.run_with_env({**env, "REX_TEAM_ROLE": "dev"})[:2], (0, {}))
+
+    def test_a_rex_terminal_no_up_marked_is_never_held_by_an_unreadable_record_or_a_failure(self):
+        (self.home / "broken.json").write_text("{not json")
+        self.write(record(dispatches=[dispatch(self.delivered())]))
+        self.assertEqual(self.run_gate()[:2], (0, {}))
+        (self.home / "deep.json").write_text("[" * 100000)
+        self.assertEqual(self.run_with_env({"REX_TEAM_HOME": str(self.home), "REX_SESSION": LEAD})[:2], (0, {}))
+
+    def test_a_marker_for_another_terminal_marks_nothing_and_an_odd_session_id_has_no_marker(self):
+        self.mark("session:somebody-else")
+        (self.home / "broken.json").write_text("{not json")
+        self.assertEqual(self.run_gate()[:2], (0, {}))
+        for odd in ("session:../etc", "session:a b", "session:"):
+            self.assertFalse(supervision_hook.marked_lead({"REX_SESSION": odd, "REX_TEAM_HOME": str(self.home)}), odd)
 
     def test_a_rex_worker_is_never_held_by_an_unreadable_record_or_an_open_round(self):
+        self.mark()
         (self.home / "broken.json").write_text("{not json")
         self.write(record(dispatches=[dispatch(self.undelivered())]))
         worker_env = {"REX_TEAM_HOME": str(self.home), "REX_SESSION": LEAD, "REX_TEAM_ROLE": "dev", "REX_TEAM_TASK": "t1"}
         self.assertEqual(self.run_with_env(worker_env)[:2], (0, {}))
-        self.assertEqual(self.run_with_env({**worker_env, "REX_TEAM_HOME": str(self.home) + "\x00"})[:2], (0, {}))
+        (self.home / "deep.json").write_text("[" * 100000)
+        self.assertEqual(self.run_with_env(worker_env)[:2], (0, {}))
 
     def test_a_stowed_note_with_the_same_instant_as_the_blocker_does_not_release(self):
         stow = {**self.note(), "at": EARLY}

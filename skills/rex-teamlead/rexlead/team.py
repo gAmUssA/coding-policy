@@ -72,6 +72,8 @@ LEDGER_SUBJECTS = {"authority": ("repo",), "check": ("role", "candidate"), "pack
 #: What opens an obligation for the operator: a worker that stopped, an allowance that ran out, a delivery or a ruling that needs a human.
 ATTENTION_KINDS = ("blocked", "error", "stall", "fix_exhausted", "delivery_unconfirmed", "stopped")
 ATTENTION_ID = re.compile(r"a[0-9]+")
+#: A terminal's session id as a marker file name; anything else leaves no marker.
+LEAD_MARKER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STOW_ID = re.compile(r"s[0-9]+")
 RETRO_ID = re.compile(r"r[0-9]+")
 #: The format of a retrospective file, its first line `schema_version: <n>`; a reader accepts exactly this one.
@@ -634,10 +636,19 @@ class Team:
         self.now = now
         self.nonce = nonce
 
+    def _mark_lead(self):
+        """Leave the empty marker the Stop gate's failure paths read: this terminal ran `up` as a lead."""
+        bare = self.lead_session[len("session:"):] if self.lead_session and self.lead_session.startswith("session:") else self.lead_session
+        if bare and LEAD_MARKER.fullmatch(bare):
+            directory = self.store.home / "leads"
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / bare).touch()
+
     @serialized
     def up(self, task, repo):
         repo = Path(repo).resolve()
         git(repo, "rev-parse", "--git-dir")
+        self._mark_lead()
         try:
             record = self.store.load(task)
         except TeamError as exc:

@@ -4,9 +4,11 @@
 # skills/rex-teamlead/rexlead/supervision_hook.py.
 #
 # When the gate cannot run (python3 missing, or the evaluator exits non-zero) it
-# cannot tell whether this terminal is bound, so a Rex terminal that is not a
-# worker is held once with a structured block naming the failure, and the next
-# stop in the chain is allowed. Any other terminal is allowed with a warning.
+# cannot tell whether this terminal is bound, so a terminal that `team up`
+# marked as a lead (leads/<session id> beside the task records; REX_SESSION
+# alone marks nothing) and that is not a worker is held once with a structured
+# block naming the failure, and the next stop in the chain is allowed. Any other
+# terminal is allowed with a warning.
 set -euo pipefail
 
 # hold_once <stop-json> <why>: block once in a Rex lead's terminal, else warn and allow.
@@ -16,7 +18,11 @@ hold_once() {
   if [[ "$input" =~ \"stop_hook_active\"[[:space:]]*:[[:space:]]*true ]]; then
     return 0
   fi
-  if [[ -n "${REX_SESSION:-}" && -z "${REX_TEAM_ROLE:-}" ]]; then
+  # A lead is positive: `team up` ran in this terminal and left leads/<session id>. REX_SESSION alone marks nothing.
+  local bare="${REX_SESSION:-}"
+  bare="${bare#session:}"
+  if [[ -n "$bare" && -z "${REX_TEAM_ROLE:-}" && "$bare" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ \
+        && -f "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads/${bare}" ]]; then
     printf '{"decision": "block", "reason": "The Rex team Stop gate could not run (%s) — run team status --task <task> for each task of this round, then stop; the next stop is allowed."}\n' "$why"
   fi
   return 0
