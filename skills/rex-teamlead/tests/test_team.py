@@ -214,11 +214,60 @@ class Fixture(unittest.TestCase):
 
 
 class UpTest(Fixture):
+    def test_up_binds_the_round_to_the_terminal_it_runs_in(self):
+        self.env["REX_SESSION"] = "session:lead-one"
+        self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
+        self.assertEqual(self.state()["lead_session"], "session:lead-one")
+
+    def test_up_outside_a_rex_terminal_binds_no_lead(self):
+        self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
+        self.assertIsNone(self.state()["lead_session"])
+
+    def test_a_replaced_lead_rebinds_the_round_when_it_runs_up_in_its_terminal(self):
+        fake = FakeRex()
+        self.env["REX_SESSION"] = "session:lead-one"
+        self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
+        self.env["REX_SESSION"] = "session:lead-two"
+        out = self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[1]
+        self.assertEqual((out["reused"], self.state()["lead_session"]), (True, "session:lead-two"))
+
+    def test_a_lead_outside_rex_does_not_unbind_the_round(self):
+        fake = FakeRex()
+        self.env["REX_SESSION"] = "session:lead-one"
+        self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
+        del self.env["REX_SESSION"]
+        self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
+        self.assertEqual(self.state()["lead_session"], "session:lead-one")
+
+    def test_a_malformed_lead_session_is_corrupt(self):
+        fake = FakeRex()
+        self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        for value in ("", 5, ["x"]):
+            record = self.state()
+            record["lead_session"] = value
+            path.write_text(json.dumps(record))
+            self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt", value)
+        record = self.state()
+        del record["lead_session"]
+        path.write_text(json.dumps(record))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
+
+    def test_a_version_6_record_is_migrated_with_no_lead_bound(self):
+        fake = FakeRex()
+        self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
+        old = self.state()
+        old["schema_version"] = 6
+        del old["lead_session"]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
+        self.assertEqual((self.state()["schema_version"], self.state()["lead_session"]), (7, None))
+
     def test_up_opens_one_session_and_records_the_base(self):
         code, out, _ = self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual((code, out["session"], out["reused"]), (0, SESSION, False))
         record = self.state()
-        self.assertEqual((record["schema_version"], record["base"]), (6, out["base"]))
+        self.assertEqual((record["schema_version"], record["base"]), (7, out["base"]))
 
     def test_up_reuses_a_live_session_and_names_its_workers(self):
         fake = FakeRex()
@@ -2321,7 +2370,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         good = self.state()
         worker = {"agent": "claude", "window": "window:a", "block": "block:a", "worktree": "/w", "commit": "c", "dispatches": []}
-        cases = [({**good, "schema_version": 7}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
+        cases = [({**good, "schema_version": 8}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
                  ({**good, "schema_version": True}, "state_corrupt"), ({**good, "task": "t2"}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "model": 5}}}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "dispatches": [{"nonce": "n", "report": "/r", "sent_at": "yesterday"}]}}}, "state_corrupt"),
@@ -2342,6 +2391,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 1
+        del old["lead_session"]
         del old["diagnoses"]
         del old["ledger"]
         del old["attention"]
@@ -2350,7 +2400,7 @@ class StateTest(Fixture):
         path.write_text(json.dumps(old))
         code, out, err = self.cli(fake, "status", "--task", "t1")
         self.assertEqual((code, out["workers"]["dev"]["check"]), (0, None), err)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (6, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (7, None))
 
     def test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head(self):
         fake = FakeRex()
@@ -2358,6 +2408,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 2
+        del old["lead_session"]
         del old["diagnoses"]
         del old["ledger"]
         del old["attention"]
@@ -2365,7 +2416,7 @@ class StateTest(Fixture):
         old["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat()}]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (6, False))
+        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (7, False))
 
     def test_a_head_on_a_version_2_dispatch_is_corrupt(self):
         fake = FakeRex()
@@ -2373,6 +2424,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         bad = self.state()
         bad["schema_version"] = 2
+        del bad["lead_session"]
         del bad["diagnoses"]
         del bad["ledger"]
         del bad["attention"]
@@ -2387,13 +2439,14 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 3
+        del old["lead_session"]
         del old["diagnoses"]
         del old["ledger"]
         del old["attention"]
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (6, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (7, [], []))
 
     def test_diagnoses_on_a_version_3_record_are_corrupt(self):
         fake = FakeRex()
@@ -2410,12 +2463,13 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 4
+        del old["lead_session"]
         del old["ledger"]
         del old["attention"]
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (6, [], [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (7, [], [], []))
 
     def test_a_ledger_on_a_version_4_record_or_missing_on_a_version_5_one_is_corrupt(self):
         fake = FakeRex()
@@ -2450,11 +2504,12 @@ class StateTest(Fixture):
         self.spawned(fake)
         old = self.state()
         old["schema_version"] = 5
+        del old["lead_session"]
         del old["attention"]
         del old["stows"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (6, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (7, [], []))
 
     def test_attention_and_stows_are_refused_before_version_6_and_required_from_it(self):
         fake = FakeRex()

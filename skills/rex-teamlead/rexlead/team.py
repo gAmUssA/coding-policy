@@ -35,7 +35,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -171,6 +171,7 @@ class Store:
             record.setdefault("ledger", [])
             record.setdefault("attention", [])
             record.setdefault("stows", [])
+            record.setdefault("lead_session", None)
             self.save(record)
         return record
 
@@ -232,6 +233,13 @@ def invalid(record, version=SCHEMA_VERSION):
                 or not isinstance(entry["at"], str) or not utc_stamp(entry["at"])):
             return "a stow is not {id, path, sha256, at} in the documented shape"
         seen.add(entry["id"])
+    if "lead_session" in record and version < 7:
+        return "field lead_session predates schema_version 7"
+    if version >= 7:
+        if "lead_session" not in record:
+            return "field lead_session is missing"
+        if record["lead_session"] is not None and not (isinstance(record["lead_session"], str) and record["lead_session"]):
+            return "field lead_session is neither null nor a non-empty string"
     if "ledger" in record and version < 5:
         return "field ledger predates schema_version 5"
     if version >= 5 and "ledger" not in record:
@@ -543,8 +551,9 @@ def git(repo, *args):
 
 
 class Team:
-    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh"):
+    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh", lead_session=None):
         self.gh_bin = gh_bin
+        self.lead_session = lead_session or None
         self.rex = rex
         self.store = store
         self.worktrees = Path(worktrees)
@@ -563,6 +572,10 @@ class Team:
         if record and record["repo"] != str(repo):
             raise TeamError("repo_mismatch", "task {} belongs to {} — use another task id for {}".format(task, record["repo"], repo))
         if record and any(s.get("session_id") == record["session"] for s in self.rex.sessions()):
+            if self.lead_session and record["lead_session"] != self.lead_session:
+                # A replaced lead binds the round to its own terminal; the Stop gate reads this.
+                record["lead_session"] = self.lead_session
+                self.store.save(record)
             return {"task": task, "session": record["session"], "base": record["base"], "reused": True, "workers": sorted(record["workers"]), **self._kept(record)}
         session, window, _ = self.rex.new_session("team-" + task, str(repo))
         shell_tab = "shell · " + repo.name
@@ -575,9 +588,11 @@ class Team:
             # The session died (a Rex restart): keep the base and the workers,
             # whose tabs are gone; `down` forgets them and `spawn` reuses their worktrees.
             record["session"] = session
+            if self.lead_session:
+                record["lead_session"] = self.lead_session
         else:
             record = {"schema_version": SCHEMA_VERSION, "task": task, "repo": str(repo), "base": git(repo, "rev-parse", "HEAD"),
-                      "session": session, "workers": {}, "diagnoses": [], "ledger": [], "attention": [], "stows": []}
+                      "session": session, "workers": {}, "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": self.lead_session}
         self.store.save(record)
         return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **self._kept(record), **tab}
 
@@ -1349,7 +1364,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
     home = env.get("REX_TEAM_HOME") or str(Path.home() / ".rex-team")
     # Worker checkouts live under ~/.worktrees/ (rules/agent-team-operation.md Workers).
     team = Team(rex or Rex(binary=args.rex), Store(home), str(Path(env.get("HOME") or Path.home()) / ".worktrees"), now=now,
-                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", **({"nonce": nonce} if nonce else {}))
+                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), **({"nonce": nonce} if nonce else {}))
     try:
         if args.command == "up":
             result = team.up(args.task, args.repo)

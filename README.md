@@ -79,6 +79,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Choose 
 | [beans-prime](hooks/beans-prime.sh) | SessionStart | In a repo with `.beans.yml`, loads the `beans prime` usage guide as context; warns when the CLI is missing. Silent elsewhere. Informative only. |
 | [herdr-team-status](hooks/herdr-team-status.sh) | SessionStart | Names the live Herdr team: each named worker, its kind, and its lifecycle state. Silent outside Herdr. Informative only. |
 | [stop-handoff-hygiene](hooks/stop-handoff-hygiene.sh) | Stop (Claude Code + Codex) | Blocks the handoff once on leftover merged branches, spent worktrees (clean and holding nothing the default branch lacks, pushed or not), or shellcheck (warning and above) / pyright findings in the changed set (venv-aware). Dirty, unmerged, locked, and detached worktrees, a dirty tree, and shellcheck info/style notes are reported, not blocked. |
+| [rex-team-stop](hooks/rex-team-stop.sh) | Stop (Claude Code + Codex) | Gates the Rex lead whose terminal `team up` bound to a task (`lead_session` equals `REX_SESSION`) while a worker's latest assignment has no delivered report or an obligation is open; a stowed handoff note newer than all of them releases it. Blocks once per handoff chain and reads task records only ([ADR 0027](docs/adr/0027-rex-supervision-stop-gate.md)). |
 | [herdr-supervision-stop](hooks/herdr-supervision-stop.sh) | Stop (Claude Code + Codex) | Gates the exact bound Herdr lead while assignments or unhandled events remain; a saved pause or handoff covering every active assignment releases it. Reads local state only. |
 | [codex-session-start](hooks/codex-session-start.py) | SessionStart (Codex plugin) | Identifies rule paths and scopes, maps co-shipped script paths, and translates each hook in `hooks/session-start-hooks.txt` into native Codex context. Registered in [hooks/hooks.json](hooks/hooks.json). |
 
@@ -103,7 +104,7 @@ uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tes
 tessl plugin lint                 # manifest and structure
 ```
 
-The direct-Python exception covers `hooks/hooks.json` invoking `hooks/codex-session-start.py` and `hooks/herdr-supervision-stop.sh` invoking `teamlead.supervision_hook`. These standard-library-only runtime hooks run in consumer sessions before developer tooling is available. They use an existing Python 3.11+ interpreter; hook execution must not install tools or download Python.
+The direct-Python exception covers `hooks/hooks.json` invoking `hooks/codex-session-start.py`, `hooks/herdr-supervision-stop.sh` invoking `teamlead.supervision_hook` and `hooks/rex-team-stop.sh` invoking `rexlead.supervision_hook`. These standard-library-only runtime hooks run in consumer sessions before developer tooling is available. They use an existing Python 3.11+ interpreter; hook execution must not install tools or download Python.
 
 Remaining entry-point migration, under `rules/dependency-management.md` Python Execution:
 

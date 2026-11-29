@@ -57,6 +57,11 @@
             "type": "command",
             "command": "bash \"${PLUGIN_ROOT}/hooks/herdr-supervision-stop.sh\"",
             "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/rex-team-stop.sh\"",
+            "timeout": 60
           }
         ]
       }
