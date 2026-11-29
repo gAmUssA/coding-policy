@@ -6,21 +6,54 @@ only writer and the only reader. One record per task at
 whole and atomically through a temporary file and `os.replace`. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
-## Record, `schema_version` 5
+## Record, `schema_version` 6
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `5` |
+| `schema_version` | integer | `6` |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
 | `workers` | object | Role name → worker, below |
+| `attention` | array | Required at `schema_version` 6, empty by default; each entry is an obligation, below. Added in `schema_version` 6 |
+| `stows` | array | Required at `schema_version` 6, empty by default; each entry is a stowed note, below. Added in `schema_version` 6 |
 | `ledger` | array | Required at `schema_version` 5, empty by default; each entry is a ledger entry, below. Added in `schema_version` 5 |
 | `diagnoses` | array | Required at `schema_version` 4, empty by default; each entry is a diagnosis, below. Added in `schema_version` 4 |
+
+Obligation, one per thing the operator owes an answer; exactly these keys:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | `a<n>`, unique in the record |
+| `kind` | string | `blocked`, `error`, `stall`, `fix_exhausted`, `delivery_unconfirmed` or `stopped` |
+| `role` | string | The worker the obligation is about |
+| `detail` | string | A fixed sentence the command wrote; never a tool's or an agent's text |
+| `opened_at` | string | ISO-8601 with a UTC offset |
+| `resolved_at`, `resolution` | string or null | Both null while open, both set by `resolve`; `resolution` is the lead's words, 1 to `RESOLUTION_MAX` characters |
+
+`wait` opens `blocked`, `error` and `stall`; `assign` opens `fix_exhausted` and
+`delivery_unconfirmed`; `diagnose` opens `stopped`. A command opens nothing when
+an open obligation of the same `kind` and `role` exists. `attention` lists the
+open ones, `--all` the resolved too. A resolved obligation never reopens; the
+next occurrence opens a new `a<n>`.
+
+Stowed note, one per `stow`; exactly these keys:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | `s<n>`, unique in the record |
+| `path` | string | `$REX_TEAM_HOME/<task>/memory/<id>.md`, the note's copy |
+| `sha256` | string | SHA-256 of the copy when stowed |
+| `at` | string | ISO-8601 with a UTC offset |
+
+`resume` reads the latest stow, or `--id`, and refuses with `memory_unverified`
+when the file is missing or its hash differs. What it returns is a hint for a
+lead that lost its conversation, never proof of the task's state: the lead
+rebuilds the state from `status` and `ledger`.
 
 Ledger entry, one per fact a command reached an answer on. Every entry carries
 `event` and `at` (ISO-8601 with a UTC offset) and exactly the fields its event
@@ -112,9 +145,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `5`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
-- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list; each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5) was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `6`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists; each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6) was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.

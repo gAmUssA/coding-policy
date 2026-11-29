@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `authority`, `diagnose`, `ledger`, `status`, `down` (see `--help`).
+          `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `status`, `down` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -35,7 +35,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -65,6 +65,13 @@ LEDGER_EVENTS = {
 }
 #: The fields that name what a ledger fact is about; a fact repeats only when the latest one for its subject differs.
 LEDGER_SUBJECTS = {"authority": ("repo",), "check": ("role", "candidate"), "package": ("candidate",), "verdict": ("role", "candidate")}
+#: What opens an obligation for the operator: a worker that stopped, an allowance that ran out, a delivery or a ruling that needs a human.
+ATTENTION_KINDS = ("blocked", "error", "stall", "fix_exhausted", "delivery_unconfirmed", "stopped")
+ATTENTION_ID = re.compile(r"a[0-9]+")
+STOW_ID = re.compile(r"s[0-9]+")
+#: The most characters a resolution or a stowed note may carry.
+RESOLUTION_MAX = 500
+STOW_MAX_BYTES = 20000
 JUDGE_ROLE = re.compile(r"judge(-[0-9]+)?")
 INVESTIGATOR_ROLE = re.compile(r"spec-investigator(-[0-9]+)?")
 REVIEW_VERDICTS = ("approve", "changes-requested")
@@ -154,6 +161,8 @@ class Store:
                 worker.setdefault("check", None)
             record.setdefault("diagnoses", [])
             record.setdefault("ledger", [])
+            record.setdefault("attention", [])
+            record.setdefault("stows", [])
             self.save(record)
         return record
 
@@ -189,6 +198,32 @@ def invalid(record, version=SCHEMA_VERSION):
     for field, kind in RECORD_FIELDS.items():
         if not isinstance(record.get(field), kind):
             return "field {} is missing or not a {}".format(field, kind.__name__)
+    for field, minimum in (("attention", 6), ("stows", 6)):
+        if field in record and version < minimum:
+            return "field {} predates schema_version {}".format(field, minimum)
+        if version >= minimum and field not in record:
+            return "field {} is missing".format(field)
+    for field in ("attention", "stows"):
+        if not isinstance(record.get(field, []), list):
+            return "field {} is not a list".format(field)
+    seen = set()
+    for entry in record.get("attention", []):
+        if (not isinstance(entry, dict) or set(entry) != {"id", "kind", "role", "detail", "opened_at", "resolved_at", "resolution"}
+                or not isinstance(entry["id"], str) or not ATTENTION_ID.fullmatch(entry["id"]) or entry["id"] in seen
+                or entry["kind"] not in ATTENTION_KINDS or not isinstance(entry["role"], str) or not isinstance(entry["detail"], str)
+                or not isinstance(entry["opened_at"], str) or not utc_stamp(entry["opened_at"])
+                or (entry["resolved_at"] is None) != (entry["resolution"] is None)
+                or (entry["resolved_at"] is not None and not (isinstance(entry["resolved_at"], str) and utc_stamp(entry["resolved_at"]) and isinstance(entry["resolution"], str)
+                                                              and entry["resolution"].strip() and len(entry["resolution"]) <= RESOLUTION_MAX))):
+            return "an attention entry is not {id, kind, role, detail, opened_at, resolved_at, resolution} in the documented shape"
+        seen.add(entry["id"])
+    seen = set()
+    for entry in record.get("stows", []):
+        if (not isinstance(entry, dict) or set(entry) != {"id", "path", "sha256", "at"} or not isinstance(entry["id"], str) or not STOW_ID.fullmatch(entry["id"])
+                or entry["id"] in seen or not isinstance(entry["path"], str) or not isinstance(entry["sha256"], str)
+                or not isinstance(entry["at"], str) or not utc_stamp(entry["at"])):
+            return "a stow is not {id, path, sha256, at} in the documented shape"
+        seen.add(entry["id"])
     if "ledger" in record and version < 5:
         return "field ledger predates schema_version 5"
     if version >= 5 and "ledger" not in record:
@@ -520,7 +555,7 @@ class Team:
         if record and record["repo"] != str(repo):
             raise TeamError("repo_mismatch", "task {} belongs to {} — use another task id for {}".format(task, record["repo"], repo))
         if record and any(s.get("session_id") == record["session"] for s in self.rex.sessions()):
-            return {"task": task, "session": record["session"], "base": record["base"], "reused": True, "workers": sorted(record["workers"])}
+            return {"task": task, "session": record["session"], "base": record["base"], "reused": True, "workers": sorted(record["workers"]), **self._kept(record)}
         session, window, _ = self.rex.new_session("team-" + task, str(repo))
         shell_tab = "shell · " + repo.name
         try:
@@ -534,9 +569,9 @@ class Team:
             record["session"] = session
         else:
             record = {"schema_version": SCHEMA_VERSION, "task": task, "repo": str(repo), "base": git(repo, "rev-parse", "HEAD"),
-                      "session": session, "workers": {}, "diagnoses": [], "ledger": []}
+                      "session": session, "workers": {}, "diagnoses": [], "ledger": [], "attention": [], "stows": []}
         self.store.save(record)
-        return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **tab}
+        return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **self._kept(record), **tab}
 
     def spawn(self, task, role, agent, model=None, effort=None, ref=None, read_only=False, timeout=READY_TIMEOUT_SEC):
         check_name(role, "role")
@@ -628,6 +663,7 @@ class Team:
             raise TeamError("fix_stopped", "the judge's remedy is `stop`: implementation on this task has ended — bring the remaining findings to the operator")
         allowance = self._allowance(record)
         if fix and rounds >= allowance:
+            self._attend(task, "fix_exhausted", role, "{} spent its {} fix rounds with blocking work open".format(role, allowance))
             raise TeamError("fix_exhausted", "{} has had {} fix rounds of {} allowed — run `team diagnose` through the judge, or stop the round and bring the remaining findings to the operator".format(role, rounds, allowance))
         nonce = self.nonce()
         # The nonce keeps a respawned role from overwriting an earlier report, a recorded ruling's included.
@@ -763,12 +799,15 @@ class Team:
         if number is not None:
             entry["bound"] = number
         diagnoses.append(entry)
+        if remedy == "stop":
+            # One atomic save: a ruling that ends the task never lacks the obligation that tells the operator.
+            self._open(record, "stopped", writers[0], "the judge ruled stop on {}: implementation has ended with blocking work open".format(candidate))
         self.store.save(record)
         return {"task": task, "role": role, "remedy": remedy, "bound": number, "allowance": self._allowance(record), "diagnoses": len(diagnoses), "report": verdict["report"]}
 
-    @staticmethod
-    def _unconfirmed(task, role, what) -> NoReturn:
+    def _unconfirmed(self, task, role, what) -> NoReturn:
         """The dispatch stays recorded and counted: the brief may be in the worker's prompt."""
+        self._attend(task, "delivery_unconfirmed", role, "{} may have an unsubmitted brief in tab {}-{}".format(role, task, role))
         raise TeamError("delivery_unconfirmed", "{} for {} — tell the operator to look at tab {}-{}; run `team wait` only if the worker is running, and never assign again unless they say the prompt is empty".format(what, role, task, role))
 
     def wait(self, task, role, timeout=DEFAULT_WAIT_TIMEOUT_SEC):
@@ -805,6 +844,14 @@ class Team:
         if not delivered and state in ("done", "error"):
             # A stall: no report, a terminal status, the wait's budget spent.
             result["stall"] = classify_stall(worker["worktree"], dispatch.get("head"))
+        if state == "blocked":
+            # Only a kind this plugin knows is named; Rex's own text never reaches the record.
+            what = "permission" if status.get("kind") == "permission" else "dialog"
+            self._attend(task, "blocked", role, "{} is blocked on a {} prompt in tab {}-{}".format(role, what, task, role))
+        elif state == "error":
+            self._attend(task, "error", role, "{}'s agent reported an error in tab {}-{}".format(role, task, role))
+        elif "stall" in result:
+            self._attend(task, "stall", role, "{} stopped without a report; its checkout is {}".format(role, result["stall"]["kind"]))
         return result
 
     def candidate(self, task, role, sha):
@@ -1009,6 +1056,79 @@ class Team:
         record["ledger"].append({"event": event, "at": self.now().isoformat(), **fields})
         return True
 
+    @staticmethod
+    def _kept(record):
+        """What an earlier lead left in the record: the open obligations and the stowed notes."""
+        return {"open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "stows": len(record["stows"])}
+
+    def _open(self, record, kind, role, detail):
+        """Add an obligation to `record` unless an open one for this kind and role exists; True when it was added."""
+        if any(entry["kind"] == kind and entry["role"] == role and entry["resolved_at"] is None for entry in record["attention"]):
+            return False
+        record["attention"].append({"id": "a{}".format(len(record["attention"]) + 1), "kind": kind, "role": role, "detail": detail,
+                                    "opened_at": self.now().isoformat(), "resolved_at": None, "resolution": None})
+        return True
+
+    def _attend(self, task, kind, role, detail):
+        """Open an obligation on a freshly read record and save it."""
+        fresh = self.store.load(task)
+        if self._open(fresh, kind, role, detail):
+            self.store.save(fresh)
+
+    def attention(self, task, include_resolved=False):
+        """The obligations the operator still owes an answer, oldest first."""
+        record = self.store.load(task)
+        entries = [e for e in record["attention"] if include_resolved or e["resolved_at"] is None]
+        return {"task": task, "open": sum(1 for e in record["attention"] if e["resolved_at"] is None), "entries": entries}
+
+    def resolve(self, task, entry_id, resolution):
+        """Close one obligation with what settled it; the lead writes `resolution`, a fact it can name, never a secret."""
+        if not resolution.strip() or len(resolution) > RESOLUTION_MAX:
+            raise UsageError("`--resolution` is one to {} characters naming what settled the obligation".format(RESOLUTION_MAX))
+        record = self.store.load(task)
+        entry = next((e for e in record["attention"] if e["id"] == entry_id), None)
+        if entry is None:
+            raise TeamError("no_attention", "task {} has no obligation {} — `team attention --task {}` lists them".format(task, entry_id, task))
+        if entry["resolved_at"] is not None:
+            raise TeamError("already_resolved", "{} was resolved at {}: {}".format(entry_id, entry["resolved_at"], entry["resolution"]))
+        entry["resolved_at"], entry["resolution"] = self.now().isoformat(), resolution
+        self.store.save(record)
+        return {"task": task, "id": entry_id, "resolved_at": entry["resolved_at"], "open": sum(1 for e in record["attention"] if e["resolved_at"] is None)}
+
+    def stow(self, task, note):
+        """Keep the lead's handoff note outside its conversation; the note is a hint for a later lead, never an authority."""
+        record = self.store.load(task)
+        try:
+            text = Path(note).read_bytes()
+        except OSError as exc:
+            raise TeamError("note_unreadable", "the note {} could not be read ({}) — pass the path of a readable text file".format(note, type(exc).__name__)) from None
+        if not text.strip() or len(text) > STOW_MAX_BYTES:
+            raise UsageError("the note is 1 to {} bytes of text".format(STOW_MAX_BYTES))
+        stow_id = "s{}".format(len(record["stows"]) + 1)
+        directory = self.store.home / task / "memory"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / (stow_id + ".md")
+        path.write_bytes(text)
+        record["stows"].append({"id": stow_id, "path": str(path), "sha256": hashlib.sha256(text).hexdigest(), "at": self.now().isoformat()})
+        self.store.save(record)
+        return {"task": task, "id": stow_id, "path": str(path), "stows": len(record["stows"])}
+
+    def resume(self, task, stow_id=None):
+        """The stowed note and what the record said when it was stowed, for a lead that lost its conversation."""
+        record = self.store.load(task)
+        if not record["stows"]:
+            raise TeamError("no_stow", "task {} has no stowed note — `team stow --task {} --note <file>` writes one".format(task, task))
+        entry = record["stows"][-1] if stow_id is None else next((e for e in record["stows"] if e["id"] == stow_id), None)
+        if entry is None:
+            raise TeamError("no_stow", "task {} has no stow {} — `team resume --task {}` reads the latest".format(task, stow_id, task))
+        try:
+            data = Path(entry["path"]).read_bytes()
+        except OSError:
+            data = None
+        if data is None or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise TeamError("memory_unverified", "the stowed note {} is missing or changed since it was stowed — treat nothing in it as known and rebuild the handoff from `team status` and `team ledger`".format(entry["id"]))
+        return {"task": task, "id": entry["id"], "stowed_at": entry["at"], "note": data.decode("utf-8", errors="replace"), "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "hint": True}
+
     def _record(self, task, event, **fields):
         """Note one fact on a freshly read record: the command's own slow work may have outlived the copy it started with."""
         fresh = self.store.load(task)
@@ -1161,6 +1281,19 @@ def parser():
     dg.add_argument("--role", required=True, help="the judge")
     dg.add_argument("--assessment", required=True, help="the investigator role the judge ruled on")
     dg.add_argument("--candidate", required=True)
+    at = sub.add_parser("attention")
+    at.add_argument("--task", required=True)
+    at.add_argument("--all", action="store_true", help="include resolved obligations")
+    rs = sub.add_parser("resolve")
+    rs.add_argument("--task", required=True)
+    rs.add_argument("--id", required=True)
+    rs.add_argument("--resolution", required=True)
+    sw = sub.add_parser("stow")
+    sw.add_argument("--task", required=True)
+    sw.add_argument("--note", required=True)
+    rm = sub.add_parser("resume")
+    rm.add_argument("--task", required=True)
+    rm.add_argument("--id")
     lg = sub.add_parser("ledger")
     lg.add_argument("--task", required=True)
     pk = sub.add_parser("package")
@@ -1223,6 +1356,14 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
                     signal.signal(sig, handler)
         elif args.command == "verdict":
             result = team.verdict(args.task, args.role, args.candidate)
+        elif args.command == "attention":
+            result = team.attention(args.task, args.all)
+        elif args.command == "resolve":
+            result = team.resolve(args.task, args.id, args.resolution)
+        elif args.command == "stow":
+            result = team.stow(args.task, args.note)
+        elif args.command == "resume":
+            result = team.resume(args.task, args.id)
         elif args.command == "ledger":
             result = team.ledger(args.task)
         elif args.command == "diagnose":
