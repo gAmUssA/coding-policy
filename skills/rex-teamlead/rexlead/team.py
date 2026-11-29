@@ -901,8 +901,7 @@ class Team:
         accepted = TEST_VERDICTS if TESTER_ROLE.fullmatch(role) else REVIEW_VERDICTS
         if len(verdicts) != 1 or verdicts[0] not in accepted:
             raise TeamError("no_verdict", "{}'s report has no single {} line — send it one correction brief".format(role, " or ".join("`verdict: {}`".format(v) for v in accepted)))
-        if self._note(record, "verdict", role=role, candidate=candidate, verdict=verdicts[0], report=dispatch["report"]):
-            self.store.save(record)
+        self._record(task, "verdict", role=role, candidate=candidate, verdict=verdicts[0], report=dispatch["report"])
         return {"task": task, "role": role, "reviewed": candidate, "verdict": verdicts[0], "report": dispatch["report"]}
 
     def package(self, task, sha):
@@ -927,8 +926,7 @@ class Team:
         partial = path.with_name(path.name + ".tmp")
         partial.write_bytes(text)
         os.replace(partial, path)
-        if self._note(record, "package", candidate=candidate, package=str(path)):
-            self.store.save(record)
+        self._record(task, "package", candidate=candidate, package=str(path))
         return {"task": task, "package": str(path), "base": base, "candidate": candidate}
 
     def authority(self, task):
@@ -996,8 +994,7 @@ class Team:
                 owns = membership["state"] == "active" and membership["role"] == "admin"
             elif "HTTP 404" not in err:
                 raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}) — no verdict; run `gh api orgs/{}/memberships/{}` by hand to read its message, then run again".format(viewer_login, owner_login, code, owner_login, viewer_login))
-        if self._note(record, "authority", repo=slug, viewer_login=viewer_login, owner_login=owner_login, authorized=bool(owns)):
-            self.store.save(record)
+        self._record(task, "authority", repo=slug, viewer_login=viewer_login, owner_login=owner_login, authorized=bool(owns))
         return {"task": task, "repo": slug, "viewer_login": viewer_login, "owner_login": owner_login, "owner_type": owner_type,
                 "viewer_permission": permission, "namespace_owner": owns, "authorized": owns}
 
@@ -1007,6 +1004,12 @@ class Team:
             return False
         record["ledger"].append({"event": event, "at": self.now().isoformat(), **fields})
         return True
+
+    def _record(self, task, event, **fields):
+        """Note one fact on a freshly read record: the command's own slow work may have outlived the copy it started with."""
+        fresh = self.store.load(task)
+        if self._note(fresh, event, **fields):
+            self.store.save(fresh)
 
     def ledger(self, task):
         """The round's evidence in order: authority, checks, packages, verdicts and the judge's diagnoses."""

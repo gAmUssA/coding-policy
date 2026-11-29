@@ -1119,6 +1119,24 @@ class LedgerTest(Fixture):
         entries = self.entries(fake)
         self.assertEqual([(e["event"], e["role"], e["verdict"], e["report"]) for e in entries], [("verdict", "review", "approve", sent["report"])])
 
+    def test_a_ledger_note_does_not_overwrite_what_another_command_saved_meanwhile(self):
+        fake = FakeRex()
+        tip = self.committed(fake)
+        team = teammod.Team(fake.client(), teammod.Store(self.env["REX_TEAM_HOME"]), Path(self.tmp.name) / "wt", now=lambda: SENT)
+        real = teammod.git_bytes
+
+        def slow_git(repo, *args):
+            if args[:1] == ("diff",):
+                # Another command finishes and saves while the package is being built.
+                record = team.store.load("t1")
+                record["workers"]["dev"]["check"] = {"candidate": tip, "verdict": "pass", "checked_at": SENT.isoformat()}
+                team.store.save(record)
+            return real(repo, *args)
+        with mock.patch.object(teammod, "git_bytes", slow_git):
+            team.package("t1", tip)
+        record = self.state()
+        self.assertEqual((record["workers"]["dev"]["check"]["verdict"], [e["event"] for e in record["ledger"]]), ("pass", ["package"]))
+
     def test_a_refused_verdict_records_nothing(self):
         fake = FakeRex()
         tip = self.committed(fake)
