@@ -24,7 +24,7 @@ Options considered:
 Everything in ADR 0029 stands except its marker lifecycle:
 
 - `up` writes the marker only after it has succeeded. A marker it cannot write is a warning on stderr, never a failure.
-- `down` of every worker of a task removes this terminal's marker, unless another record bound to the terminal still has workers or cannot be read.
+- A `down` that leaves a task with no workers removes this terminal's marker, unless another record bound to the terminal still has workers, is of a version this plugin does not read, or cannot be read; `spawn` writes the marker again, so a terminal that leads workers is always marked.
 - An unreadable Stop input still allows the stop, with a warning: holding it would never end. This answers Codex's finding with a stated reason instead of a hold.
 
 ## Consequences

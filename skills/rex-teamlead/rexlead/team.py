@@ -668,7 +668,10 @@ class Team:
                 record = json.loads(other.read_text())
             except (OSError, ValueError):
                 return  # a record it cannot read might still be this terminal's round: keep the marker
-            if isinstance(record, dict) and record.get("lead_session") == self.lead_session and record.get("workers"):
+            version = record.get("schema_version") if isinstance(record, dict) else None
+            if type(version) is not int or version > SCHEMA_VERSION:
+                return  # a record of a version this plugin does not read might be this terminal's round: keep the marker
+            if record.get("lead_session") == self.lead_session and record.get("workers"):
                 return
         path.unlink(missing_ok=True)
 
@@ -762,6 +765,8 @@ class Team:
                 raise TeamError("role_taken", "task {} gained a {} worker while this one started — `team down --task {} --role {}` closes the recorded one; close the tab {}-{} this spawn opened by hand".format(task, role, task, role, task, role))
             record["workers"][role] = worker
             self.store.save(record)
+        # A terminal that spawns is leading a round, whether or not an earlier `down` released its marker.
+        self._mark_lead()
         tab = self._label(record, role)
         try:
             ready = self.rex.wait_status(record["session"], block, lambda r: bool(r) and r.get("state") in READY + ("error",), timeout)
@@ -1439,7 +1444,7 @@ class Team:
         if failed:
             raise TeamError("worktree_remove_failed", "could not remove {} — fix what git names ({}), then run `team down --task {}` again; the worker stays recorded until it succeeds".format(
                 ", ".join(f["worktree"] for f in failed), "; ".join(f["error"] for f in failed), task))
-        if role is None and not record["workers"]:
+        if not record["workers"]:
             self._release_lead(task)
         return {"task": task, "closed": closed, "worktrees_removed": removed, "worktrees_kept": kept}
 

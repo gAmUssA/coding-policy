@@ -1769,10 +1769,10 @@ class MarkerLifecycleTest(Fixture):
         self.up(fake)
         self.spawn(fake, "t1")
         self.assertTrue(self.marker.exists())
+        self.spawn(fake, "t1", "review")
         self.cli(fake, "down", "--task", "t1", "--role", "dev")
         self.assertTrue(self.marker.exists())
-        self.spawn(fake, "t1")
-        self.cli(fake, "down", "--task", "t1")
+        self.cli(fake, "down", "--task", "t1", "--role", "review")
         self.assertFalse(self.marker.exists())
 
     def test_another_round_the_terminal_still_leads_keeps_the_marker(self):
@@ -1785,6 +1785,27 @@ class MarkerLifecycleTest(Fixture):
         self.assertTrue(self.marker.exists())
         self.cli(fake, "down", "--task", "t2")
         self.assertFalse(self.marker.exists())
+
+    def test_spawning_after_a_release_marks_the_terminal_again(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        self.spawn(fake, "t1")
+        self.cli(fake, "down", "--task", "t1")
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.spawn(fake, "t2")[0], 0)
+        self.assertEqual(self.marker.read_text(), "schema_version: 1\n")
+
+    def test_a_record_of_a_version_this_plugin_does_not_read_keeps_the_marker(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        record = json.loads(other.read_text())
+        record["schema_version"] = teammod.SCHEMA_VERSION + 1
+        other.write_text(json.dumps(record))
+        self.cli(fake, "down", "--task", "t1")
+        self.assertTrue(self.marker.exists())
 
     def test_a_record_that_cannot_be_read_keeps_the_marker(self):
         fake = FakeRex()

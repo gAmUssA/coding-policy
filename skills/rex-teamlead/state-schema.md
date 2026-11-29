@@ -197,9 +197,10 @@ shell, the gate in Python) read it as the positive proof that this terminal ran 
 as a lead, because `REX_SESSION` alone marks nothing. A reader accepts exactly that
 line: a missing, empty or other-version file is no marker, and no reader migrates
 it. `up` writes it only after it has succeeded (a failed `up` leaves none, and a marker
-it cannot write is a warning, never a failure). `down` of every worker of a task
-removes it, unless another record bound to this terminal still has workers or cannot
-be read. A marker that outlives its round (a lead that never ran `down`) holds that
+it cannot write is a warning, never a failure). `down` that leaves a task with no
+workers removes it, unless another record bound to this terminal still has workers or
+is of a version this plugin does not read or cannot be read; `spawn` writes it again,
+so a terminal that leads workers is always marked. A marker that outlives its round (a lead that never ran `down`) holds that
 terminal once, at most, when the gate itself fails.
 
 ## Stop Gate Reader
