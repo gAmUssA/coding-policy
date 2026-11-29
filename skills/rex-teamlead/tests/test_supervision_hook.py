@@ -144,11 +144,45 @@ class Gate(unittest.TestCase):
         reason = self.run_gate()[1]["reason"]
         self.assertTrue("task t1" in reason and "task t2" in reason)
 
-    def test_an_unreadable_record_warns_and_the_rest_still_gate(self):
+    def test_an_unreadable_record_holds_a_lead_in_rex_once_and_names_it(self):
         (self.home / "broken.json").write_text("{not json")
-        self.write(record(dispatches=[dispatch(self.undelivered())]))
-        code, out, err = self.run_gate()
-        self.assertEqual((code, out["decision"], "broken.json" in err), (0, "block", True))
+        self.write(record(dispatches=[dispatch(self.delivered())]))
+        code, out, _ = self.run_gate()
+        self.assertEqual((code, out["decision"]), (0, "block"))
+        self.assertIn("could not read broken", out["reason"])
+        self.assertEqual(self.run_gate(stdin=json.dumps({"stop_hook_active": True}))[:2], (0, {}))
+
+    def test_an_unreadable_record_never_holds_a_terminal_outside_rex(self):
+        (self.home / "broken.json").write_text("{not json")
+        self.assertEqual(self.run_gate(session=None)[:2], (0, {}))
+
+    def test_a_report_path_that_is_a_directory_holds_only_that_task_and_the_rest_still_gate(self):
+        folder = self.reports / "adir"
+        folder.mkdir()
+        self.write(record("t1", dispatches=[dispatch(folder)]))
+        self.write(record("t2", dispatches=[dispatch(self.undelivered())]))
+        reason = self.run_gate()[1]["reason"]
+        self.assertTrue("task t2: no delivered report from dev" in reason and "could not read t1" in reason, reason)
+
+    def test_a_dispatch_of_the_wrong_shape_is_unreadable_not_a_crash(self):
+        self.write(record(dispatches=["not a dispatch"]))
+        out = self.run_gate()[1]
+        self.assertIn("could not read t1", out["reason"])
+
+    def test_an_unexpected_failure_holds_a_lead_in_rex_once_and_nobody_else(self):
+        original = supervision_hook.evaluate
+        supervision_hook.evaluate = lambda env, stderr: (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            held = self.run_gate()
+            free = self.run_gate(session=None)
+        finally:
+            supervision_hook.evaluate = original
+        self.assertEqual((held[1]["decision"], "boom" in held[2], free[1], "RuntimeError" in held[2]), ("block", False, {}, True))
+
+    def test_a_stowed_note_with_the_same_instant_as_the_blocker_does_not_release(self):
+        stow = {**self.note(), "at": EARLY}
+        self.write(record(dispatches=[dispatch(self.undelivered(), sent=EARLY)], stows=[stow]))
+        self.assertEqual(self.run_gate()[1]["decision"], "block")
 
     def test_garbage_stdin_or_an_empty_home_allow_the_stop(self):
         self.assertEqual(self.run_gate(stdin="not json")[:2], (0, {}))

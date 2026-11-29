@@ -1,7 +1,7 @@
 # Rex Team Lead State Schema
 
 Owner: `skills/rex-teamlead/rexlead/team.py` (the `team` command). It is the
-only writer. It is the only reader that migrates; `rexlead/supervision_hook.py`
+only writer. It is the only reader that migrates; `skills/rex-teamlead/rexlead/supervision_hook.py`
 (the Stop gate, `hooks/rex-team-stop.sh`) is a non-owner reader, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file and `os.replace`. Report files
@@ -161,15 +161,16 @@ agent and its latest outcome.
 
 ## Stop Gate Reader
 
-`rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
+`skills/rex-teamlead/rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
 writes, migrates or creates one. It accepts only `schema_version` 7: an older
 record has no `lead_session` and is no usable prior state, a newer one is the
 owner's to read (the gate warns to update coding-policy). From a version-7
 record it reads `lead_session`, each worker's last dispatch (`nonce`, `report`,
 `sent_at`), `attention` (`resolved_at`, `opened_at`) and `stows` (`path`,
 `sha256`, `at`). A stow counts only while its file still hashes to its
-`sha256`. An unreadable record warns and is skipped: a gate that cannot tell
-whether a terminal is bound does not hold it.
+`sha256`. A record the gate cannot read holds a lead in a Rex terminal once, naming the
+task, because it might be that lead's; a stowed note must be strictly newer than
+the assignment or obligation it covers.
 
 ## Stalls and Fix Rounds
 

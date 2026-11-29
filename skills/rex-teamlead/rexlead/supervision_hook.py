@@ -46,48 +46,62 @@ def _verified(stow):
         return False
 
 
+def _task_reason(record, path, lead):
+    """The reason one bound task holds the lead, or None; raises on a record it cannot read."""
+    task = record.get("task", path.stem)
+    pending, newest = [], None
+    for role, worker in (record.get("workers") or {}).items():
+        dispatches = worker.get("dispatches") if isinstance(worker, dict) else None
+        if not dispatches:
+            continue
+        last = dispatches[-1]
+        sent = parse_time(last.get("sent_at"))
+        newest = max(filter(None, [newest, sent]), default=None)
+        if not Team._delivery(last)[0]:
+            pending.append(role)
+    open_items = [e for e in record.get("attention") or [] if isinstance(e, dict) and e.get("resolved_at") is None]
+    for entry in open_items:
+        newest = max(filter(None, [newest, parse_time(entry.get("opened_at"))]), default=None)
+    if not pending and not open_items:
+        return None
+    stowed = max(filter(None, (parse_time(s.get("at")) for s in record.get("stows") or [] if isinstance(s, dict) and _verified(s))), default=None)
+    if stowed is not None and newest is not None and stowed > newest:
+        return None
+    return "task {}: {}".format(task, "; ".join(
+        (["no delivered report from " + ", ".join(sorted(pending))] if pending else [])
+        + (["{} open obligation(s) in `team attention --task {}`".format(len(open_items), task)] if open_items else [])))
+
+
+#: What reading one record can raise: a path that is not a file, a field of the wrong shape, text that is not UTF-8.
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError)
+
+
 def evaluate(env, stderr):
-    """The reason a bound lead may not stop yet, or None."""
+    """The reason a lead in a Rex terminal may not stop yet, or None."""
     lead = _bare(env.get("REX_SESSION"))
     if not lead:
         return None
     home = Path(env.get("REX_TEAM_HOME") or Path.home() / ".rex-team")
-    reasons = []
+    reasons, unknown = [], []
     for path in sorted(home.glob("*.json")):
         try:
             record = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
-            print("rex-team-stop: {} is unreadable — run `team status` on that task".format(path.name), file=stderr)
-            continue
-        if not isinstance(record, dict) or record.get("schema_version") != SUPPORTED_VERSION:
-            # A non-owner reader treats any other version as no usable prior state and never migrates it.
-            if isinstance(record, dict) and isinstance(record.get("schema_version"), int) and record["schema_version"] > SUPPORTED_VERSION:
-                print("rex-team-stop: {} was written by a newer plugin — update coding-policy to gate it".format(path.name), file=stderr)
-            continue
-        if _bare(record.get("lead_session")) != lead:
-            continue
-        task = record.get("task", path.stem)
-        pending, newest = [], None
-        for role, worker in (record.get("workers") or {}).items():
-            dispatches = worker.get("dispatches") if isinstance(worker, dict) else None
-            if not dispatches:
+            if not isinstance(record, dict) or record.get("schema_version") != SUPPORTED_VERSION:
+                # A non-owner reader treats any other version as no usable prior state and never migrates it.
+                if isinstance(record, dict) and isinstance(record.get("schema_version"), int) and record["schema_version"] > SUPPORTED_VERSION:
+                    print("rex-team-stop: {} was written by a newer plugin — update coding-policy to gate it".format(path.name), file=stderr)
                 continue
-            last = dispatches[-1]
-            sent = parse_time(last.get("sent_at"))
-            newest = max(filter(None, [newest, sent]), default=None)
-            if not Team._delivery(last)[0]:
-                pending.append(role)
-        open_items = [e for e in record.get("attention") or [] if isinstance(e, dict) and e.get("resolved_at") is None]
-        for entry in open_items:
-            newest = max(filter(None, [newest, parse_time(entry.get("opened_at"))]), default=None)
-        if not pending and not open_items:
+            if _bare(record.get("lead_session")) != lead:
+                continue
+            reason = _task_reason(record, path, lead)
+        except UNREADABLE:
+            # A record the gate cannot read might be this lead's: no verdict, so the stop is held once.
+            unknown.append(path.stem)
             continue
-        stowed = max(filter(None, (parse_time(s.get("at")) for s in record.get("stows") or [] if isinstance(s, dict) and _verified(s))), default=None)
-        if stowed is not None and newest is not None and stowed >= newest:
-            continue
-        reasons.append("task {}: {}".format(task, "; ".join(
-            ([ "no delivered report from " + ", ".join(sorted(pending))] if pending else [])
-            + (["{} open obligation(s) in `team attention --task {}`".format(len(open_items), task)] if open_items else []))))
+        if reason:
+            reasons.append(reason)
+    if unknown:
+        reasons.append("could not read {} — run `team status --task <task>` on each".format(", ".join(unknown)))
     if not reasons:
         return None
     return ("Rex team round still open — " + " | ".join(reasons)
@@ -109,12 +123,14 @@ def main(stdin=None, stdout=None, stderr=None, env=None):
         reason = evaluate(env, stderr)
     # outer-boundary-process-contract: the agent's silent-failure shape is a
     # Stop hook that prints a traceback or exits non-zero, which it reads as an
-    # unparseable result; this catch prints one warning to stderr and allows
-    # the stop, because a hook that cannot tell whether this terminal is bound
-    # cannot justify holding it, and a propagating exception would break the
-    # Stop contract for every handoff.
+    # unparseable result and allows the stop; this catch answers a Rex terminal
+    # with one structured block naming the failure, and any other terminal with
+    # nothing, because a propagating exception would break the Stop contract
+    # for every handoff and the next stop in the chain is allowed anyway.
     except Exception as exc:  # noqa: BLE001 — outer-boundary-process-contract
-        print("rex-team-stop: could not evaluate ({}) — the stop is allowed".format(type(exc).__name__), file=stderr)
+        print("rex-team-stop: could not evaluate ({})".format(type(exc).__name__), file=stderr)
+        if env.get("REX_SESSION"):
+            stdout.write(json.dumps({"decision": "block", "reason": "The Rex team Stop gate could not evaluate ({}) — run `team status --task <task>` for each task of this round, then stop; the next stop is allowed.".format(type(exc).__name__)}) + "\n")
         return 0
     if reason:
         stdout.write(json.dumps({"decision": "block", "reason": reason}) + "\n")
