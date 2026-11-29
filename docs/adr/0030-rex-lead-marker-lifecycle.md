@@ -28,6 +28,10 @@ Everything in ADR 0029 stands except its marker lifecycle:
 - Writing and removing the marker run under a per-session lock; a removal that fails is a warning on stderr, never a failed `down`; a record of a readable version but of a shape this plugin does not accept keeps the marker.
 - An unreadable Stop input still allows the stop, with a warning: holding it would never end. This answers Codex's finding with a stated reason instead of a hold.
 
+## Amendment (2026-11-30, issue #118)
+
+Not a changed decision, a closed gap in how it is applied: before removing the marker `down` validates every other record with the shared validator, keeps the marker for any that is malformed or of an unread version, and keeps it for a record that still lists workers only when Rex confirms one of those blocks is live. Rex unable to answer keeps the marker. The warnings go to the stream `main` hands the team.
+
 ## Consequences
 
 - Easier: a lead that closes its round stops being a lead for the gate's failure paths.
