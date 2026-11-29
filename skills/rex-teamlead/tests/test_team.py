@@ -32,6 +32,7 @@ import time
 import unittest
 from unittest import mock
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from rexlead import team as teammod
@@ -113,6 +114,8 @@ class FakeRex:
         self.live = list(live)
         self.launched, self.writes, self.closed = [], [], []
         self.responders = {}
+        self.event_batches: "list[list[str]] | None" = None  # one batch of stream lines per `rex events` call, in order
+        self.on_events: "Callable[[], None] | None" = None  # runs each time a `rex events` stream is opened
         self.fail_events = False
         self.next_block = 1
 
@@ -177,6 +180,10 @@ class FakeRex:
     def events(self, argv):
         if self.fail_events:
             raise OSError(2, "No such file or directory")
+        if self.on_events is not None:
+            self.on_events()
+        if self.event_batches is not None:
+            return Stream(self.event_batches.pop(0) if self.event_batches else [], self.close_stream)
         lines, self.queued = self.queued, []
         return Stream(lines, self.close_stream)
 
@@ -1758,6 +1765,37 @@ class StandupAskTest(Fixture):
                 self.assertIn(reason, row["error"])
                 self.assertEqual([e["kind"] for e in self.state()["attention"]], ["delivery_unconfirmed"])
 
+    def test_the_waits_share_one_budget_instead_of_adding_up(self):
+        fake = FakeRex()
+        self.spawned(fake, "dev")
+        review = self.spawned(fake, "review")["block"]
+
+        def respond(text):
+            # The worker writes its answer but its status change reaches the lead only as a stream event.
+            found, nonce = re.search(r"^    (/\S+)$", text, re.M), re.search(r"task-nonce: (\S+)", text)
+            assert found and nonce
+            Path(found.group(1)).write_text("task-nonce: {}\n{}".format(nonce.group(1), self.ANSWER))
+
+        fake.responders[review] = respond
+        fake.event_batches = [[], [event(review, status("done"))]]
+        # Opening the first wait's stream stands for dev's silent wait using the whole budget.
+        fake.on_events = lambda: setattr(self, "offset", self.offset + dt.timedelta(seconds=1))
+        rows = {r["role"]: r["ask"] for r in self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "1")[1]["workers"]}
+        self.assertEqual(rows, {"dev": "no_answer", "review": "no_answer"})
+
+    def test_a_worker_still_gets_its_answer_when_the_budget_is_not_spent(self):
+        fake = FakeRex()
+        review = self.spawned(fake, "review")["block"]
+
+        def respond(text):
+            found, nonce = re.search(r"^    (/\S+)$", text, re.M), re.search(r"task-nonce: (\S+)", text)
+            assert found and nonce
+            Path(found.group(1)).write_text("task-nonce: {}\n{}".format(nonce.group(1), self.ANSWER))
+
+        fake.responders[review] = respond
+        fake.event_batches = [[event(review, status("done"))]]
+        self.assertEqual(self.ask(fake)[1]["workers"][0]["ask"], "answered")
+
     def test_the_shared_budget_shrinks_as_time_passes_and_never_goes_negative(self):
         deadline = SENT + dt.timedelta(seconds=5)
         self.assertEqual(teammod.budget_left(deadline, SENT), 5.0)
@@ -2368,7 +2406,17 @@ class MarkerLifecycleTest(Fixture):
             self.assertTrue(self.marker.exists(), broken)
             self.assertTrue(any("keeping the lead marker" in w and "t2.json" in w and "then run `team down` again" in w for w in self.warnings), self.warnings)
             if broken["schema_version"] == 0:
-                self.assertTrue(any("does not read" in w and "update coding-policy" in w for w in self.warnings), self.warnings)
+                self.assertTrue(any("invalid schema_version (0)" in w and "restore it from a backup" in w for w in self.warnings), self.warnings)
+
+    def test_a_newer_schema_version_tells_the_operator_to_update(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        other.write_text(json.dumps({**json.loads(other.read_text()), "schema_version": 99}))
+        self.cli(fake, "down", "--task", "t1")
+        self.assertTrue(self.marker.exists())
+        self.assertTrue(any("schema_version 99, newer than this plugin reads" in w and "update coding-policy" in w for w in self.warnings), self.warnings)
 
     def test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker(self):
         fake = FakeRex()

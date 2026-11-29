@@ -711,7 +711,10 @@ class Team:
                         return  # a record it cannot read might still be this terminal's round: keep the marker
                     version = record.get("schema_version") if isinstance(record, dict) else None
                     if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
-                        self.warn("team: keeping the lead marker: {} is of a schema_version this plugin does not read ({!r}) — update coding-policy if it is newer, or remove the record if it is stale, then run `team down` again".format(other.name, version))
+                        if type(version) is int and version > SCHEMA_VERSION:
+                            self.warn("team: keeping the lead marker: {} is of schema_version {}, newer than this plugin reads ({}) — update coding-policy, then run `team down` again".format(other.name, version, SCHEMA_VERSION))
+                        else:
+                            self.warn("team: keeping the lead marker: {} has an invalid schema_version ({!r}) — restore it from a backup, or remove it only if its round is over, then run `team down` again".format(other.name, version))
                         return  # a version this plugin does not read might be this terminal's round: keep the marker
                     problem = invalid(record, version) or (None if record["task"] == other.stem else "it records task {!r}".format(record["task"]))
                     if problem:
