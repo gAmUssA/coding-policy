@@ -204,8 +204,10 @@ workers removes it, unless another record bound to this terminal still has worke
 is of a version this plugin does not read or cannot be read; `spawn` writes it again,
 so a terminal that leads workers is always marked, including on a spawn that only
 reconnects. Before removing it, `down` validates every other record with the record validator.
-It reads them directly and never migrates one, because a migration would take that
-task's lock while this `down` holds its own and the marker lock (ADR 0031): a record that is malformed, names another task than its file,
+It reads them directly; a record of any older version is migrated by the
+owner before it decides, with the other task's lock only tried, never waited for, because
+this `down` already holds its own and the marker lock (ADR 0035). A busy lock keeps the
+marker with a warning. A record that is malformed, names another task than its file,
 or is of a version it does not read keeps the marker with a warning, and a record bound to
 this terminal that still lists workers keeps it only when Rex confirms one of those
 worker blocks is live; Rex unable to answer keeps the marker with a warning. The

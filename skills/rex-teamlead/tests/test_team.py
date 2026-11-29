@@ -15,6 +15,7 @@ if _ROOT not in _sys.path:
     _sys.path.insert(0, _ROOT)
 
 import datetime as dt
+import fcntl
 import hashlib
 import io
 import itertools
@@ -2418,6 +2419,52 @@ class MarkerLifecycleTest(Fixture):
         self.assertTrue(self.marker.exists())
         self.assertTrue(any("schema_version 99, newer than this plugin reads" in w and "update coding-policy" in w for w in self.warnings), self.warnings)
 
+    def older_round_with_a_live_worker(self, fake):
+        """Task t2 is led by this terminal and holds a live worker, stored as the previous schema version."""
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        self.spawn(fake, "t2")
+        self.spawn(fake, "t1")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        record = json.loads(other.read_text())
+        record["schema_version"] = 7
+        del record["retros"]
+        other.write_text(json.dumps(record))
+        return other
+
+    def test_an_older_record_is_migrated_by_the_owner_before_it_decides_the_marker(self):
+        fake = FakeRex()
+        other = self.older_round_with_a_live_worker(fake)
+        self.cli(fake, "down", "--task", "t1")
+        migrated = json.loads(other.read_text())
+        self.assertEqual((migrated["schema_version"], migrated["retros"]), (8, []))
+        self.assertTrue(self.marker.exists())  # its live worker still holds the terminal
+
+    def test_a_migrated_record_whose_workers_are_gone_releases_the_marker(self):
+        fake = FakeRex()
+        other = self.older_round_with_a_live_worker(fake)
+        for block in list(json.loads(other.read_text())["workers"].values()):
+            fake.statuses.pop(block["block"])
+        self.cli(fake, "down", "--task", "t1")
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 8)
+        self.assertFalse(self.marker.exists())
+
+    def test_an_older_record_whose_lock_is_busy_keeps_the_marker_and_is_left_alone(self):
+        fake = FakeRex()
+        other = self.older_round_with_a_live_worker(fake)
+        before = other.read_text()
+        for block in list(json.loads(before)["workers"].values()):
+            fake.statuses.pop(block["block"])
+        with open(other.with_suffix(".lock"), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)  # another command holds t2 while t1 is closed
+            self.cli(fake, "down", "--task", "t1")
+            fcntl.flock(handle, fcntl.LOCK_UN)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(other.read_text(), before)
+        self.assertTrue(any("held by another command" in w and "run `team down` again" in w for w in self.warnings), self.warnings)
+        self.cli(fake, "down", "--task", "t1")
+        self.assertFalse(self.marker.exists())
+
     def test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker(self):
         fake = FakeRex()
         self.up(fake, "t1")
@@ -2426,6 +2473,7 @@ class MarkerLifecycleTest(Fixture):
                                      "diagnoses": [], "ledger": [], "attention": [], "stows": []}))
         self.cli(fake, "down", "--task", "t1")
         self.assertFalse(self.marker.exists())
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 8)  # the owner migrated it on reading
 
     def test_a_record_that_cannot_be_read_keeps_the_marker(self):
         fake = FakeRex()
