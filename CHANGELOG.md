@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 1.12.1 — 2026-11-29
+
+### Fixed
+
+- **A `diagnose` ruling resolves the `fix_exhausted` obligation it answers**. The obligation stayed open after a `continue` or `restructure` ruling and, because obligations deduplicate by kind and role, kept a later exhaustion from opening a new one. `diagnose` now resolves the writer's open `fix_exhausted` obligation in the same save and a later exhaustion opens a fresh one; Step 2 reads accordingly. Closes #108.
+
 ## 1.12.0 — 2026-11-29
 
 ### Added
