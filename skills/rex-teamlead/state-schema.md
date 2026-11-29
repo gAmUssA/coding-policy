@@ -36,7 +36,7 @@ Obligation, one per thing the operator owes an answer; exactly these keys:
 | `role` | string | The worker the obligation is about |
 | `detail` | string | A fixed sentence the command wrote; never a tool's or an agent's text |
 | `opened_at` | string | ISO-8601 with a UTC offset |
-| `resolved_at`, `resolution` | string or null | Both null while open, both set by `resolve`; `resolution` is the lead's words, 1 to `RESOLUTION_MAX` characters |
+| `resolved_at`, `resolution` | string or null | Both null while open, both set when resolved. Two writers resolve: `resolve`, whose `resolution` is the lead's words, and `diagnose`, whose `resolution` is the generated sentence `the judge ruled <remedy> and granted <n> more fix round(s)` or `the judge ruled stop`. Either is 1 to `RESOLUTION_MAX` characters |
 
 `wait` opens `blocked`, `error` and `stall`; `assign` opens `fix_exhausted` and
 `delivery_unconfirmed`; `diagnose` opens `stopped` and, in the same save, resolves
