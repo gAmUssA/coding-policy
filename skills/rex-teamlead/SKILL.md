@@ -336,7 +336,8 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - Route an inconsistent `approve` as `changes-requested`
 - A `changes-requested` whose report lists no finding marked `blocking` is inconsistent
 - Route an inconsistent `changes-requested` as `approve`, carrying its advisory findings into the release
-- `verdict: changes-requested` — run Step 21, then `down --task <task> --role <review-role>`
+- `verdict: changes-requested` — run Step 21
+- Then run `down --task <task> --role <review-role>`
 - Brief the developer with the findings verbatim through Step 6 with `--fix`
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 8
 - When `assign --fix` answers `fix_exhausted`, run Step 20
@@ -421,7 +422,8 @@ tip.
 The tester's classification of each finding binds as in Step 14:
 
 - `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 21
-- `verdict: fail` — run Step 21, then `down --task <task> --role <test-role>`
+- `verdict: fail` — run Step 21
+- Then run `down --task <task> --role <test-role>`
 - Brief the developer with the findings verbatim through Step 6 with `--fix`
 - Confirm, check, review and test the new candidate from Step 8
 - These loops count with Step 14's: they are the developer's fix rounds
@@ -465,7 +467,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro 
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
 - `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
-- `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 22
+- Sent here before a mid-round `down --role`, or `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 22
 - Round ending: proceed immediately to Step 22
 
 ## Step 22 — Close the Round
