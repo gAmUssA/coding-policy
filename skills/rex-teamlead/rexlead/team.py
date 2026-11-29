@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `status`, `down` (see `--help`).
+          `package`, `authority`, `status`, `down` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -48,6 +48,8 @@ DEFAULT_CHECK_TIMEOUT_SEC = 1800
 CHECK_POLL_SEC = 0.05
 CHECK_KILL_SETTLE_SEC = 1
 CHECK_VERDICTS = ("pass", "fail", "invalid")
+#: Seconds one `gh` call may take in `authority` before it answers `authority_failed`.
+GH_TIMEOUT_SEC = 60
 REVIEW_VERDICTS = ("approve", "changes-requested")
 TEST_VERDICTS = ("pass", "fail")
 PACKAGE_SCHEMA_VERSION = 1
@@ -412,6 +414,19 @@ def check_name(value, what):
         raise UsageError("{} must match [a-z][a-z0-9-]{{0,30}}".format(what))
 
 
+GITHUB_REMOTE = re.compile(r"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://(?:[^/@\s]+@)?github\.com(?::[0-9]+)?/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?")
+
+
+#: A GitHub login as the API reports it: non-empty, no whitespace or path characters (bots end in `[bot]`).
+LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*")
+
+
+def github_slug(url):
+    """`owner/repo` of a github.com remote URL, or None for any other host or shape."""
+    match = GITHUB_REMOTE.fullmatch(url.strip())
+    return match.group(1) if match else None
+
+
 def git_bytes(repo, *args):
     """Raw git stdout: a diff may hold text in any encoding, which `git` would refuse to decode."""
     done = subprocess.run(["git", "-C", str(repo)] + list(args), capture_output=True, check=False)
@@ -428,7 +443,8 @@ def git(repo, *args):
 
 
 class Team:
-    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8)):
+    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh"):
+        self.gh_bin = gh_bin
         self.rex = rex
         self.store = store
         self.worktrees = Path(worktrees)
@@ -740,6 +756,74 @@ class Team:
         os.replace(partial, path)
         return {"task": task, "package": str(path), "base": base, "candidate": candidate}
 
+    def authority(self, task):
+        """Does the operator own the repo the round writes in? Namespace ownership: write permission never decides."""
+        record = self.store.load(task)
+        repo = Path(record["repo"])
+        remote = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", "--all", "origin"], capture_output=True, text=True, check=False)
+        # Git exits 2 for a remote that does not exist; its message is localized, so only the code is read.
+        if remote.returncode not in (0, 2):
+            raise TeamError("git_failed", "`git remote get-url` failed in {} (exit {}) — run it by hand to read its message, check the repository path, permissions and Git configuration, then retry".format(repo, remote.returncode))
+        urls = remote.stdout.split() if remote.returncode == 0 else []
+        slugs = {github_slug(url) for url in urls}
+        if len(slugs) > 1:
+            raise TeamError("authority_failed", "`origin` pushes to {} different locations in {} — a push writes to all of them, so no single verdict covers it; keep one push URL (`git remote set-url --delete --push origin <url>`), then run again".format(len(slugs), repo))
+        slug = next(iter(slugs), None)
+        if slug is None:
+            raise TeamError("no_remote", "{} has no github.com `origin` push URL in a shape this check reads (https, ssh, optional user and port), so ownership cannot be checked — set `origin` to the repository's github.com URL (`git remote add origin <url>`), then run again".format(repo))
+
+        def gh(*args):
+            try:
+                done = subprocess.run([self.gh_bin, *args], capture_output=True, text=True, check=False, timeout=GH_TIMEOUT_SEC)
+            except subprocess.TimeoutExpired:
+                raise TeamError("authority_failed", "`{} {}` did not answer within {}s — no verdict; check the network and `gh auth status --hostname github.com`, then run again".format(self.gh_bin, " ".join(args[:2]), GH_TIMEOUT_SEC)) from None
+            except FileNotFoundError:
+                raise TeamError("authority_failed", "`{}` not found — install the GitHub CLI (`brew install gh` on macOS) and run `gh auth login --hostname github.com`".format(self.gh_bin)) from None
+            except OSError as exc:
+                raise TeamError("authority_failed", "`{}` could not be started ({}) — check that it is the GitHub CLI and executable (`ls -l $(command -v gh)`), then run again".format(self.gh_bin, type(exc).__name__)) from None
+            return done.returncode, done.stdout, done.stderr.strip()
+
+        def api(path):
+            code, out, err = gh("api", "--hostname", "github.com", path)
+            if code != 0:
+                raise TeamError("authority_failed", "`gh api {}` failed (exit {}) — no verdict; run it by hand to read its message, check `gh auth status --hostname github.com` and the network, then run again".format(path, code))
+            try:
+                return json.loads(out)
+            except json.JSONDecodeError:
+                raise TeamError("authority_failed", "`gh api {}` did not return JSON — no verdict; run it by hand and inspect the output".format(path)) from None
+
+        code, _, err = gh("auth", "status", "--hostname", "github.com")
+        if code != 0:
+            raise TeamError("authority_failed", "`gh auth status` failed (exit {}) — run `gh auth login --hostname github.com`, then run again".format(code))
+        viewer, info = api("user"), api("repos/" + slug)
+        viewer_login = viewer.get("login") if isinstance(viewer, dict) else None
+        owner = info.get("owner") if isinstance(info, dict) else None
+        owner = owner if isinstance(owner, dict) else {}
+        owner_login = owner.get("login")
+        if not (isinstance(viewer_login, str) and LOGIN.fullmatch(viewer_login) and isinstance(owner_login, str) and LOGIN.fullmatch(owner_login)):
+            raise TeamError("authority_failed", "`gh api` payloads lack a valid login — no verdict; run `gh api user` and `gh api repos/{}` by hand and inspect them".format(slug))
+        owner_type = owner.get("type")
+        if owner_type not in ("User", "Organization"):
+            raise TeamError("authority_failed", "`gh api repos/{}` reports an owner type this check does not know — no verdict; run it by hand and inspect `owner.type`".format(slug))
+        perms = info["permissions"] if isinstance(info.get("permissions"), dict) else {}
+        permission = next((name for name, key in (("admin", "admin"), ("maintain", "maintain"), ("write", "push"), ("triage", "triage"), ("read", "pull")) if perms.get(key)), "none")
+        owns = viewer_login.lower() == owner_login.lower()
+        if not owns and owner_type == "Organization":
+            code, out, err = gh("api", "--hostname", "github.com", "orgs/{}/memberships/{}".format(owner_login, viewer_login))
+            if code == 0:
+                try:
+                    membership = json.loads(out)
+                except json.JSONDecodeError:
+                    raise TeamError("authority_failed", "the org membership answer was not JSON — no verdict; run `gh api orgs/{}/memberships/{}` by hand".format(owner_login, viewer_login)) from None
+                if not isinstance(membership, dict) or membership.get("state") not in ("active", "pending") or membership.get("role") not in ("admin", "member", "billing_manager"):
+                    raise TeamError("authority_failed", "the org membership answer has no known state and role — no verdict; run `gh api orgs/{}/memberships/{}` by hand and inspect it".format(owner_login, viewer_login))
+                # A pending invitation also answers, with the invited role: only an active admin owns.
+                owns = membership["state"] == "active" and membership["role"] == "admin"
+            elif "HTTP 404" not in err:
+                raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}) — no verdict; run `gh api orgs/{}/memberships/{}` by hand to read its message, then run again".format(viewer_login, owner_login, code, owner_login, viewer_login))
+        return {"task": task, "repo": slug, "viewer_login": viewer_login, "owner_login": owner_login, "owner_type": owner_type,
+                "viewer_permission": permission, "namespace_owner": owns, "authorized": owns}
+
     def status(self, task):
         record = self.store.load(task)
         out = {}
@@ -872,6 +956,8 @@ def parser():
     pk = sub.add_parser("package")
     pk.add_argument("--task", required=True)
     pk.add_argument("--candidate", required=True)
+    au = sub.add_parser("authority")
+    au.add_argument("--task", required=True)
     st = sub.add_parser("status")
     st.add_argument("--task", required=True)
     dn = sub.add_parser("down")
@@ -901,7 +987,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
     home = env.get("REX_TEAM_HOME") or str(Path.home() / ".rex-team")
     # Worker checkouts live under ~/.worktrees/ (rules/agent-team-operation.md Workers).
     team = Team(rex or Rex(binary=args.rex), Store(home), str(Path(env.get("HOME") or Path.home()) / ".worktrees"), now=now,
-                **({"nonce": nonce} if nonce else {}))
+                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", **({"nonce": nonce} if nonce else {}))
     try:
         if args.command == "up":
             result = team.up(args.task, args.repo)
@@ -927,6 +1013,8 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
                     signal.signal(sig, handler)
         elif args.command == "verdict":
             result = team.verdict(args.task, args.role, args.candidate)
+        elif args.command == "authority":
+            result = team.authority(args.task)
         elif args.command == "package":
             result = team.package(args.task, args.candidate)
         else:
