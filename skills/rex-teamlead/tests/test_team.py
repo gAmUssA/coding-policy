@@ -1640,13 +1640,54 @@ class ConcurrencyTest(Fixture):
         workers = [context.Process(target=_run_commands, args=(self.env, job)) for job in jobs]
         for process in workers:
             process.start()
+        # Every child is reaped even if an assertion above fails first; none is waited on by the clock.
+        self.addCleanup(lambda: [p.terminate() for p in workers if p.is_alive()])
         for process in workers:
-            process.join(300)
+            process.join()
         self.assertEqual([process.exitcode for process in workers], [0, 0, 0, 0])
         record = self.state()
         events = [e["event"] for e in record["ledger"]]
         self.assertEqual((len(record["stows"]), len(record["retros"]), events.count("package")), (36, 18, 1))
         self.assertEqual((events.count("check") >= 2, record["workers"]["dev"]["check"] is not None), (True, True))
+
+    def test_migrating_an_old_record_takes_the_lock_and_a_current_record_never_does(self):
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        home = Path(self.env["REX_TEAM_HOME"])
+        for lock in home.glob("*.lock"):
+            lock.unlink()
+        self.cli(FakeRex(), "status", "--task", "t1")
+        self.assertEqual(list(home.glob("*.lock")), [])
+        old = self.state()
+        old["schema_version"] = 6
+        for field in ("retros", "lead_session"):
+            del old[field]
+        (home / "t1.json").write_text(json.dumps(old))
+        self.assertEqual(self.cli(FakeRex(), "status", "--task", "t1")[0], 0)
+        self.assertEqual((self.state()["schema_version"], sorted(p.name for p in home.glob("*.lock"))), (8, ["t1.lock"]))
+
+    def test_readers_migrating_an_old_record_in_separate_processes_never_drop_a_writers_entries(self):
+        import multiprocessing
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        context = multiprocessing.get_context("fork")
+        stow = self.note("stow.md", "handoff\n")
+        for round_number in range(12):
+            old = self.state()
+            old["schema_version"] = 6
+            for field in ("retros", "lead_session"):
+                del old[field]
+            path.write_text(json.dumps(old))
+            jobs = [[(["status", "--task", "t1"], 3)], [(["stow", "--task", "t1", "--note", stow], 1)], [(["standup", "--task", "t1"], 3)], [(["ledger", "--task", "t1"], 3)], [(["attention", "--task", "t1"], 3)]]
+            workers = [context.Process(target=_run_commands, args=(self.env, job)) for job in jobs]
+            self.addCleanup(lambda: [p.terminate() for p in workers if p.is_alive()])
+            before = len(old["stows"])
+            for process in workers:
+                process.start()
+            for process in workers:
+                process.join()
+            self.assertEqual([process.exitcode for process in workers], [0] * len(jobs), round_number)
+            record = self.state()
+            self.assertEqual((record["schema_version"], len(record["stows"]) - before), (8, 1), round_number)
 
     def test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file(self):
         self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)

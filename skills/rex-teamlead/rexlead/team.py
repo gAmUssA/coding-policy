@@ -152,7 +152,8 @@ class Store:
     def path(self, task):
         return self.home / (task + ".json")
 
-    def load(self, task):
+    def _read(self, task):
+        """The record on disk, validated against its own version's shape: `(record, version)`."""
         path = self.path(task)
         try:
             record = json.loads(path.read_text())
@@ -171,19 +172,28 @@ class Store:
         problem = invalid(record, version) or (None if record["task"] == task else "it records task {!r}".format(record["task"]))
         if problem:
             raise TeamError("state_corrupt", "{} is malformed: {} — restore it, or remove it and run `team up` again".format(path, problem))
+        return record, version
+
+    def load(self, task):
+        record, version = self._read(task)
         if version < SCHEMA_VERSION:
-            # The owner migrates: version 2 adds the optional worker `check`, version 3
-            # the optional dispatch `head` and `fix`, version 4 the `diagnoses` list.
-            record["schema_version"] = SCHEMA_VERSION
-            for worker in record["workers"].values():
-                worker.setdefault("check", None)
-            record.setdefault("diagnoses", [])
-            record.setdefault("ledger", [])
-            record.setdefault("attention", [])
-            record.setdefault("stows", [])
-            record.setdefault("lead_session", None)
-            record.setdefault("retros", [])
-            self.save(record)
+            # The owner migrates under the lock and on a fresh read: another writer may have migrated and
+            # added entries since this copy was read, and saving the stale copy would drop them.
+            with self.locked(task):
+                record, version = self._read(task)
+                if version < SCHEMA_VERSION:
+                    # Version 2 adds the optional worker `check`, version 3 the optional dispatch `head` and `fix`,
+                    # version 4 the `diagnoses` list, and every later version a list or field with a default.
+                    record["schema_version"] = SCHEMA_VERSION
+                    for worker in record["workers"].values():
+                        worker.setdefault("check", None)
+                    record.setdefault("diagnoses", [])
+                    record.setdefault("ledger", [])
+                    record.setdefault("attention", [])
+                    record.setdefault("stows", [])
+                    record.setdefault("lead_session", None)
+                    record.setdefault("retros", [])
+                    self.save(record)
         return record
 
     @contextlib.contextmanager
@@ -707,6 +717,9 @@ class Team:
                   "branch": branch, "commit": commit, "dispatches": [], "check": None}
         with self.store.locked(task):
             record = self.store.load(task)
+            if role in record["workers"]:
+                # Another spawn of this role finished first: its worker is the recorded one, so this launch is the orphan.
+                raise TeamError("role_taken", "task {} gained a {} worker while this one started — `team down --task {} --role {}` closes the recorded one; close the tab {}-{} this spawn opened by hand".format(task, role, task, role, task, role))
             record["workers"][role] = worker
             self.store.save(record)
         tab = self._label(record, role)

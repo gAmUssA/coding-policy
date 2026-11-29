@@ -12,7 +12,9 @@ writers in separate processes lose no entry: `up`, `assign`, `diagnose`, `down`,
 the notes `authority`, `package`, `verdict` and `wait` leave in the ledger and
 attention list re-read the record and save it inside a short locked section, so
 their slow work (the runs, the agent starting, the network) never holds it.
-`status`, `standup`, `ledger`, `attention`, `resume` and `retros` only read. Report files
+`status`, `standup`, `ledger`, `attention`, `resume` and `retros` only read, except that
+any command which reads an older record migrates it under the same lock, on a fresh
+read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
 ## Record, `schema_version` 8
