@@ -864,6 +864,21 @@ class DiagnoseTest(Fixture):
         listed = self.cli(self.fake, "status", "--task", "t1")[1]["diagnoses"]
         self.assertEqual(listed, [{"judge": "judge", "remedy": "restructure", "bound": 3, "candidate": self.tip}])
 
+    def test_a_replay_for_another_candidate_or_assessment_is_refused(self):
+        self.exhaust()
+        self.diagnosis()
+        other = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", "0" * 40)
+        self.assertEqual((other[0], other[2]["error"]["code"]), (1, "candidate_mismatch"))
+        self.report("spec-investigator-2", "another assessment\n")
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator-2", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "replay_mismatch"))
+
+    def test_a_replay_still_validates_the_assessment_role(self):
+        self.exhaust()
+        self.diagnosis()
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "dev", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+
     def test_a_malformed_diagnosis_sequence_is_corrupt(self):
         entry = {"judge": "judge", "nonce": "n", "candidate": "c", "assessment": "/r", "recorded_at": SENT.isoformat()}
         go, re_, stop = {**entry, "remedy": "continue", "bound": 1}, {**entry, "remedy": "restructure", "bound": 1}, {**entry, "remedy": "stop"}

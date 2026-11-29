@@ -36,6 +36,7 @@ Fill `skills/rex-teamlead/templates/brief-remedy.md` with the open findings, the
 - Run `<cmd> down --task <task> --role judge-<n>` and `<cmd> down --task <task> --role spec-investigator-<n>`
 - For `candidate_mismatch`, restart SKILL.md at Step 8; for `checkout_moved`, run the sequence again from step 1 with the same `<n>`
 - `review_mismatch`, `no_verdict`, `assessment_mismatch`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing` — send `judge-<n>` one correction brief naming the error through `assign`, `wait`, then `diagnose`
+- `replay_mismatch` — the ruling is already recorded: act on `status`'s `diagnoses` instead of running `diagnose` again
 - `not_delivered` — `wait` for the named role, then `diagnose`
 - `assessment_stale` — assign `spec-investigator-<n>` a fresh assessment through `assign` and `wait`, read it, send `judge-<n>` a correction brief citing it through `assign` and `wait`, then `diagnose`
 - `not_dispatched` — assign the role the error names through `assign` and `wait`, then `diagnose`

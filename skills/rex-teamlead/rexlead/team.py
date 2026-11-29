@@ -640,12 +640,6 @@ class Team:
         worker = self._worker(record, role)
         if not JUDGE_ROLE.fullmatch(role) or worker.get("branch"):
             raise UsageError("{} is not a judge: a judge role is `judge` or `judge-<n>` and its checkout is read-only".format(role))
-        if worker["dispatches"]:
-            # Idempotent: a retry after a lost answer returns the ruling already recorded.
-            for entry in record["diagnoses"]:
-                if entry["nonce"] == worker["dispatches"][-1]["nonce"]:
-                    return {"task": task, "role": role, "remedy": entry["remedy"], "bound": entry.get("bound"), "allowance": self._allowance(record),
-                            "diagnoses": len(record["diagnoses"]), "report": worker["dispatches"][-1]["report"], "replayed": True}
         investigator = self._worker(record, assessment_role)
         if not INVESTIGATOR_ROLE.fullmatch(assessment_role) or investigator.get("branch"):
             raise UsageError("{} is not an investigator: its role is `spec-investigator` or `spec-investigator-<n>` and its checkout is read-only".format(assessment_role))
@@ -654,6 +648,14 @@ class Team:
             raise TeamError("candidate_mismatch", "the task has {} writers ({}), not one — a diagnosis needs exactly one developer branch".format(len(writers), ", ".join(writers) or "none"))
         developer = record["workers"][writers[0]]
         candidate = self.candidate(task, writers[0], sha)["candidate"]
+        if worker["dispatches"]:
+            # Idempotent: a retry after a lost answer returns the ruling already recorded, for the same candidate and assessment.
+            for entry in record["diagnoses"]:
+                if entry["nonce"] == worker["dispatches"][-1]["nonce"]:
+                    if entry["candidate"] != candidate or not investigator["dispatches"] or entry["assessment"] != investigator["dispatches"][-1]["report"]:
+                        raise TeamError("replay_mismatch", "{}'s ruling is recorded for candidate {} and assessment {} — repeat `diagnose` with those, or `team status` shows the recorded diagnoses".format(role, entry["candidate"], entry["assessment"]))
+                    return {"task": task, "role": role, "remedy": entry["remedy"], "bound": entry.get("bound"), "allowance": self._allowance(record),
+                            "diagnoses": len(record["diagnoses"]), "report": worker["dispatches"][-1]["report"], "replayed": True}
         for name, held in ((role, worker), (assessment_role, investigator)):
             # The recorded checkout is a hint; the live one must still be the candidate.
             if not detached_at(Path(record["repo"]), held["worktree"], candidate):
