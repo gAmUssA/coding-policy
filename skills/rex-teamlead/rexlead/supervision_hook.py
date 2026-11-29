@@ -12,11 +12,13 @@ Contract:
   stdout: on a block, one JSON object `{"decision":"block","reason":"<text>"}`;
           otherwise nothing.
   exit  : always 0. A record it cannot read, or a failure inside the gate,
-          holds a Rex terminal once with a structured block that names the
-          problem; a terminal outside Rex, and a Rex worker (`REX_TEAM_ROLE`
-          set), is never held. The next stop in the chain is allowed, so the
-          gate cannot wedge a handoff.
-  reads : task records only; nothing is written, migrated or created.
+          holds a lead that `team up` marked (`leads/<session id>`, version 1)
+          once with a structured block that names the problem; any other
+          terminal, and a Rex worker (`REX_TEAM_ROLE` set), is never held.
+          The next stop in the chain is allowed, so the gate cannot wedge a
+          handoff.
+  reads : task records and `leads/` markers only; nothing is written,
+          migrated or created.
 
 Blocks, once per handoff chain (`stop_hook_active` allows immediately), while a
 bound task has a worker whose latest assignment has no delivered report, or an
@@ -31,7 +33,7 @@ from pathlib import Path
 
 import hashlib
 
-from .team import LEAD_MARKER, SCHEMA_VERSION, Team, parse_time
+from .team import LEAD_MARKER, LEAD_MARKER_VERSION, SCHEMA_VERSION, Team, parse_time
 
 #: The oldest record version this gate reads: an older record has no `lead_session`. Every later version
 #: keeps the fields the gate reads; a version this plugin does not know is the owner's to read.
@@ -88,7 +90,11 @@ def marked_lead(env):
     if not lead or env.get("REX_TEAM_ROLE") or not LEAD_MARKER.fullmatch(lead):
         return False
     home = Path(env.get("REX_TEAM_HOME") or Path.home() / ".rex-team")
-    return (home / "leads" / lead).is_file()
+    try:
+        # A marker of another version is no usable state: it is never read as one and never migrated.
+        return (home / "leads" / lead).read_text() == "schema_version: {}\n".format(LEAD_MARKER_VERSION)
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def evaluate(env, stderr):

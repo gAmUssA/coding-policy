@@ -22,7 +22,8 @@ hold_once() {
   local bare="${REX_SESSION:-}"
   bare="${bare#session:}"
   if [[ -n "$bare" && -z "${REX_TEAM_ROLE:-}" && "$bare" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ \
-        && -f "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads/${bare}" ]]; then
+        && -f "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads/${bare}" ]] \
+     && [[ "$(cat "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads/${bare}" 2>/dev/null)" == 'schema_version: 1' ]]; then
     printf '{"decision": "block", "reason": "The Rex team Stop gate could not run (%s) — run team status --task <task> for each task of this round, then stop; the next stop is allowed."}\n' "$why"
   fi
   return 0
@@ -31,7 +32,10 @@ hold_once() {
 main() {
   local plugin_root input out rc=0
   plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  input="$(cat)"
+  if ! input="$(cat)"; then
+    hold_once "" 'the Stop input could not be read'
+    return 0
+  fi
   if ! command -v python3 >/dev/null 2>&1; then
     hold_once "$input" 'python3 is missing'
     return 0

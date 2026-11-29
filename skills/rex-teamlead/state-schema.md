@@ -189,12 +189,14 @@ agent and its latest outcome.
 
 ## Lead Markers
 
-`up` leaves an empty file `$REX_TEAM_HOME/leads/<session id>` (the terminal's
-`REX_SESSION` without its `session:` prefix, only when it is letters, digits, `.`,
-`_` and `-`) when it runs in a Rex terminal. It carries no data and no version: the
-Stop gate's failure paths read only its existence, as the positive proof that this
-terminal ran `up` as a lead, because `REX_SESSION` alone marks nothing. A marker is
-never removed; a stale one only means that terminal once led a round.
+`up` writes `$REX_TEAM_HOME/leads/<session id>` (the terminal's `REX_SESSION`
+without its `session:` prefix, only when it is letters, digits, `.`, `_` and `-`)
+when it runs in a Rex terminal. The file is the single line `schema_version: 1`;
+`team.py` owns and writes it, and the Stop gate's failure paths (the wrapper in
+shell, the gate in Python) read it as the positive proof that this terminal ran `up`
+as a lead, because `REX_SESSION` alone marks nothing. A reader accepts exactly that
+line: a missing, empty or other-version file is no marker, and no reader migrates
+it. A marker is never removed; a stale one only means that terminal once led a round.
 
 ## Stop Gate Reader
 

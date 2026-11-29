@@ -74,6 +74,8 @@ ATTENTION_KINDS = ("blocked", "error", "stall", "fix_exhausted", "delivery_uncon
 ATTENTION_ID = re.compile(r"a[0-9]+")
 #: A terminal's session id as a marker file name; anything else leaves no marker.
 LEAD_MARKER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+#: The format of a lead marker file, its single line `schema_version: <n>`; the Stop gate accepts exactly this one.
+LEAD_MARKER_VERSION = 1
 STOW_ID = re.compile(r"s[0-9]+")
 RETRO_ID = re.compile(r"r[0-9]+")
 #: The format of a retrospective file, its first line `schema_version: <n>`; a reader accepts exactly this one.
@@ -642,7 +644,7 @@ class Team:
         if bare and LEAD_MARKER.fullmatch(bare):
             directory = self.store.home / "leads"
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / bare).touch()
+            (directory / bare).write_text("schema_version: {}\n".format(LEAD_MARKER_VERSION))
 
     @serialized
     def up(self, task, repo):

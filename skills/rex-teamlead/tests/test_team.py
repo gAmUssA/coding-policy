@@ -225,6 +225,7 @@ class UpTest(Fixture):
         self.env["REX_SESSION"] = "session:01a2-lead.one"
         self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual(sorted(p.name for p in (home / "leads").iterdir()), ["01a2-lead.one"])
+        self.assertEqual((home / "leads" / "01a2-lead.one").read_text(), "schema_version: 1\n")
         self.env["REX_SESSION"] = "session:../escape"
         self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual(sorted(p.name for p in (home / "leads").iterdir()), ["01a2-lead.one"])

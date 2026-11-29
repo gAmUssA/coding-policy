@@ -22,6 +22,7 @@
 #   9. python3 exits non-zero, a Rex terminal        -> one structured block naming the exit.
 #  10. python3 exits non-zero, stop_hook_active      -> silent, exit 0.
 #  11. python3 exits non-zero, a Rex terminal `team up` never marked -> silent, warning, exit 0.
+#  12. stdin unreadable (a directory), a marked lead                   -> one structured block, exit 0.
 #
 # Run: bash hooks/tests/test_rex_team_stop.sh
 set -uo pipefail
@@ -52,7 +53,7 @@ write_record() {
   fi
   if [[ "$marked" == yes ]]; then
     mkdir -p "$home/leads" || die "cannot create $home/leads"
-    : > "$home/leads/${LEAD#session:}" || die "cannot write the lead marker"
+    printf 'schema_version: 1\n' > "$home/leads/${LEAD#session:}" || die "cannot write the lead marker"
   fi
   cat > "$home/t1.json" <<JSON || die "cannot write the record"
 {"schema_version": 8, "task": "t1", "repo": "/r", "base": "b", "session": "session:team",
@@ -152,6 +153,12 @@ main() {
   echo "== 11. python3 exits non-zero, a Rex terminal no up marked =="
   run_hook "$failing_python" "$TMP/unmarked" "$LEAD" "" '{}'
   expect_silent 11
+
+  echo "== 12. the Stop input cannot be read (stdin is a directory), a marked lead =="
+  OUT="$(env -i PATH="$real_path" REX_TEAM_HOME="$TMP/open" REX_SESSION="$LEAD" "$BASH" "$HOOK" 2>"$TMP/err" <"$TMP")"
+  RC=$?
+  ERR="$(cat "$TMP/err")"
+  expect_block 12 'could not be read'
 
   echo "test-summary: passed=$PASS failed=$FAIL token=$SUMMARY_TOKEN"
   (( FAIL == 0 ))
