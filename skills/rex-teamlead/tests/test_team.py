@@ -1082,6 +1082,21 @@ class DiagnoseTest(Fixture):
             out = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", agent, "--model", "gpt-x", "--effort", effort, "--ref", self.tip, "--read-only")[1]
             self.assertEqual(out["launch"], [agent, "-m", "gpt-x", "-c", flag], agent)
 
+    def test_a_reconnecting_spawn_returns_the_launch_argv_and_refuses_another_tier(self):
+        first = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--model", "gpt-x", "--effort", "high", "--ref", self.tip, "--read-only")[1]
+        again = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--model", "gpt-x", "--effort", "high", "--ref", self.tip, "--read-only")[1]
+        self.assertEqual((again["reused"], again["launch"], again["block"]), (True, first["launch"], first["block"]))
+        code, _, err = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--model", "gpt-x", "--effort", "xhigh", "--ref", self.tip, "--read-only")
+        self.assertEqual((code, err["error"]["code"]), (1, "tier_mismatch"))
+
+    def test_a_held_judge_started_below_the_floor_is_not_reconnected_to(self):
+        self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--effort", "high", "--ref", self.tip, "--read-only")
+        record = self.state()
+        record["workers"]["judge"]["effort"] = "low"
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        code, _, err = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--effort", "high", "--ref", self.tip, "--read-only")
+        self.assertEqual((code, err["error"]["code"]), (1, "tier_mismatch"))
+
     def test_the_effort_floor_binds_every_judge_role_and_no_other_role(self):
         self.assertEqual(self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge-2", "--agent", "codex", "--ref", self.tip, "--read-only")[2]["error"]["code"], "usage_error")
         out = self.cli(self.fake, "spawn", "--task", "t1", "--role", "spec-investigator", "--agent", "codex", "--ref", self.tip, "--read-only")[1]

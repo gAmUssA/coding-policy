@@ -593,9 +593,15 @@ class Team:
         held = record["workers"].get(role)
         if held is not None:
             if held["agent"] == agent and held["block"] in self.rex.live_blocks(record["session"]):
-                # Repeating a spawn reconnects to the worker it started.
+                # Repeating a spawn reconnects to the worker it started, at the tier it started with.
+                for flag, asked, had in (("--model", model, held.get("model")), ("--effort", effort, held.get("effort"))):
+                    if asked is not None and asked != had:
+                        raise TeamError("tier_mismatch", "{} was started with {} {}, not {} — `team down --task {} --role {}`, then spawn again".format(role, flag, had or "its default", asked, task, role))
+                if JUDGE_ROLE.fullmatch(role) and (held.get("effort") not in EFFORT_LEVELS[agent] or EFFORT_LEVELS[agent].index(held["effort"]) < EFFORT_LEVELS[agent].index(JUDGE_EFFORT_FLOOR)):
+                    raise TeamError("tier_mismatch", "{} was started below the judge effort floor — `team down --task {} --role {}`, then spawn again with `--effort`".format(role, task, role))
                 return {"task": task, "role": role, "block": held["block"], "worktree": held["worktree"], "branch": held.get("branch"),
-                        "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True}
+                        "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True,
+                        "launch": AGENTS[agent](held.get("model"), held.get("effort"))}
             raise TeamError("role_taken", "task {} has a {} {} worker whose tab is gone or differs — `team down --task {} --role {}`, then spawn again".format(task, held["agent"], role, task, role))
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
         if read_only and agent in writers:
@@ -628,7 +634,7 @@ class Team:
             raise TeamError("not_ready", "{} in tab {} reported no ready prompt within {}s — answer its startup dialog there (trust the repository once), then `team status --task {}` shows it idle".format(agent, label, timeout, task)) from None
         if ready.get("state") == "error":
             raise TeamError("agent_failed", "{} in tab {} failed at startup — read the error there and fix the agent (login, install, flags), then `team down --task {} --role {}` and spawn again".format(agent, label, task, role))
-        # The launch argv is the proof of the tier: the agent started with exactly these flags.
+        # The launch argv is the agent started with these flags: an omitted flag is the agent's own default.
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
                 "reused": False, "launch": AGENTS[agent](model, effort), **tab}
 

@@ -21,7 +21,7 @@ Options considered:
 ## Decision
 
 - A `judge` or `judge-<n>` role spawns only with an `--effort` at or above `high` on its agent's own scale (`EFFORT_LEVELS` in `rexlead/team.py`); the spawn refuses a missing, lower or unknown level with exit 2 before anything starts.
-- Every spawn returns `launch`, the agent's argv, as the proof of the model and effort it started with.
+- Every spawn, a reconnect included, returns `launch`, the agent's argv with the model and effort flags it was started with; an omitted flag is the agent's own default, so `launch` names the flags given, never the resolved defaults. A reconnect to a worker started at another model or effort, or a judge below the floor, answers `tier_mismatch`.
 - Rex does not measure usage windows and does not rank seats by headroom: an unmeasured window is unknown, and no model name establishes free capacity.
 
 ## Consequences
