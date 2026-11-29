@@ -963,7 +963,9 @@ class Team:
                 out[role]["fix_rounds"] = sum(1 for d in worker["dispatches"] if d.get("fix"))
                 out[role]["fix_allowance"] = self._allowance(record)
         diagnoses = [{"judge": d["judge"], "remedy": d["remedy"], "bound": d.get("bound"), "candidate": d["candidate"]} for d in record["diagnoses"]]
-        return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses}
+        following = len(diagnoses) + 1
+        return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses,
+                "next_diagnosis": {"investigator": "spec-investigator-{}".format(following), "judge": "judge-{}".format(following)}}
 
     def down(self, task, role=None):
         """Close worker tabs and forget the workers. A read-only checkout's

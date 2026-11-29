@@ -866,6 +866,12 @@ class DiagnoseTest(Fixture):
         self.assertEqual(len(self.state()["diagnoses"]), 1)
         self.assertEqual(first[1]["allowance"], again[1]["allowance"])
 
+    def test_status_names_the_next_pair_of_diagnosis_roles(self):
+        self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[1]["next_diagnosis"], {"investigator": "spec-investigator-1", "judge": "judge-1"})
+        self.exhaust()
+        self.diagnosis(remedy="continue", bound="1")
+        self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[1]["next_diagnosis"], {"investigator": "spec-investigator-2", "judge": "judge-2"})
+
     def test_status_lists_the_recorded_diagnoses(self):
         self.exhaust()
         self.diagnosis(remedy="restructure", bound="3")
