@@ -106,7 +106,10 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - A `fix_exhausted` obligation stays open until `diagnose` records a ruling, which resolves it
 - Mark an obligation `unverified` when `status` cannot show its worker
 - Present each standing obligation to the operator before any other action
-- `status` reports `retro.due: true` when work exists and the last retrospective is a day old or absent: run Step 21 before the next dispatch, and again whenever `standup` or `status` says due between waits; it never blocks a command
+- `status` reports `retro.due: true` when work exists and the last retrospective is a day old or absent
+- Run Step 21 before the next dispatch when it is due
+- Run Step 21 again whenever `status` or `standup` says due between waits
+- A due retrospective never blocks a command
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
 
 A Stop hook (`hooks/rex-team-stop.sh`) holds the lead whose terminal ran `up`:
@@ -460,7 +463,8 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro 
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
 - `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
-- Proceed immediately to Step 22
+- Reached because `retro.due` said so mid-round, with workers still needed: return to the step that sent you here and skip Step 22
+- Reached because the round is ending: proceed immediately to Step 22
 
 ## Step 22 — Close the Round
 

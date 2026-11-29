@@ -1549,13 +1549,13 @@ class RetroCadenceTest(Fixture):
 
     def test_a_retrospective_inside_the_interval_means_not_due(self):
         fake = self.started()
-        self.retro_at(SENT - dt.timedelta(seconds=teammod.RETRO_INTERVAL_SEC - 1))
+        self.retro_at(SENT - dt.timedelta(hours=23, minutes=59, seconds=59))
         retro = self.due(fake)
-        self.assertEqual((retro["due"], retro["last_at"]), (False, (SENT - dt.timedelta(seconds=teammod.RETRO_INTERVAL_SEC - 1)).isoformat()))
+        self.assertEqual((retro["due"], retro["last_at"]), (False, "2026-11-06T12:00:01+00:00"))
 
     def test_a_retrospective_exactly_one_interval_old_is_due_again(self):
         fake = self.started()
-        self.retro_at(SENT - dt.timedelta(seconds=teammod.RETRO_INTERVAL_SEC))
+        self.retro_at(SENT - dt.timedelta(hours=24))
         retro = self.due(fake)
         self.assertEqual(retro["due"], True)
         self.assertIn("24 hours old", retro["reason"])
