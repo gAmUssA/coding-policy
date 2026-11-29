@@ -114,7 +114,7 @@ dispatches, so the lead never downs the developer mid-loop.
 
 ## Diagnoses
 
-`diagnose` records the judge's ruling on an exhausted loop, only when the
+`diagnose` records the judge's ruling (a repeated call returns the recorded one with `replayed: true`) on an exhausted loop, only when the
 writer's `fix_rounds` equal its allowance (`FIX_ALLOWANCE` plus every recorded
 `bound`). It binds the ruling to the candidate (`reviewed:`), to the
 investigator report the judge cites (`assessment:`, which must be the current

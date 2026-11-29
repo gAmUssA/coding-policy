@@ -191,6 +191,15 @@ def invalid(record, version=SCHEMA_VERSION):
                 or (entry["remedy"] == "stop") != (entry.get("bound") is None)
                 or (entry.get("bound") is not None and (type(entry["bound"]) is not int or not 1 <= entry["bound"] <= BOUND_CEILING))):
             return "a diagnosis is not {judge, nonce, remedy, candidate, assessment, recorded_at, bound for a non-stop remedy}"
+    if len(diagnoses) > MAX_DIAGNOSES:
+        return "more than {} diagnoses".format(MAX_DIAGNOSES)
+    for position, entry in enumerate(diagnoses):
+        if position and diagnoses[position - 1]["remedy"] == "stop":
+            return "a diagnosis follows a `stop` remedy"
+        if position and LADDER.index(entry["remedy"]) < LADDER.index(diagnoses[position - 1]["remedy"]):
+            return "the diagnoses run the remedy ladder backwards"
+        if position > 1 and entry["remedy"] == diagnoses[position - 1]["remedy"] == diagnoses[position - 2]["remedy"]:
+            return "a rung is repeated more than once"
     for role, worker in record["workers"].items():
         if not isinstance(worker, dict):
             return "worker {} is not an object".format(role)
@@ -631,8 +640,12 @@ class Team:
         worker = self._worker(record, role)
         if not JUDGE_ROLE.fullmatch(role) or worker.get("branch"):
             raise UsageError("{} is not a judge: a judge role is `judge` or `judge-<n>` and its checkout is read-only".format(role))
-        if worker["dispatches"] and any(entry["nonce"] == worker["dispatches"][-1]["nonce"] for entry in record["diagnoses"]):
-            raise TeamError("already_recorded", "this judge report is already recorded as a diagnosis")
+        if worker["dispatches"]:
+            # Idempotent: a retry after a lost answer returns the ruling already recorded.
+            for entry in record["diagnoses"]:
+                if entry["nonce"] == worker["dispatches"][-1]["nonce"]:
+                    return {"task": task, "role": role, "remedy": entry["remedy"], "bound": entry.get("bound"), "allowance": self._allowance(record),
+                            "diagnoses": len(record["diagnoses"]), "report": worker["dispatches"][-1]["report"], "replayed": True}
         investigator = self._worker(record, assessment_role)
         if not INVESTIGATOR_ROLE.fullmatch(assessment_role) or investigator.get("branch"):
             raise UsageError("{} is not an investigator: its role is `spec-investigator` or `spec-investigator-<n>` and its checkout is read-only".format(assessment_role))
@@ -942,7 +955,8 @@ class Team:
             if worker.get("branch"):
                 out[role]["fix_rounds"] = sum(1 for d in worker["dispatches"] if d.get("fix"))
                 out[role]["fix_allowance"] = self._allowance(record)
-        return {"task": task, "session": record["session"], "workers": out}
+        diagnoses = [{"judge": d["judge"], "remedy": d["remedy"], "bound": d.get("bound"), "candidate": d["candidate"]} for d in record["diagnoses"]]
+        return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses}
 
     def down(self, task, role=None):
         """Close worker tabs and forget the workers. A read-only checkout's

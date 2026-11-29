@@ -850,11 +850,34 @@ class DiagnoseTest(Fixture):
         self.exhaust()
         self.refused("assessment_mismatch", assessment="/elsewhere.md")
 
-    def test_the_same_judge_report_is_recorded_once(self):
+    def test_repeating_a_recorded_diagnosis_returns_it_without_recording_it_again(self):
         self.exhaust()
-        self.assertEqual(self.diagnosis()[0], 0)
-        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
-        self.assertEqual((code, err["error"]["code"]), (1, "already_recorded"))
+        first = self.diagnosis()
+        again = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((again[0], again[1]["remedy"], again[1]["bound"], again[1]["diagnoses"], again[1]["replayed"]), (0, "continue", 2, 1, True))
+        self.assertEqual(len(self.state()["diagnoses"]), 1)
+        self.assertEqual(first[1]["allowance"], again[1]["allowance"])
+
+    def test_status_lists_the_recorded_diagnoses(self):
+        self.exhaust()
+        self.diagnosis(remedy="restructure", bound="3")
+        listed = self.cli(self.fake, "status", "--task", "t1")[1]["diagnoses"]
+        self.assertEqual(listed, [{"judge": "judge", "remedy": "restructure", "bound": 3, "candidate": self.tip}])
+
+    def test_a_malformed_diagnosis_sequence_is_corrupt(self):
+        entry = {"judge": "judge", "nonce": "n", "candidate": "c", "assessment": "/r", "recorded_at": SENT.isoformat()}
+        go, re_, stop = {**entry, "remedy": "continue", "bound": 1}, {**entry, "remedy": "restructure", "bound": 1}, {**entry, "remedy": "stop"}
+        sequences = [[re_, go], [go, stop, go], [go, go, go], [stop, stop], [go, go, re_, re_, re_], [go] * 6]
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        for sequence in sequences:
+            record = self.state()
+            record["diagnoses"] = sequence
+            path.write_text(json.dumps(record))
+            self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt", [e["remedy"] for e in sequence])
+        record = self.state()
+        record["diagnoses"] = [go, go, re_, re_, stop]
+        path.write_text(json.dumps(record))
+        self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[0], 0)
 
     def test_an_investigation_older_than_the_developers_latest_attempt_is_stale(self):
         self.exhaust()

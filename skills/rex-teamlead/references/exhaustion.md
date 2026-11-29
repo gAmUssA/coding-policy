@@ -1,25 +1,42 @@
 # Exhausted Loop
 
 The sequence behind `skills/rex-teamlead/SKILL.md` Step 20. Every worker here
-is read-only: it spawns with `--read-only` from an agent kind other than the
-developer's, and a role the commands below recognize.
+is read-only: it spawns with `--read-only` and `--ref <candidate>` from an agent
+kind other than the developer's. `<cmd>` below is
+`bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh`.
 
-## Roles
+## Names
 
-- `spec-investigator` or `spec-investigator-<n>` — answers why the loop does not converge: a reproduction, a causal assessment, a discriminating experiment. It gathers evidence and decides nothing
-- `judge` or `judge-<n>` — rules on the investigator's assessment; it never investigates from scratch
-- `spec-<topic>` — any other specialist consultation (security, architecture, documentation, UX); `diagnose` ignores it
+`<n>` is the number of recorded `diagnoses` in `<cmd> status --task <task>`,
+plus one. Each diagnosis uses a fresh pair: `spec-investigator-<n>` assesses,
+`judge-<n>` rules. A role is never reused for a later candidate; its checkout
+stays at the commit it started at.
+
+- `spec-investigator-<n>` answers why the loop does not converge: a reproduction, a causal assessment, a discriminating experiment. It gathers evidence and decides nothing
+- `judge-<n>` rules on that assessment and never investigates from scratch
+- `spec-<topic>` is any other specialist consultation (security, architecture, documentation, UX); `diagnose` ignores it
 
 ## Sequence
 
-1. Spawn `spec-investigator` with `skills/rex-teamlead/rex-team.sh spawn --read-only --ref <candidate>`; fill `skills/rex-teamlead/templates/brief-specialist.md` and send it with `assign`
-2. `wait` for it, then read its report in full
-3. Spawn `judge` the same way; fill `skills/rex-teamlead/templates/brief-judge.md` with the task, the candidate, the investigator's report path and the open findings, and send it with `assign`
-4. `wait` for it, then read its report in full
-5. Run `diagnose`; its JSON gives `remedy`, `bound`, `allowance`, `diagnoses`
+1. `<cmd> spawn --task <task> --role spec-investigator-<n> --agent <other-kind> --ref <candidate> --read-only`
+2. Fill `skills/rex-teamlead/templates/brief-specialist.md` with the question "why is this loop not converging, and what must change", then `<cmd> assign --task <task> --role spec-investigator-<n> --brief <file>`
+3. `<cmd> wait --task <task> --role spec-investigator-<n>`; once `delivered`, read its report in full
+4. `<cmd> spawn --task <task> --role judge-<n> --agent <other-kind> --ref <candidate> --read-only`
+5. Fill `skills/rex-teamlead/templates/brief-judge.md` with the task, the candidate, the investigator report path, the open findings and the `diagnoses` from `status`; then `<cmd> assign --task <task> --role judge-<n> --brief <file>`
+6. `<cmd> wait --task <task> --role judge-<n>`; once `delivered`, read its report in full
+7. `<cmd> diagnose --task <task> --role judge-<n> --assessment spec-investigator-<n> --candidate <candidate>`; a repeated call returns the recorded ruling with `replayed: true`
 
-## Contract
+## After a Remedy
 
-`skills/rex-teamlead/rex-team.sh diagnose` is the command's contract; its error codes and their routes are in `skills/rex-teamlead/SKILL.md` Step 20.
-`skills/rex-teamlead/rexlead/team.py` carries the named constants and `skills/rex-teamlead/state-schema.md` Diagnoses the record.
-The judge's report carries one line each of `reviewed:`, `remedy:`, `bound:` and `assessment:`, and `progress:` when it repeats a rung.
+Fill `skills/rex-teamlead/templates/brief-remedy.md` with the open findings, the judge report path, the `remedy`, the `bound` and, for `restructure`, the structural change from the judge's numbered reasons. Send it through SKILL.md Step 6 with `--fix`. After the new candidate passes Step 8 through Step 19 and `assign --fix` answers `fix_exhausted` again, run this sequence again with the next `<n>`.
+
+## Errors
+
+- `review_mismatch` and the report names the judge or the investigator — its checkout moved: `<cmd> down --task <task> --role <that-role>`, then run the sequence again from its spawn with the next `<n>`
+- `review_mismatch`, `no_verdict`, `assessment_mismatch`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing` — send `judge-<n>` one correction brief naming the error through `assign`, `wait`, then `diagnose`
+- `not_delivered` — `wait` for the named role, then `diagnose`
+- `assessment_stale` — assign `spec-investigator-<n>` a fresh assessment through `assign` and `wait`, read it, send `judge-<n>` a correction brief citing it through `assign` and `wait`, then `diagnose`
+- `not_dispatched` — assign the role the error names through `assign` and `wait`, then `diagnose`
+- `candidate_mismatch` — the developer's branch moved: restart SKILL.md at Step 8
+- `not_exhausted` — send the developer its next fix round through SKILL.md Step 6 with `--fix`
+- `fix_stopped` or `diagnoses_spent` — SKILL.md Step 20's closing route

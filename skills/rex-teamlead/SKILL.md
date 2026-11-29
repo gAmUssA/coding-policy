@@ -35,8 +35,8 @@ skills/rex-teamlead/state-schema.md
 | `verdict` | `--task`, `--role`, `--candidate` | `reviewed`, `verdict`, `report` | None; exit 1 `review_mismatch`, `no_verdict`, `not_delivered`, or `candidate_mismatch` once the developer's branch moved |
 | `package` | `--task`, `--candidate` | `package`, `base`, `candidate` | Writes `review-<base7>..<candidate7>.diff` under the task's reports directory; exit 1 `candidate_mismatch` unless `--candidate` is the developer's branch tip, `package_conflict` if a different file holds the name |
 | `authority` | `--task` | `repo`, `viewer_login`, `owner_login`, `owner_type`, `viewer_permission`, `namespace_owner`, `authorized` | None; reads `origin` and calls `gh`; exit 1 `no_remote` or `authority_failed`, never a verdict on an unanswered check |
-| `diagnose` | `--task`, `--role`, `--assessment`, `--candidate` | `remedy`, `bound`, `allowance`, `diagnoses`, `report` | Appends the judge's ruling to the task record; exit 1 `candidate_mismatch`, `not_exhausted`, `fix_stopped`, `diagnoses_spent`, `already_recorded`, `not_dispatched`, `not_delivered`, `review_mismatch`, `no_verdict`, `assessment_mismatch`, `assessment_stale`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing`; exit 2 for a role that is not a judge or an investigator |
-| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance` | None |
+| `diagnose` | `--task`, `--role` (the judge), `--assessment` (the investigator), `--candidate` | `remedy`, `bound`, `allowance`, `diagnoses`, `report`; `replayed` when the ruling was already recorded | Appends the judge's ruling to the task record, or returns it again; exit 1 `candidate_mismatch`, `not_exhausted`, `fix_stopped`, `diagnoses_spent`, `not_dispatched`, `not_delivered`, `review_mismatch`, `no_verdict`, `assessment_mismatch`, `assessment_stale`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing`; exit 2 when `--role` is not a judge role or `--assessment` is not an investigator role |
+| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate` | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; exit 1 `worktree_remove_failed` keeps the worker for a retry |
 
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
@@ -378,28 +378,22 @@ The tester's classification of each finding binds as in Step 14:
 ## Step 20 — Diagnose an Exhausted Loop
 
 Runs only when `assign --fix` answered `fix_exhausted` with blocking work
-remaining. `skills/rex-teamlead/references/exhaustion.md` carries the sequence:
-an investigator assesses why the loop does not converge, the judge rules on
-that assessment, and `diagnose` records the ruling:
+remaining. Read the sequence, then run it end to end:
 
-```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagnose --task <task> --role <judge-role> --assessment <investigator-role> --candidate <candidate>
+```text
+skills/rex-teamlead/references/exhaustion.md
 ```
 
-- `remedy: continue` or `restructure` — the bound is added to the allowance; send the developer the remedy's brief through Step 6 with `--fix`
+Its last command records the judge's ruling:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagnose --task <task> --role judge-<n> --assessment spec-investigator-<n> --candidate <candidate>
+```
+
+- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`
 - `remedy: stop` — tell the operator the remaining blocking findings
 - Then run the Step 21 closure command and finish here without proceeding to Step 22
-
-A refused `diagnose` routes by its error code:
-
-- `review_mismatch`, `no_verdict`, `assessment_mismatch`, `bound_invalid`, `ladder_backwards`, `rung_spent`, `progress_missing` — send the judge one correction brief through Step 17 naming the error, then wait and run this step again
-- `not_delivered` — wait for the report, then run this step again
-- `assessment_stale` — assign the investigator a fresh assessment, then send the judge a correction brief citing it
-- `candidate_mismatch` — the developer's branch moved: restart from Step 8
-- `not_exhausted` — send the developer its next fix round through Step 6 with `--fix`
-- `already_recorded`, `not_dispatched` — nothing is recorded; send the missing assignment through Step 17 and run this step again
-- `fix_stopped` or `diagnoses_spent` — tell the operator the remaining blocking findings
-- Then run the Step 21 closure command and finish here without proceeding to Step 22
+- Any error — route it by the error table in the reference
 
 ## Step 21 — Close the Round
 

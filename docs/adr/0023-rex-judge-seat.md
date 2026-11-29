@@ -23,6 +23,7 @@ Options considered:
 - `judge` and `judge-<n>` rule; `spec-investigator` and `spec-investigator-<n>` assess; any `spec-<topic>` consults. All spawn read-only from an agent kind other than the developer's.
 - `team diagnose` records a ruling only at an exhausted allowance. The judge's report carries `reviewed:`, `remedy:`, `bound:` and `assessment:`; the assessment is the current delivered investigator report, assigned after the developer's latest attempt.
 - The ladder is continue, restructure, stop; a rung repeats once with `progress:`; `stop` is terminal; a task takes five diagnoses; a bound is 1 to 5 and never clamped.
+- A repeated `diagnose` of a recorded report returns the ruling again, so a lost answer is recoverable. The reader refuses a diagnosis sequence that runs the ladder backwards, repeats a rung twice, follows a `stop` or exceeds five.
 - A non-stop bound adds to the allowance; `stop` makes `assign --fix` answer `fix_stopped`. The task record is `schema_version` 4 with `diagnoses`.
 - `stop` ships nothing by itself: the lead reports to the operator, and any release over a remaining defect follows `rules/review-severity.md` Judge-Accepted Defect Carve-Out.
 
