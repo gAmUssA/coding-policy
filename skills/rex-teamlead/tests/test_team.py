@@ -823,7 +823,7 @@ class DiagnoseTest(Fixture):
         self.exhaust()
         self.refused("rung_spent", remedy="continue", bound="1", extra="progress: more", judge="judge-3")
 
-    def test_a_task_takes_at_most_five_diagnoses(self):
+    def test_the_ladder_ends_a_task_before_a_sixth_diagnosis(self):
         self.exhaust()
         remedies = [("continue", "1", ""), ("continue", "1", "progress: p"), ("restructure", "1", ""), ("restructure", "1", "progress: p")]
         for number, (remedy, bound, extra) in enumerate(remedies, 1):
@@ -875,6 +875,27 @@ class DiagnoseTest(Fixture):
         self.report("judge", "x\n")
         code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "review", "--candidate", self.tip)
         self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+
+    def test_a_diagnosis_is_refused_when_the_judge_checkout_moved(self):
+        self.exhaust()
+        found = self.report("spec-investigator", "assessment\n")
+        self.report("judge", "reviewed: {}\nremedy: continue\nbound: 1\nassessment: {}\n".format(self.tip, found))
+        judge = Path(self.state()["workers"]["judge"]["worktree"])
+        (judge / "scratch.txt").write_text("x\n")
+        git("add", "-A", cwd=judge)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "moved", cwd=judge)
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "review_mismatch"))
+
+    def test_a_non_ascii_digit_bound_is_refused_not_a_crash(self):
+        self.exhaust()
+        self.refused("bound_invalid", bound="\u00b2")
+
+    def test_a_current_version_record_without_diagnoses_is_corrupt(self):
+        record = self.state()
+        del record["diagnoses"]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
 
     def test_a_judge_must_be_another_agent_kind_than_the_developer(self):
         code, _, err = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "claude", "--ref", self.tip, "--read-only")

@@ -180,6 +180,8 @@ def invalid(record, version=SCHEMA_VERSION):
             return "field {} is missing or not a {}".format(field, kind.__name__)
     if "diagnoses" in record and version < 4:
         return "field diagnoses predates schema_version 4"
+    if version >= 4 and "diagnoses" not in record:
+        return "field diagnoses is missing"
     diagnoses = record.get("diagnoses", [])
     if not isinstance(diagnoses, list):
         return "field diagnoses is not a list"
@@ -639,12 +641,17 @@ class Team:
             raise TeamError("candidate_mismatch", "the task has {} writers ({}), not one — a diagnosis needs exactly one developer branch".format(len(writers), ", ".join(writers) or "none"))
         developer = record["workers"][writers[0]]
         candidate = self.candidate(task, writers[0], sha)["candidate"]
+        for name, held in ((role, worker), (assessment_role, investigator)):
+            # The recorded checkout is a hint; the live one must still be the candidate.
+            if not detached_at(Path(record["repo"]), held["worktree"], candidate):
+                raise TeamError("review_mismatch", "{}'s checkout at {} is no longer a detached checkout of the candidate {} — spawn a fresh {} with `--ref {}`".format(name, held["worktree"], candidate, name, candidate))
         rounds = sum(1 for d in developer["dispatches"] if d.get("fix"))
         if rounds < self._allowance(record):
             raise TeamError("not_exhausted", "{} has used {} of {} fix rounds — a diagnosis follows an exhausted allowance only".format(writers[0], rounds, self._allowance(record)))
         diagnoses = record["diagnoses"]
         if diagnoses and diagnoses[-1]["remedy"] == "stop":
             raise TeamError("fix_stopped", "the judge already ruled `stop`: implementation on this task has ended, and no later diagnosis runs")
+        # A backstop: the ladder ends the legal sequences (five diagnoses at most) before this fires.
         if len(diagnoses) >= MAX_DIAGNOSES:
             raise TeamError("diagnoses_spent", "the task has had {} diagnoses — bring the remaining findings to the operator".format(len(diagnoses)))
         if not worker["dispatches"] or not investigator["dispatches"] or not developer["dispatches"]:
@@ -675,7 +682,7 @@ class Team:
                 raise TeamError("bound_invalid", "a `stop` remedy carries `bound: none`")
             number = None
         else:
-            if bound is None or not bound.isdigit() or not 1 <= int(bound) <= BOUND_CEILING:
+            if bound is None or not (bound.isascii() and bound.isdigit()) or not 1 <= int(bound) <= BOUND_CEILING:
                 raise TeamError("bound_invalid", "a `{}` remedy needs one `bound: <attempts>` line from 1 to {} — the ceiling is never silently honoured".format(remedy, BOUND_CEILING))
             number = int(bound)
         if diagnoses:

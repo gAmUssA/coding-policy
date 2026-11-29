@@ -30,9 +30,9 @@ Diagnoses so far: {{PRIOR_REMEDIES}}
 One line each, on its own line:
 
 - `reviewed: <sha>` — the candidate
-- `remedy: continue` (the approach is unchanged), `remedy: restructure` (name the structural change) or `remedy: stop` (name what ships and what is tracked)
-- `bound: <attempts>` from 1 to 5 for `continue` or `restructure`, with the reason after the number; `bound: none` for `stop`
+- `remedy: continue`, `remedy: restructure` or `remedy: stop`, with nothing after the word
+- `bound: <attempts>` a bare whole number from 1 to 5 for `continue` or `restructure`; `bound: none` for `stop`
 - `assessment: {{INVESTIGATION_REPORT}}` — exactly this path
 - `progress: <what the prior remedy changed>` when you repeat the previous remedy
 
-Then numbered reasons, each citing a file and line, a command and its output, or a revision. A remedy that produced no progress is never reissued.
+Then numbered reasons: the structural change for `restructure`, what ships and what is tracked for `stop`, why that bound, each citing a file and line, a command and its output, or a revision. A remedy that produced no progress is never reissued.
