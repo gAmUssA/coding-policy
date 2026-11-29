@@ -651,8 +651,9 @@ class Team:
         if path is None:
             return
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("schema_version: {}\n".format(LEAD_MARKER_VERSION))
+            with self.store.locked("lead-" + path.name):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("schema_version: {}\n".format(LEAD_MARKER_VERSION))
         except OSError as exc:
             print("team: could not write the lead marker {} ({}) — the Stop gate will not hold this terminal if it fails".format(path, type(exc).__name__), file=sys.stderr)
 
@@ -661,19 +662,27 @@ class Team:
         path = self._marker_path()
         if path is None:
             return
-        for other in sorted(self.store.home.glob("*.json")):
-            if other.stem == task:
-                continue
-            try:
-                record = json.loads(other.read_text())
-            except (OSError, ValueError):
-                return  # a record it cannot read might still be this terminal's round: keep the marker
-            version = record.get("schema_version") if isinstance(record, dict) else None
-            if type(version) is not int or version > SCHEMA_VERSION:
-                return  # a record of a version this plugin does not read might be this terminal's round: keep the marker
-            if record.get("lead_session") == self.lead_session and record.get("workers"):
-                return
-        path.unlink(missing_ok=True)
+        try:
+            # The marker lock covers the scan and the unlink, so a `spawn` of another task that saves its
+            # worker meanwhile either is seen here or writes the marker again after this unlink.
+            with self.store.locked("lead-" + path.name):
+                for other in sorted(self.store.home.glob("*.json")):
+                    if other.stem == task:
+                        continue
+                    try:
+                        record = json.loads(other.read_text())
+                    except (OSError, ValueError):
+                        return  # a record it cannot read might still be this terminal's round: keep the marker
+                    version = record.get("schema_version") if isinstance(record, dict) else None
+                    if type(version) is not int or version > SCHEMA_VERSION:
+                        return  # a record of a version this plugin does not read might be this terminal's: keep the marker
+                    if version >= 7 and not (isinstance(record.get("workers"), dict) and "lead_session" in record):
+                        return  # a record of a version it reads but of a shape it does not: keep the marker
+                    if version >= 7 and record["lead_session"] == self.lead_session and record["workers"]:
+                        return
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            print("team: could not remove the lead marker {} ({})".format(path, type(exc).__name__), file=sys.stderr)
 
     @serialized
     def up(self, task, repo):
@@ -732,6 +741,7 @@ class Team:
                         raise TeamError("tier_mismatch", "{} was started with {} {}, not {} — `team down --task {} --role {}`, then spawn again".format(role, flag, had or "its default", asked, task, role))
                 if JUDGE_ROLE.fullmatch(role) and (held.get("effort") not in EFFORT_LEVELS[agent] or EFFORT_LEVELS[agent].index(held["effort"]) < EFFORT_LEVELS[agent].index(JUDGE_EFFORT_FLOOR)):
                     raise TeamError("tier_mismatch", "{} was started below the judge effort floor — `team down --task {} --role {}`, then spawn again with `--effort`".format(role, task, role))
+                self._mark_lead()
                 return {"task": task, "role": role, "block": held["block"], "worktree": held["worktree"], "branch": held.get("branch"),
                         "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True,
                         "launch": AGENTS[agent](held.get("model"), held.get("effort"))}

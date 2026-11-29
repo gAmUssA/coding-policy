@@ -1807,6 +1807,54 @@ class MarkerLifecycleTest(Fixture):
         self.cli(fake, "down", "--task", "t1")
         self.assertTrue(self.marker.exists())
 
+    def test_a_record_of_a_readable_version_with_the_wrong_shape_keeps_the_marker(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        for broken in ({"schema_version": teammod.SCHEMA_VERSION, "task": "t2"}, {"schema_version": teammod.SCHEMA_VERSION, "workers": [], "lead_session": "x"}, []):
+            other.write_text(json.dumps(broken))
+            self.cli(fake, "down", "--task", "t1")
+            self.assertTrue(self.marker.exists(), broken)
+
+    def test_a_marker_that_cannot_be_removed_never_fails_down(self):
+        fake = FakeRex()
+        self.up(fake)
+        self.spawn(fake, "t1")
+        self.marker.unlink()
+        self.marker.parent.rmdir()
+        self.marker.parent.write_text("a file where the directory goes")
+        code, out, _ = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual((code, out["closed"]), (0, ["dev"]))
+        self.assertEqual(self.cli(fake, "down", "--task", "t1")[0], 0)
+
+    def test_a_reconnecting_spawn_marks_the_terminal_again(self):
+        fake = FakeRex()
+        self.up(fake)
+        self.spawn(fake, "t1")
+        self.marker.unlink()
+        out = self.spawn(fake, "t1")[1]
+        self.assertEqual((out["reused"], self.marker.exists()), (True, True))
+
+    def test_spawns_and_downs_of_two_tasks_in_separate_processes_never_leave_a_lead_with_workers_unmarked(self):
+        import multiprocessing
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        context = multiprocessing.get_context("fork")
+        jobs = [[(["spawn", "--task", "t2", "--role", "dev", "--agent", "claude"], 1), (["down", "--task", "t2"], 1)] * 3,
+                [(["spawn", "--task", "t1", "--role", "dev", "--agent", "claude"], 1), (["down", "--task", "t1"], 1)] * 3]
+        workers = [context.Process(target=_run_commands, args=(self.env, job)) for job in jobs]
+        self.addCleanup(lambda: [p.terminate() for p in workers if p.is_alive()])
+        for process in workers:
+            process.start()
+        for process in workers:
+            process.join()
+        self.assertEqual([process.exitcode for process in workers], [0, 0])
+        home = Path(self.env["REX_TEAM_HOME"])
+        leading = [t for t in ("t1", "t2") if json.loads((home / (t + ".json")).read_text())["workers"]]
+        self.assertEqual((leading, self.marker.exists()), ([], False))
+
     def test_a_record_that_cannot_be_read_keeps_the_marker(self):
         fake = FakeRex()
         self.up(fake, "t1")

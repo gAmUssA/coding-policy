@@ -200,7 +200,11 @@ it. `up` writes it only after it has succeeded (a failed `up` leaves none, and a
 it cannot write is a warning, never a failure). `down` that leaves a task with no
 workers removes it, unless another record bound to this terminal still has workers or
 is of a version this plugin does not read or cannot be read; `spawn` writes it again,
-so a terminal that leads workers is always marked. A marker that outlives its round (a lead that never ran `down`) holds that
+so a terminal that leads workers is always marked, including on a spawn that only
+reconnects. The decision to write or remove the marker runs under the advisory lock
+`$REX_TEAM_HOME/lead-<session id>.lock`, and a record of a readable version but of a
+shape this plugin does not accept keeps the marker. A marker that cannot be removed
+is a warning on stderr, never a failed `down`. A marker that outlives its round (a lead that never ran `down`) holds that
 terminal once, at most, when the gate itself fails.
 
 ## Stop Gate Reader
