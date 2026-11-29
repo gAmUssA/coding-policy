@@ -20,6 +20,7 @@ import io
 import itertools
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -111,6 +112,7 @@ class FakeRex:
         self.close_stream = close_stream
         self.live = list(live)
         self.launched, self.writes, self.closed = [], [], []
+        self.responders = {}
         self.next_block = 1
 
     def runner(self, argv):
@@ -159,6 +161,8 @@ class FakeRex:
         if verb == "api":
             payload = json.loads(argv[4])
             self.writes.append(("paste", payload["block_id"], payload["event"]["payload"]["text"]))
+            if payload["block_id"] in self.responders:
+                self.responders[payload["block_id"]](payload["event"]["payload"]["text"])
             return Done(0, "{}")
         if verb == "send-key":
             self.writes.append(("keys", argv[5], argv[6:]))
@@ -1618,6 +1622,109 @@ class TransitionCoverageTest(Fixture):
         self.assertEqual(self.cli(fake, "down", "--task", "t1")[2]["error"]["code"], "retro_required")
         path.unlink()
         self.assertEqual(self.cli(fake, "down", "--task", "t1")[2]["error"]["code"], "retro_required")
+
+
+class StandupAskTest(Fixture):
+    """`standup --ask`: ready workers answer the four-line question; the rest are drawn from the record."""
+
+    ANSWER = "DONE: wrote the parser\nPLAN: add tests\nBLOCKED: none\nREPORT: none\n"
+
+    def answering(self, fake, block, body=ANSWER, nonce_line=True, state="done"):
+        """The worker at `block` writes its answer file as soon as the question is pasted, then finishes its turn."""
+        def respond(text):
+            match = re.search(r"^    (/\S+)$", text, re.M)
+            found = re.search(r"task-nonce: (\S+)", text)
+            assert match and found, "the question names its answer file and nonce"
+            nonce = found.group(1)
+            Path(match.group(1)).write_text(("task-nonce: {}\n".format(nonce) if nonce_line else "") + body)
+            fake.queued = [event(block, status(state))]
+        fake.responders[block] = respond
+
+    def ask(self, fake, *extra):
+        return self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "5", *extra)
+
+    def test_a_ready_worker_answers_and_the_table_shows_its_four_lines(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block)
+        code, out, _ = self.ask(fake)
+        row = out["workers"][0]
+        self.assertEqual((code, row["ask"]), (0, "answered"))
+        self.assertEqual(row["answer"], {"done": "wrote the parser", "plan": "add tests", "blocked": "none", "report": "none"})
+        self.assertIn("dev (claude) [answered]: DONE: wrote the parser | PLAN: add tests | BLOCKED: none | REPORT: none", out["markdown"])
+
+    def test_the_question_names_the_labels_and_a_nonce_bound_file(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block)
+        self.ask(fake)
+        text = fake.writes[0][2]
+        for label in ("DONE:", "PLAN:", "BLOCKED:", "REPORT:"):
+            self.assertIn(label, text)
+        self.assertRegex(text, r"standup-dev-[0-9a-f]{8}\.md")
+        self.assertRegex(text, r"task-nonce: [0-9a-f]{16}")
+        self.assertEqual(fake.writes[1], ("keys", block, ["enter"]))
+
+    def test_a_busy_worker_is_not_interrupted_and_is_answered_from_the_record(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+        fake.statuses[block] = status("working")
+        writes = len(fake.writes)
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual(len(fake.writes), writes)
+        self.assertEqual(row["ask"], "not_asked")
+        self.assertEqual(row["answer"]["done"], "1 assignment(s); last report not delivered")
+        self.assertEqual((row["answer"]["plan"], row["answer"]["blocked"]), (None, "none"))
+
+    def test_an_unanswered_question_is_reported_not_failed(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        code, out, _ = self.ask(fake)
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "no_answer"))
+        self.assertEqual(out["workers"][0]["answer"]["done"], "0 assignment(s); none sent")
+
+    def test_an_answer_without_this_questions_nonce_does_not_count(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block, nonce_line=False)
+        self.assertEqual(self.ask(fake)[1]["workers"][0]["ask"], "no_answer")
+
+    def test_an_answer_with_none_of_the_labels_is_unparseable(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block, body="all good here\n")
+        self.assertEqual(self.ask(fake)[1]["workers"][0]["ask"], "unparseable")
+
+    def test_a_refused_paste_is_reported_per_worker(self):
+        fake = FakeRex(fail_paste=True)
+        self.spawned(fake)
+        code, out, _ = self.ask(fake)
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "refused"))
+
+    def test_asking_records_no_assignment_and_changes_no_state(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block)
+        before = self.state()
+        self.ask(fake)
+        self.assertEqual(self.state(), before)
+
+    def test_one_answer_covers_each_worker_separately(self):
+        fake = FakeRex()
+        dev = self.spawned(fake, "dev")["block"]
+        review = self.spawned(fake, "review")["block"]
+        self.answering(fake, dev)
+        fake.statuses[review] = status("working")
+        rows = {r["role"]: r["ask"] for r in self.ask(fake)[1]["workers"]}
+        self.assertEqual(rows, {"dev": "answered", "review": "not_asked"})
+
+    def test_standup_without_ask_is_unchanged(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        out = self.cli(fake, "standup", "--task", "t1")[1]
+        self.assertNotIn("answer", out["workers"][0])
+        self.assertEqual(fake.writes, [])
 
 
 class RetroCadenceTest(Fixture):

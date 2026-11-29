@@ -213,6 +213,16 @@ shape this plugin does not accept keeps the marker. A marker that cannot be remo
 is a warning on stderr, never a failed `down`. A marker that outlives its round (a lead that never ran `down`) holds that
 terminal once, at most, when the gate itself fails.
 
+## Standup Question Round
+
+`standup --ask` pastes a four-line question to each worker whose Rex state is `idle` or
+`done` and asks every other worker nothing. The answer is a file under the task's
+`reports/` directory named `standup-<role>-<nonce suffix>.md`, whose first line must be
+`task-nonce: <nonce>` of that question. The command records nothing: no dispatch, no
+obligation, no ledger entry, so asking never counts toward fix rounds, transition
+coverage or a stall. A worker that is not asked, or whose answer is absent, carries
+no nonce line or has none of the four labels, is answered from the record alone.
+
 ## Retrospective Cadence
 
 `status` and `standup` report `retro`: `{due, reason, last_at}`. A retrospective is due

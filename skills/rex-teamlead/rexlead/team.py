@@ -78,6 +78,20 @@ LEAD_MARKER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 LEAD_MARKER_VERSION = 1
 STOW_ID = re.compile(r"s[0-9]+")
 RETRO_ID = re.compile(r"r[0-9]+")
+#: Seconds `standup --ask` waits for the idle workers' answers.
+ASK_TIMEOUT_SEC = 120
+STANDUP_LABELS = ("DONE", "PLAN", "BLOCKED", "REPORT")
+STANDUP_QUESTION = """# Standup
+
+Answer in exactly four lines, each starting with its label:
+
+DONE: what you finished since your last report
+PLAN: what you will do next
+BLOCKED: what stops you, or `none`
+REPORT: the path of your latest report, or `none`
+
+Write nothing else and run no other tool than the one that writes the answer file.
+"""
 #: Seconds after the last retrospective before the next one is due while work exists.
 RETRO_INTERVAL_SEC = 86400
 #: The format of a retrospective file, its first line `schema_version: <n>`; a reader accepts exactly this one.
@@ -1365,8 +1379,54 @@ class Team:
             return {"due": True, "reason": "the last retrospective is {} hours old (interval {})".format(int(age // 3600), RETRO_INTERVAL_SEC // 3600), "last_at": last.isoformat()}
         return {"due": False, "reason": "the last retrospective is {} hours old (interval {})".format(int(age // 3600), RETRO_INTERVAL_SEC // 3600), "last_at": last.isoformat()}
 
-    def standup(self, task):
-        """Where every worker stands, from the record and Rex's live status: one row each and a table to present."""
+    def _from_record(self, record, role, worker):
+        """What a worker that was not asked would answer, drawn from the record alone."""
+        last = worker["dispatches"][-1] if worker["dispatches"] else None
+        open_items = sum(1 for e in record["attention"] if e["role"] == role and e["resolved_at"] is None)
+        delivered = "none sent" if last is None else ("last report delivered" if self._delivery(last)[0] else "last report not delivered")
+        return {"done": "{} assignment(s); {}".format(len(worker["dispatches"]), delivered), "plan": None,
+                "blocked": "{} open obligation(s)".format(open_items) if open_items else "none", "report": last["report"] if last else "none"}
+
+    def _ask(self, task, record, role, worker):
+        """Paste the four-line question to one ready worker; return what it needs to be awaited, or why it was refused."""
+        nonce = self.nonce()
+        report = self.store.reports(task) / "standup-{}-{}.md".format(role, nonce[-8:])
+        text = STANDUP_QUESTION + DELIVERY.format(report=report, nonce=nonce)
+        sent = self.now()
+        try:
+            self.rex.paste(record["session"], worker["block"], text)
+            self.rex.keys(record["session"], worker["block"], "enter")
+        except RexError as exc:
+            return {"refused": exc.message}
+        return {"nonce": nonce, "report": str(report), "sent": sent}
+
+    def _collect(self, record, role, worker, pending, timeout):
+        """Wait for one asked worker to finish its turn, then read its answer from the nonce-bound file."""
+        sent = pending["sent"]
+
+        def settled(status):
+            changed = parse_time((status or {}).get("updated_at"))
+            return changed is not None and changed >= sent and status.get("state") in FINISHED + ("blocked", "error")
+
+        try:
+            self.rex.wait_status(record["session"], worker["block"], settled, timeout)
+        except RexError:  # includes Timeout: a worker that cannot be awaited is reported as unanswered, never as an error of the standup
+            return "no_answer", None
+        delivered, _ = self._delivery(pending)
+        if not delivered:
+            return "no_answer", None
+        lines = Path(pending["report"]).read_text().splitlines()[1:]
+        answer = {}
+        for label in STANDUP_LABELS:
+            found = next((line[len(label) + 1:].strip() for line in lines if line.startswith(label + ":")), None)
+            answer[label.lower()] = found[:300] if found is not None else None
+        return ("answered", answer) if any(v is not None for v in answer.values()) else ("unparseable", None)
+
+    def standup(self, task, ask=False, timeout=ASK_TIMEOUT_SEC):
+        """Where every worker stands, from the record and Rex's live status: one row each and a table to present.
+
+        With `ask`, each ready worker is sent a four-line question and its answer is read from a nonce-bound file;
+        every other worker's answer is drawn from the record. No dispatch is recorded, so asking changes no state."""
         record = self.store.load(task)
         rows = []
         for role, worker in record["workers"].items():
@@ -1376,12 +1436,32 @@ class Team:
                          "fix_rounds": sum(1 for d in worker["dispatches"] if d.get("fix")) if worker.get("branch") else None,
                          "check": (worker.get("check") or {}).get("verdict"),
                          "open_attention": sum(1 for e in record["attention"] if e["role"] == role and e["resolved_at"] is None)})
+        asked = {}
+        if ask:
+            for row in rows:
+                worker = record["workers"][row["role"]]
+                row["answer"] = self._from_record(record, row["role"], worker)
+                if row["state"] in READY:
+                    asked[row["role"]] = self._ask(task, record, row["role"], worker)
+                    row["ask"] = "refused" if "refused" in asked[row["role"]] else "pending"
+                else:
+                    row["ask"] = "not_asked"
+            for row in rows:
+                if row["ask"] == "pending":
+                    row["ask"], answer = self._collect(record, row["role"], record["workers"][row["role"]], asked[row["role"]], timeout)
+                    if answer:
+                        row["answer"] = answer
         header = ("role", "agent", "state", "sent", "delivered", "fix", "check", "open")
         cells = [tuple(str(v) if v is not None else "-" for v in (r["role"], r["agent"], r["state"], r["dispatches"], r["delivered"], r["fix_rounds"], r["check"], r["open_attention"])) for r in rows]
         widths = [max(len(h), *(len(c[i]) for c in cells)) if cells else len(h) for i, h in enumerate(header)]
         line = lambda values: "| " + " | ".join(v.ljust(widths[i]) for i, v in enumerate(values)) + " |"
         table = [line(header), "| " + " | ".join("-" * w for w in widths) + " |"] + [line(c) for c in cells]
         retro = self._retro_due(record)
+        if ask:
+            table.append("")
+            for row in rows:
+                answer = row["answer"]
+                table.append("{} ({}) [{}]: {}".format(row["role"], row["agent"], row["ask"], " | ".join("{}: {}".format(label, answer[label.lower()] if answer[label.lower()] is not None else "-") for label in STANDUP_LABELS)))
         table.append("")
         table.append("retrospective: {} — {}".format("due" if retro["due"] else "not due", retro["reason"]))
         return {"task": task, "base": record["base"], "workers": rows, "retro": retro,
@@ -1617,6 +1697,8 @@ def parser():
     rm.add_argument("--id")
     su = sub.add_parser("standup")
     su.add_argument("--task", required=True)
+    su.add_argument("--ask", action="store_true")
+    su.add_argument("--timeout", type=float, default=ASK_TIMEOUT_SEC)
     ro = sub.add_parser("retro")
     ro.add_argument("--task", required=True)
     ro.add_argument("--note", required=True)
@@ -1694,7 +1776,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
         elif args.command == "resume":
             result = team.resume(args.task, args.id)
         elif args.command == "standup":
-            result = team.standup(args.task)
+            result = team.standup(args.task, ask=args.ask, timeout=args.timeout)
         elif args.command == "retro":
             result = team.retro(args.task, args.note)
         elif args.command == "retros":

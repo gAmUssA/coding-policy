@@ -40,7 +40,7 @@ skills/rex-teamlead/state-schema.md
 | `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
 | `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 1 `note_unreadable`, exit 2 for an empty or over-long note |
 | `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
-| `standup` | `--task` | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table) | None; reads Rex's live status per worker |
+| `standup` | `--task`, optional `--ask`, `--timeout` | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table); with `--ask` each worker adds `ask` (`answered`, `no_answer`, `unparseable`, `refused` or `not_asked`) and `answer` (`done`, `plan`, `blocked`, `report`) | None; reads Rex's live status per worker |
 | `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
@@ -54,6 +54,9 @@ Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
 
 The operator asking where everyone stands mid-round: run `standup`, which prints a
 table from the record and Rex's live status, and relay the table without commentary.
+The operator asking each worker to speak for itself: run `standup --ask`, which sends the
+four-line question (DONE, PLAN, BLOCKED, REPORT) to every ready worker and relay the
+answers without commentary. A busy worker is answered from the record and never interrupted.
 
 `attention` lists a blocked, errored or stalled worker, an exhausted allowance,
 an unconfirmed delivery and a `stop` ruling; every other refusal is in the
