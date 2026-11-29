@@ -895,6 +895,39 @@ class DiagnoseTest(Fixture):
         self.assertEqual(len({d["report"] for d in self.state()["diagnoses"]}), 2)
         self.assertEqual(self.fix_round()[0], 0)
 
+    def test_a_tampered_earlier_report_blocks_the_next_diagnosis(self):
+        self.exhaust()
+        self.diagnosis(remedy="continue", bound="1")
+        self.exhaust()
+        report = Path(self.state()["diagnoses"][0]["report"])
+        report.write_text(report.read_text() + "tampered\n")
+        result = self.diagnosis(remedy="restructure", bound="1", judge="judge-2")
+        self.assertEqual((result[0], result[2]["error"]["code"]), (1, "diagnosis_unverified"))
+
+    def test_more_fix_rounds_than_the_allowance_is_an_inconsistent_record(self):
+        self.exhaust()
+        found = self.report("spec-investigator", "assessment\n")
+        self.report("judge", "reviewed: {}\nremedy: continue\nbound: 1\nassessment: {}\n".format(self.tip, found))
+        record = self.state()
+        record["workers"]["dev"]["dispatches"].append({"nonce": "x", "report": "/r", "sent_at": SENT.isoformat(), "fix": True})
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "fix_overrun"))
+
+    def test_the_next_pair_skips_roles_a_worker_still_holds(self):
+        self.report("judge-1", "x\n")
+        self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[1]["next_diagnosis"], {"investigator": "spec-investigator-2", "judge": "judge-2"})
+
+    def test_duplicate_diagnosis_nonces_are_corrupt(self):
+        entry = {"judge": "judge", "nonce": "same", "remedy": "continue", "bound": 1, "candidate": "c", "assessment": "/r", "report": "/j", "report_sha256": "0" * 64, "recorded_at": SENT.isoformat()}
+        record = self.state()
+        record["diagnoses"] = [entry, {**entry, "remedy": "restructure"}]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
+        record["diagnoses"] = [entry, {**entry, "nonce": "other", "remedy": "restructure"}]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[0], 0)
+
     def test_a_ruling_whose_report_is_gone_grants_no_fix_round(self):
         self.exhaust()
         self.diagnosis(remedy="continue", bound="2")
@@ -941,7 +974,7 @@ class DiagnoseTest(Fixture):
             path.write_text(json.dumps(record))
             self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt", [e["remedy"] for e in sequence])
         record = self.state()
-        record["diagnoses"] = [go, go, re_, re_, stop]
+        record["diagnoses"] = [{**e, "nonce": "n{}".format(i)} for i, e in enumerate([go, go, re_, re_, stop])]
         path.write_text(json.dumps(record))
         self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[0], 0)
 
@@ -2052,7 +2085,7 @@ class StateTest(Fixture):
             path.write_text(json.dumps(bad))
             self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt", entry)
         ok = self.state()
-        ok["diagnoses"] = [good, {**{k: v for k, v in good.items() if k != "bound"}, "remedy": "stop"}]
+        ok["diagnoses"] = [good, {**{k: v for k, v in good.items() if k != "bound"}, "remedy": "stop", "nonce": "other"}]
         path.write_text(json.dumps(ok))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
 

@@ -20,27 +20,27 @@ never reused for a later candidate: its checkout stays at the commit it started 
 
 1. `<cmd> spawn --task <task> --role <investigator> --agent <other-kind> --ref <candidate> --read-only`
 2. Fill `skills/rex-teamlead/templates/brief-specialist.md` with the question "why is this loop not converging, and what must change", then `<cmd> assign --task <task> --role <investigator> --brief <file>`
-3. `<cmd> wait --task <task> --role <investigator>`; once `delivered`, read its report in full
+3. `<cmd> wait --task <task> --role <investigator>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 7 routes the developer's
 4. `<cmd> spawn --task <task> --role <judge> --agent <other-kind> --ref <candidate> --read-only`
 5. Fill `skills/rex-teamlead/templates/brief-judge.md` with the task, the candidate, the investigator report path, the open findings and the `diagnoses` from `status`; then `<cmd> assign --task <task> --role <judge> --brief <file>`
-6. `<cmd> wait --task <task> --role <judge>`; once `delivered`, read its report in full
+6. `<cmd> wait --task <task> --role <judge>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 7 routes the developer's
 7. `<cmd> diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>`; a repeated call returns the recorded ruling with `replayed: true`
 
 ## After a Remedy
 
-Fill `skills/rex-teamlead/templates/brief-remedy.md` with the open findings, the judge report path, the `remedy`, the `bound` and, for `restructure`, the structural change from the judge's numbered reasons. Send it through SKILL.md Step 6 with `--fix`. Run `<cmd> down --task <task> --role <investigator>` and `<cmd> down --task <task> --role <judge>` once the remedy brief is sent; the ruling stays in `status`. After the new candidate passes Step 8 through Step 19 and `assign --fix` answers `fix_exhausted` again, run this sequence again with the pair `status` then names in `next_diagnosis`, never the pair just used: its checkouts stay at the earlier candidate.
+Fill `skills/rex-teamlead/templates/brief-remedy.md` with the task, the developer's branch and worktree, the open findings, the judge report path, the `remedy`, the `bound` and, for `restructure`, the structural change from the judge's numbered reasons. Send it through SKILL.md Step 6 with `--fix`. After the new candidate passes Step 8 through Step 19 and `assign --fix` answers `fix_exhausted` again, run this sequence again with the pair `status` then names in `next_diagnosis`, never the pair just used: its checkouts stay at the earlier candidate.
 
 ## Errors
 
-- `checkout_moved` or `candidate_mismatch` — both workers are tied to a commit that is no longer the candidate
-- Run `<cmd> down --task <task> --role <judge>` and `<cmd> down --task <task> --role <investigator>`
-- For `candidate_mismatch`, restart SKILL.md at Step 8; for `checkout_moved`, run the sequence again from step 1 with the pair `status` names in `next_diagnosis`
+- `checkout_moved` or `candidate_mismatch` — the pair is tied to a commit that is no longer the candidate
+- Leave that pair alone: `status`'s `next_diagnosis` skips every role a worker still holds, and Step 21 closes the pair
+- For `candidate_mismatch`, restart SKILL.md at Step 8; for `checkout_moved`, run the sequence again from step 1 with the pair `status` now names
 - `review_mismatch`, `no_verdict`, `assessment_mismatch`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing` — send `<judge>` one correction brief naming the error through `assign`, `wait`, then `diagnose`
-- `replay_mismatch` — the ruling is already recorded: run `diagnose` again with the candidate and the investigator role the earlier call used; it re-verifies the judge report before it answers
 - `not_delivered` — `wait` for the named role, then `diagnose`
+- `replay_mismatch` — the ruling is already recorded: run `diagnose` again with the candidate and the investigator role the earlier call used; it re-verifies the judge report before it answers
 - `assessment_stale` — assign `<investigator>` a fresh assessment through `assign` and `wait`, read it, send `<judge>` a correction brief citing it through `assign` and `wait`, then `diagnose`
 - `not_dispatched` — assign each role the error names through `assign` and `wait`, then `diagnose`
 - `not_exhausted` — send the developer its next fix round through SKILL.md Step 6 with `--fix`
-- `diagnosis_unverified` — a recorded judge report is missing or changed: tell the operator and stop
+- `diagnosis_unverified` or `fix_overrun` — a recorded ruling or the fix count is inconsistent: tell the operator and stop
 - `fix_stopped` or `diagnoses_spent` — tell the operator the remaining blocking findings
 - For those two codes, run the SKILL.md Step 21 closure command and finish without proceeding to Step 22

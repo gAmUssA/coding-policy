@@ -194,6 +194,8 @@ def invalid(record, version=SCHEMA_VERSION):
             return "a diagnosis is not {judge, nonce, remedy, candidate, assessment, report, report_sha256, recorded_at, bound for a non-stop remedy only}"
     if len(diagnoses) > MAX_DIAGNOSES:
         return "more than {} diagnoses".format(MAX_DIAGNOSES)
+    if len({entry["nonce"] for entry in diagnoses if isinstance(entry, dict) and isinstance(entry.get("nonce"), str)}) != len(diagnoses):
+        return "two diagnoses share a nonce"
     for position, entry in enumerate(diagnoses):
         if position and diagnoses[position - 1]["remedy"] == "stop":
             return "a diagnosis follows a `stop` remedy"
@@ -680,9 +682,12 @@ class Team:
             # The recorded checkout is a hint; the live one must still be the candidate.
             if not detached_at(Path(record["repo"]), held["worktree"], candidate):
                 raise TeamError("checkout_moved", "{}'s checkout at {} is no longer a detached checkout of the candidate {} — `down` the judge and the investigator, then run the diagnosis again from the investigator's spawn".format(name, held["worktree"], candidate))
+        self._verify_diagnoses(record["diagnoses"])
         rounds = sum(1 for d in developer["dispatches"] if d.get("fix"))
         if rounds < self._allowance(record):
             raise TeamError("not_exhausted", "{} has used {} of {} fix rounds — a diagnosis follows an exhausted allowance only".format(writers[0], rounds, self._allowance(record)))
+        if rounds > self._allowance(record):
+            raise TeamError("fix_overrun", "{} has had {} fix rounds against an allowance of {} — the record is inconsistent; bring it to the operator".format(writers[0], rounds, self._allowance(record)))
         diagnoses = record["diagnoses"]
         if diagnoses and diagnoses[-1]["remedy"] == "stop":
             raise TeamError("fix_stopped", "the judge already ruled `stop`: implementation on this task has ended, and no later diagnosis runs")
@@ -980,7 +985,10 @@ class Team:
                 out[role]["fix_rounds"] = sum(1 for d in worker["dispatches"] if d.get("fix"))
                 out[role]["fix_allowance"] = self._allowance(record)
         diagnoses = [{"judge": d["judge"], "remedy": d["remedy"], "bound": d.get("bound"), "candidate": d["candidate"]} for d in record["diagnoses"]]
+        # The smallest number past the recorded diagnoses whose roles no worker holds: a pair left at an earlier candidate is never reused.
         following = len(diagnoses) + 1
+        while "judge-{}".format(following) in record["workers"] or "spec-investigator-{}".format(following) in record["workers"]:
+            following += 1
         return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses,
                 "next_diagnosis": {"investigator": "spec-investigator-{}".format(following), "judge": "judge-{}".format(following)}}
 
