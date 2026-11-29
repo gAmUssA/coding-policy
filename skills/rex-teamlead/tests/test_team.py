@@ -32,7 +32,6 @@ import time
 import unittest
 from unittest import mock
 from pathlib import Path
-from collections.abc import Callable
 from typing import Any
 
 from rexlead import team as teammod
@@ -114,7 +113,6 @@ class FakeRex:
         self.live = list(live)
         self.launched, self.writes, self.closed = [], [], []
         self.responders = {}
-        self.wait_spy: "Callable[..., Any] | None" = None
         self.fail_events = False
         self.next_block = 1
 
@@ -183,11 +181,7 @@ class FakeRex:
         return Stream(lines, self.close_stream)
 
     def client(self):
-        rex = Rex(binary="rex", runner=self.runner, events=self.events)
-        if self.wait_spy is not None:
-            real, spy = rex.wait_status, self.wait_spy
-            setattr(rex, "wait_status", lambda session, block, accept, timeout_sec: spy(real, session, block, accept, timeout_sec))
-        return rex
+        return Rex(binary="rex", runner=self.runner, events=self.events)
 
 
 def git(*args, cwd):
@@ -1738,13 +1732,9 @@ class StandupAskTest(Fixture):
     def test_a_silent_worker_row_shows_the_state_observed_after_the_wait(self):
         fake = FakeRex()
         block = self.spawned(fake)["block"]
-
-        def spy(real, session, blk, accept, timeout_sec):
-            fake.statuses[block] = status("working")
-            raise Timeout("silent")
-
-        fake.wait_spy = spy
-        row = self.ask(fake)[1]["workers"][0]
+        # The worker starts a turn when the question lands and never finishes it: the real wait runs out its budget.
+        fake.responders[block] = lambda text: fake.statuses.__setitem__(block, status("working"))
+        row = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "1")[1]["workers"][0]
         self.assertEqual((row["ask"], row["state"]), ("no_answer", "working"))
 
     def test_a_paste_nobody_answered_is_unconfirmed_and_opens_an_obligation(self):
@@ -1768,21 +1758,12 @@ class StandupAskTest(Fixture):
                 self.assertIn(reason, row["error"])
                 self.assertEqual([e["kind"] for e in self.state()["attention"]], ["delivery_unconfirmed"])
 
-    def test_the_waits_share_one_budget_instead_of_adding_up(self):
-        fake = FakeRex()
-        self.spawned(fake, "dev")
-        self.spawned(fake, "review")
-        calls = []
-
-        def spy(real, session, block, accept, timeout_sec):
-            calls.append(timeout_sec)
-            self.offset += dt.timedelta(seconds=timeout_sec)  # a silent worker uses the whole of what it was given
-            raise Timeout("silent")
-
-        fake.wait_spy = spy
-        out = self.ask(fake)[1]
-        self.assertEqual(calls, [5, 0])
-        self.assertEqual([r["ask"] for r in out["workers"]], ["no_answer", "no_answer"])
+    def test_the_shared_budget_shrinks_as_time_passes_and_never_goes_negative(self):
+        deadline = SENT + dt.timedelta(seconds=5)
+        self.assertEqual(teammod.budget_left(deadline, SENT), 5.0)
+        self.assertEqual(teammod.budget_left(deadline, SENT + dt.timedelta(seconds=3.5)), 1.5)
+        self.assertEqual(teammod.budget_left(deadline, deadline), 0.0)
+        self.assertEqual(teammod.budget_left(deadline, deadline + dt.timedelta(seconds=9)), 0.0)
 
     def test_a_timeout_below_one_second_is_a_usage_error(self):
         fake = FakeRex()
