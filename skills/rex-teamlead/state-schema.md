@@ -5,12 +5,14 @@ only writer. It is the only reader that migrates; `skills/rex-teamlead/rexlead/s
 (the Stop gate, `hooks/rex-team-stop.sh`) is a non-owner reader, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`)
-and `os.replace`. A command that reads, changes and saves a freshly read record
-(`_attend`, ledger notes, `resolve`, `stow`, `retro`) does so under the advisory
-lock `$REX_TEAM_HOME/<task>.lock` (`fcntl.flock`), so writers in separate processes
-lose no entry. Commands that load once, work, and save once (`assign`, `spawn`,
-`wait`, `down`) hold no lock: their window is the command's own, and the helpers
-above re-read before they write. Report files
+and `os.replace`. Every command that writes the record does so under the advisory
+lock `$REX_TEAM_HOME/<task>.lock` (`fcntl.flock`, reentrant within a thread), so
+writers in separate processes lose no entry: `up`, `assign`, `diagnose`, `down`,
+`resolve`, `stow` and `retro` hold it for the whole command; `check`, `spawn` and
+the notes `authority`, `package`, `verdict` and `wait` leave in the ledger and
+attention list re-read the record and save it inside a short locked section, so
+their slow work (the runs, the agent starting, the network) never holds it.
+`status`, `standup`, `ledger`, `attention`, `resume` and `retros` only read. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
 ## Record, `schema_version` 8

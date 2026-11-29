@@ -1603,32 +1603,53 @@ class RetroTest(Fixture):
         self.assertEqual(self.cli(fake, "retros", "--task", "t1", "--id", "r1")[2]["error"]["code"], "retro_unverified")
 
 
-def _write_facts(home, worker, count):
-    """A separate process writing `count` distinct ledger facts through the real lead (the store's lock is across processes)."""
-    team = teammod.Team(None, teammod.Store(home), Path(home) / "wt", now=lambda: SENT)
-    for number in range(count):
-        team._record("t1", "package", candidate="w{}-{}".format(worker, number), package="/p.diff")
+def _run_commands(env, batches):
+    """A separate process running public `team` commands, each batch of argv `count` times; any non-zero exit is its exit code."""
+    for argv, count in batches:
+        for _ in range(count):
+            code = teammod.main(list(argv), rex=FakeRex().client(), stdout=io.StringIO(), stderr=io.StringIO(), env=env, now=lambda: SENT)
+            if code != 0:
+                raise SystemExit(code)
 
 
 class ConcurrencyTest(Fixture):
-    def started(self):
-        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+    def committed(self, fake):
+        dev = self.spawned(fake)
+        worktree = Path(dev["worktree"])
+        (worktree / "lib.py").write_text("x = 2\n")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "change", cwd=worktree)
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=worktree, capture_output=True, text=True, check=True).stdout.strip()
 
-    def test_writers_in_separate_processes_never_lose_each_others_facts(self):
+    def note(self, name, text):
+        path = Path(self.tmp.name) / name
+        path.write_text(text)
+        return str(path)
+
+    def test_public_commands_in_separate_processes_keep_every_fact_each_one_wrote(self):
         import multiprocessing
-        self.started()
+        tip = self.committed(FakeRex())
         context = multiprocessing.get_context("fork")
-        workers = [context.Process(target=_write_facts, args=(self.env["REX_TEAM_HOME"], n, 25)) for n in range(4)]
+        stow, retro = self.note("stow.md", "handoff\n"), self.note("retro.md", "what held up\n")
+        check = ["check", "--task", "t1", "--role", "dev", "--candidate", tip]
+        jobs = [
+            [(check + ["--run", "true"], 12), (check + ["--run", "false"], 12)] * 3,
+            [(["stow", "--task", "t1", "--note", stow], 36)],
+            [(["retro", "--task", "t1", "--note", retro], 18)],
+            [(["package", "--task", "t1", "--candidate", tip], 36)],
+        ]
+        workers = [context.Process(target=_run_commands, args=(self.env, job)) for job in jobs]
         for process in workers:
             process.start()
         for process in workers:
-            process.join(120)
+            process.join(300)
         self.assertEqual([process.exitcode for process in workers], [0, 0, 0, 0])
-        candidates = {entry["candidate"] for entry in self.state()["ledger"]}
-        self.assertEqual(len(candidates), 100)
+        record = self.state()
+        events = [e["event"] for e in record["ledger"]]
+        self.assertEqual((len(record["stows"]), len(record["retros"]), events.count("package")), (36, 18, 1))
+        self.assertEqual((events.count("check") >= 2, record["workers"]["dev"]["check"] is not None), (True, True))
 
     def test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file(self):
-        self.started()
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
         store = teammod.Store(self.env["REX_TEAM_HOME"])
         record = store.load("t1")
         failures = []
@@ -1649,7 +1670,7 @@ class ConcurrencyTest(Fixture):
         self.assertEqual(sorted(p.name for p in Path(self.env["REX_TEAM_HOME"]).glob("*.tmp")), [])
 
     def test_the_lock_is_a_file_beside_the_record_and_is_not_read_as_one(self):
-        self.started()
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
         team = teammod.Team(None, teammod.Store(self.env["REX_TEAM_HOME"]), Path(self.tmp.name) / "wt", now=lambda: SENT)
         team._record("t1", "package", candidate="c", package="/p")
         home = Path(self.env["REX_TEAM_HOME"])

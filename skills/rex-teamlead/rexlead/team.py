@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import NoReturn
@@ -146,6 +147,7 @@ class Store:
 
     def __init__(self, home):
         self.home = Path(home)
+        self._held = {}
 
     def path(self, task):
         return self.home / (task + ".json")
@@ -186,13 +188,26 @@ class Store:
 
     @contextlib.contextmanager
     def locked(self, task):
-        """Hold the task's advisory lock: one writer at a time reads, changes and saves the record."""
-        self.home.mkdir(parents=True, exist_ok=True)
-        with open(self.home / (task + ".lock"), "a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+        """Hold the task's advisory lock: one writer at a time reads, changes and saves the record.
+
+        Reentrant within a thread, so a locked command may call a locked helper: a second `flock`
+        on a new file handle in the same process would wait on itself."""
+        held = self._held.setdefault(threading.get_ident(), {})
+        if held.get(task):
+            held[task] += 1
             try:
                 yield
             finally:
+                held[task] -= 1
+            return
+        self.home.mkdir(parents=True, exist_ok=True)
+        with open(self.home / (task + ".lock"), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            held[task] = 1
+            try:
+                yield
+            finally:
+                held[task] = 0
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
     def save(self, record):
@@ -609,6 +624,7 @@ class Team:
         self.now = now
         self.nonce = nonce
 
+    @serialized
     def up(self, task, repo):
         repo = Path(repo).resolve()
         git(repo, "rev-parse", "--git-dir")
@@ -689,8 +705,10 @@ class Team:
             raise
         worker = {"agent": agent, "model": model, "effort": effort, "window": window, "block": block, "worktree": str(path),
                   "branch": branch, "commit": commit, "dispatches": [], "check": None}
-        record["workers"][role] = worker
-        self.store.save(record)
+        with self.store.locked(task):
+            record = self.store.load(task)
+            record["workers"][role] = worker
+            self.store.save(record)
         tab = self._label(record, role)
         try:
             ready = self.rex.wait_status(record["session"], block, lambda r: bool(r) and r.get("state") in READY + ("error",), timeout)
@@ -733,6 +751,7 @@ class Team:
         if created_branch and branch:
             git(repo, "branch", "-d", branch)
 
+    @serialized
     def assign(self, task, role, brief, fix=False):
         record = self.store.load(task)
         worker = self._worker(record, role)
@@ -793,6 +812,7 @@ class Team:
         """Fix rounds the writer may be sent: the base allowance plus every recorded diagnosis's bound."""
         return FIX_ALLOWANCE + sum(entry.get("bound") or 0 for entry in record.get("diagnoses", []))
 
+    @serialized
     def diagnose(self, task, role, assessment_role, sha):
         """Record the judge's diagnosis of an exhausted fix loop (team-operation Judge Seat, diagnosis mode)."""
         if not JUDGE_ROLE.fullmatch(role):
@@ -1000,12 +1020,13 @@ class Team:
             runs.append(run)
         verdicts = {run["verdict"] for run in runs}
         verdict = next(v for v in ("invalid", "fail", "pass") if v in verdicts)
-        # Re-read before writing: the runs may have taken long.
-        record = self.store.load(task)
-        worker = self._worker(record, role)
-        worker["check"] = {"candidate": candidate, "verdict": verdict, "checked_at": self.now().isoformat()}
-        self._note(record, "check", role=role, candidate=candidate, verdict=verdict)
-        self.store.save(record)
+        # Re-read before writing, under the lock: the runs may have taken long.
+        with self.store.locked(task):
+            record = self.store.load(task)
+            worker = self._worker(record, role)
+            worker["check"] = {"candidate": candidate, "verdict": verdict, "checked_at": self.now().isoformat()}
+            self._note(record, "check", role=role, candidate=candidate, verdict=verdict)
+            self.store.save(record)
         n = len(worker["dispatches"])
         tab = self._label(record, role, ("#{} ".format(n) if n else "") + "checks " + verdict)
         return {"task": task, "role": role, "candidate": candidate, "verdict": verdict, "runs": runs, **tab}
@@ -1326,6 +1347,7 @@ class Team:
         return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses,
                 "next_diagnosis": {"investigator": "spec-investigator-{}".format(following), "judge": "judge-{}".format(following)}}
 
+    @serialized
     def down(self, task, role=None):
         """Close worker tabs and forget the workers. A read-only checkout's
         lifecycle ends here and it is removed; a writer's worktree stays for
