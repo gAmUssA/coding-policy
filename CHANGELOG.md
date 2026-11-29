@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 1.15.4 — 2026-11-29
+
+### Fixed
+
+- **`rex-teamlead` schema doc states when `warnings` appear**. The marker section said every warning rides in the JSON result; only a successful command carries them. The launcher passes on only the error envelope after a failure, so a command that fails after warning loses its warnings. Closes #130.
+
 ## 1.15.3 — 2026-11-29
 
 ### Fixed
