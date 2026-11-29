@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `authority`, `diagnose`, `status`, `down` (see `--help`).
+          `package`, `authority`, `diagnose`, `ledger`, `status`, `down` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -35,7 +35,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -56,6 +56,15 @@ LADDER = ("continue", "restructure", "stop")
 #: The most developer attempts one diagnosis may grant, and the most diagnoses a task takes.
 BOUND_CEILING = 5
 MAX_DIAGNOSES = 5
+#: The round evidence a ledger entry records, by event, with the fields each carries besides `event` and `at`.
+LEDGER_EVENTS = {
+    "authority": {"repo": str, "viewer_login": str, "owner_login": str, "authorized": bool},
+    "check": {"role": str, "candidate": str, "verdict": str},
+    "package": {"candidate": str, "package": str},
+    "verdict": {"role": str, "candidate": str, "verdict": str, "report": str},
+}
+#: The fields that name what a ledger fact is about; a fact repeats only when the latest one for its subject differs.
+LEDGER_SUBJECTS = {"authority": ("repo",), "check": ("role", "candidate"), "package": ("candidate",), "verdict": ("role", "candidate")}
 JUDGE_ROLE = re.compile(r"judge(-[0-9]+)?")
 INVESTIGATOR_ROLE = re.compile(r"spec-investigator(-[0-9]+)?")
 REVIEW_VERDICTS = ("approve", "changes-requested")
@@ -144,6 +153,7 @@ class Store:
             for worker in record["workers"].values():
                 worker.setdefault("check", None)
             record.setdefault("diagnoses", [])
+            record.setdefault("ledger", [])
             self.save(record)
         return record
 
@@ -179,6 +189,19 @@ def invalid(record, version=SCHEMA_VERSION):
     for field, kind in RECORD_FIELDS.items():
         if not isinstance(record.get(field), kind):
             return "field {} is missing or not a {}".format(field, kind.__name__)
+    if "ledger" in record and version < 5:
+        return "field ledger predates schema_version 5"
+    if version >= 5 and "ledger" not in record:
+        return "field ledger is missing"
+    ledger = record.get("ledger", [])
+    if not isinstance(ledger, list):
+        return "field ledger is not a list"
+    for entry in ledger:
+        kind = entry.get("event") if isinstance(entry, dict) else None
+        shape = LEDGER_EVENTS.get(kind) if isinstance(kind, str) else None
+        if (shape is None or set(entry) != {"event", "at"} | set(shape) or not isinstance(entry["at"], str) or not utc_stamp(entry["at"])
+                or any(type(entry[name]) is not kind for name, kind in shape.items())):
+            return "a ledger entry is not {event, at, and exactly the fields its event names}"
     if "diagnoses" in record and version < 4:
         return "field diagnoses predates schema_version 4"
     if version >= 4 and "diagnoses" not in record:
@@ -511,7 +534,7 @@ class Team:
             record["session"] = session
         else:
             record = {"schema_version": SCHEMA_VERSION, "task": task, "repo": str(repo), "base": git(repo, "rev-parse", "HEAD"),
-                      "session": session, "workers": {}, "diagnoses": []}
+                      "session": session, "workers": {}, "diagnoses": [], "ledger": []}
         self.store.save(record)
         return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **tab}
 
@@ -846,6 +869,7 @@ class Team:
         record = self.store.load(task)
         worker = self._worker(record, role)
         worker["check"] = {"candidate": candidate, "verdict": verdict, "checked_at": self.now().isoformat()}
+        self._note(record, "check", role=role, candidate=candidate, verdict=verdict)
         self.store.save(record)
         n = len(worker["dispatches"])
         tab = self._label(record, role, ("#{} ".format(n) if n else "") + "checks " + verdict)
@@ -879,6 +903,7 @@ class Team:
         accepted = TEST_VERDICTS if TESTER_ROLE.fullmatch(role) else REVIEW_VERDICTS
         if len(verdicts) != 1 or verdicts[0] not in accepted:
             raise TeamError("no_verdict", "{}'s report has no single {} line — send it one correction brief".format(role, " or ".join("`verdict: {}`".format(v) for v in accepted)))
+        self._record(task, "verdict", role=role, candidate=candidate, verdict=verdicts[0], report=dispatch["report"])
         return {"task": task, "role": role, "reviewed": candidate, "verdict": verdicts[0], "report": dispatch["report"]}
 
     def package(self, task, sha):
@@ -903,6 +928,7 @@ class Team:
         partial = path.with_name(path.name + ".tmp")
         partial.write_bytes(text)
         os.replace(partial, path)
+        self._record(task, "package", candidate=candidate, package=str(path))
         return {"task": task, "package": str(path), "base": base, "candidate": candidate}
 
     def authority(self, task):
@@ -970,8 +996,30 @@ class Team:
                 owns = membership["state"] == "active" and membership["role"] == "admin"
             elif "HTTP 404" not in err:
                 raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}) — no verdict; run `gh api orgs/{}/memberships/{}` by hand to read its message, then run again".format(viewer_login, owner_login, code, owner_login, viewer_login))
+        self._record(task, "authority", repo=slug, viewer_login=viewer_login, owner_login=owner_login, authorized=bool(owns))
         return {"task": task, "repo": slug, "viewer_login": viewer_login, "owner_login": owner_login, "owner_type": owner_type,
                 "viewer_permission": permission, "namespace_owner": owns, "authorized": owns}
+
+    def _note(self, record, event, **fields):
+        """Append one fact to the round's ledger unless the latest entry for the same subject already says it; True when it was added."""
+        subject = [name for name in LEDGER_SUBJECTS[event]]
+        latest = next((entry for entry in reversed(record["ledger"]) if entry["event"] == event and all(entry[name] == fields[name] for name in subject)), None)
+        if latest is not None and all(latest[name] == value for name, value in fields.items()):
+            return False
+        record["ledger"].append({"event": event, "at": self.now().isoformat(), **fields})
+        return True
+
+    def _record(self, task, event, **fields):
+        """Note one fact on a freshly read record: the command's own slow work may have outlived the copy it started with."""
+        fresh = self.store.load(task)
+        if self._note(fresh, event, **fields):
+            self.store.save(fresh)
+
+    def ledger(self, task):
+        """The round's evidence in order: authority, checks, packages, verdicts and the judge's diagnoses."""
+        record = self.store.load(task)
+        return {"task": task, "base": record["base"], "entries": record["ledger"],
+                "diagnoses": [{"judge": d["judge"], "remedy": d["remedy"], "bound": d.get("bound"), "candidate": d["candidate"], "report": d["report"]} for d in record["diagnoses"]]}
 
     def status(self, task):
         record = self.store.load(task)
@@ -1113,6 +1161,8 @@ def parser():
     dg.add_argument("--role", required=True, help="the judge")
     dg.add_argument("--assessment", required=True, help="the investigator role the judge ruled on")
     dg.add_argument("--candidate", required=True)
+    lg = sub.add_parser("ledger")
+    lg.add_argument("--task", required=True)
     pk = sub.add_parser("package")
     pk.add_argument("--task", required=True)
     pk.add_argument("--candidate", required=True)
@@ -1173,6 +1223,8 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
                     signal.signal(sig, handler)
         elif args.command == "verdict":
             result = team.verdict(args.task, args.role, args.candidate)
+        elif args.command == "ledger":
+            result = team.ledger(args.task)
         elif args.command == "diagnose":
             result = team.diagnose(args.task, args.role, args.assessment, args.candidate)
         elif args.command == "authority":
