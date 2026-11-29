@@ -90,6 +90,13 @@
               "args": [
                 "${TESSL_PLUGIN_DIR}/hooks/herdr-supervision-stop.sh"
               ]
+            },
+            {
+              "type": "command",
+              "command": "bash",
+              "args": [
+                "${TESSL_PLUGIN_DIR}/hooks/rex-team-stop.sh"
+              ]
             }
           ]
         }
@@ -106,6 +113,10 @@
             {
               "type": "command",
               "command": "bash \"${TESSL_PLUGIN_DIR}/hooks/herdr-supervision-stop.sh\""
+            },
+            {
+              "type": "command",
+              "command": "bash \"${TESSL_PLUGIN_DIR}/hooks/rex-team-stop.sh\""
             }
           ]
         }

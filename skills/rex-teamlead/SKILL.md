@@ -26,7 +26,7 @@ skills/rex-teamlead/state-schema.md
 
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
-| `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record |
+| `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate |
 | `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default), `tab_label` | Creates or adopts a worktree, opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, or a judge below the floor |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
@@ -100,6 +100,11 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - Mark an obligation `unverified` when `status` cannot show its worker
 - Present each standing obligation to the operator before any other action
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
+
+A Stop hook (`hooks/rex-team-stop.sh`) holds the lead whose terminal ran `up`:
+it blocks the stop once while a worker's latest assignment has no delivered
+report or an obligation is open. Run `wait` and `attention`, or `stow` a handoff
+note newer than them, and the stop is allowed.
 
 Proceed immediately to Step 3.
 
