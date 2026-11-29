@@ -215,7 +215,7 @@ class UpTest(Fixture):
         code, out, _ = self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual((code, out["session"], out["reused"]), (0, SESSION, False))
         record = self.state()
-        self.assertEqual((record["schema_version"], record["base"]), (3, out["base"]))
+        self.assertEqual((record["schema_version"], record["base"]), (4, out["base"]))
 
     def test_up_reuses_a_live_session_and_names_its_workers(self):
         fake = FakeRex()
@@ -740,6 +740,145 @@ class AuthorityTest(Fixture):
                     "ssh://github.com/gAmUssA/coding-policy.git", "ssh://git@github.com:22/gAmUssA/coding-policy.git"):
             self.assertEqual(teammod.github_slug(url), "gAmUssA/coding-policy", url)
         self.assertIsNone(teammod.github_slug("https://example.com/gAmUssA/coding-policy.git"))
+
+
+class DiagnoseTest(Fixture):
+    """The judge's diagnosis of an exhausted loop, through a real developer, investigator and judge."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeRex()
+        dev = self.spawned(self.fake)
+        self.block = dev["block"]
+        self.tip = dev["commit"]
+
+    def fix_round(self):
+        self.fake.statuses[self.block] = status("done", at=BEFORE)
+        return self.cli(self.fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+
+    def exhaust(self):
+        while self.cli(self.fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_rounds"] < self.cli(self.fake, "status", "--task", "t1")[1]["workers"]["dev"]["fix_allowance"]:
+            self.assertEqual(self.fix_round()[0], 0)
+
+    def report(self, role, body, agent="codex"):
+        if role not in self.state()["workers"]:
+            block = self.cli(self.fake, "spawn", "--task", "t1", "--role", role, "--agent", agent, "--ref", self.tip, "--read-only")[1]["block"]
+        else:
+            block = self.state()["workers"][role]["block"]
+        self.fake.statuses[block] = status("done", at=BEFORE)
+        sent = self.cli(self.fake, "assign", "--task", "t1", "--role", role, "--brief", str(self.brief))[1]
+        Path(sent["report"]).write_text("task-nonce: {}\n\n{}".format(sent["nonce"], body))
+        self.fake.queued = [event(block, status("done"))]
+        self.assertEqual(self.cli(self.fake, "wait", "--task", "t1", "--role", role, "--timeout", "5")[1]["delivered"], True)
+        return sent["report"]
+
+    def diagnosis(self, remedy="continue", bound="2", extra="", reviewed=None, assessment=None, judge="judge"):
+        found = self.report("spec-investigator", "assessment of the loop\n")
+        lines = ["reviewed: {}".format(reviewed or self.tip), "remedy: {}".format(remedy), "bound: {}".format(bound),
+                 "assessment: {}".format(assessment or found)] + ([extra] if extra else [])
+        self.report(judge, "\n".join(lines) + "\n")
+        return self.cli(self.fake, "diagnose", "--task", "t1", "--role", judge, "--assessment", "spec-investigator", "--candidate", self.tip)
+
+    def refused(self, code, **kw):
+        result = self.diagnosis(**kw)
+        self.assertEqual((result[0], result[2].get("error", {}).get("code")), (1, code), result)
+
+    def test_a_diagnosis_before_the_allowance_is_spent_is_refused(self):
+        self.fix_round()
+        self.refused("not_exhausted")
+
+    def test_a_continue_remedy_adds_its_bound_to_the_allowance(self):
+        self.exhaust()
+        code, out, err = self.diagnosis(remedy="continue", bound="2")
+        self.assertEqual((code, out["remedy"], out["bound"], out["allowance"], out["diagnoses"]), (0, "continue", 2, 7, 1), err)
+        self.assertEqual((self.fix_round()[0], self.fix_round()[0], self.fix_round()[2]["error"]["code"]), (0, 0, "fix_exhausted"))
+
+    def test_a_stop_remedy_ends_implementation(self):
+        self.exhaust()
+        self.assertEqual(self.diagnosis(remedy="stop", bound="none")[0], 0)
+        self.assertEqual(self.fix_round()[2]["error"]["code"], "fix_stopped")
+
+    def test_a_diagnosis_after_a_stop_is_refused(self):
+        self.exhaust()
+        self.diagnosis(remedy="stop", bound="none")
+        self.refused("fix_stopped")
+
+    def test_the_ladder_never_runs_backwards(self):
+        self.exhaust()
+        self.diagnosis(remedy="restructure", bound="1")
+        self.exhaust()
+        self.refused("ladder_backwards", remedy="continue", bound="1", judge="judge-2")
+
+    def test_repeating_a_rung_needs_a_progress_line(self):
+        self.exhaust()
+        self.diagnosis(remedy="continue", bound="1")
+        self.exhaust()
+        self.refused("progress_missing", remedy="continue", bound="1", judge="judge-2")
+
+    def test_a_rung_may_repeat_once_with_progress_and_then_is_spent(self):
+        self.exhaust()
+        self.diagnosis(remedy="continue", bound="1")
+        self.exhaust()
+        self.assertEqual(self.diagnosis(remedy="continue", bound="1", extra="progress: the parser now rejects it", judge="judge-2")[0], 0)
+        self.exhaust()
+        self.refused("rung_spent", remedy="continue", bound="1", extra="progress: more", judge="judge-3")
+
+    def test_a_task_takes_at_most_five_diagnoses(self):
+        self.exhaust()
+        remedies = [("continue", "1", ""), ("continue", "1", "progress: p"), ("restructure", "1", ""), ("restructure", "1", "progress: p")]
+        for number, (remedy, bound, extra) in enumerate(remedies, 1):
+            self.assertEqual(self.diagnosis(remedy=remedy, bound=bound, extra=extra, judge="judge-{}".format(number))[0], 0)
+            self.exhaust()
+        self.assertEqual(self.diagnosis(remedy="restructure", bound="1", extra="progress: p", judge="judge-9")[2]["error"]["code"], "rung_spent")
+
+    def test_a_bound_above_the_ceiling_or_missing_or_on_a_stop_is_refused(self):
+        self.exhaust()
+        self.refused("bound_invalid", bound="6")
+        self.refused("bound_invalid", bound="0")
+        self.refused("bound_invalid", bound="none")
+        self.refused("bound_invalid", remedy="stop", bound="3")
+
+    def test_a_remedy_outside_the_ladder_is_no_verdict(self):
+        self.exhaust()
+        self.refused("no_verdict", remedy="retry")
+
+    def test_a_report_that_reviews_another_commit_is_refused(self):
+        self.exhaust()
+        self.refused("review_mismatch", reviewed="0" * 40)
+
+    def test_a_judge_that_does_not_cite_the_investigators_report_is_refused(self):
+        self.exhaust()
+        self.refused("assessment_mismatch", assessment="/elsewhere.md")
+
+    def test_the_same_judge_report_is_recorded_once(self):
+        self.exhaust()
+        self.assertEqual(self.diagnosis()[0], 0)
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "already_recorded"))
+
+    def test_an_investigation_older_than_the_developers_latest_attempt_is_stale(self):
+        self.exhaust()
+        found = self.report("spec-investigator", "old\n")
+        later = SENT + dt.timedelta(minutes=5)
+        record = self.state()
+        record["workers"]["dev"]["dispatches"][-1]["sent_at"] = later.isoformat()
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        self.report("judge", "reviewed: {}\nremedy: continue\nbound: 1\nassessment: {}\n".format(self.tip, found))
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "assessment_stale"))
+
+    def test_only_a_judge_role_may_be_diagnosed_and_only_an_investigator_assessed(self):
+        self.exhaust()
+        self.report("review", "reviewed: {}\nverdict: approve\n".format(self.tip))
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "review", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+        self.report("judge", "x\n")
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "review", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+
+    def test_a_judge_must_be_another_agent_kind_than_the_developer(self):
+        code, _, err = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "claude", "--ref", self.tip, "--read-only")
+        self.assertEqual((code, err["error"]["code"]), (1, "not_independent"))
 
 
 class WaitTest(Fixture):
@@ -1697,7 +1836,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         good = self.state()
         worker = {"agent": "claude", "window": "window:a", "block": "block:a", "worktree": "/w", "commit": "c", "dispatches": []}
-        cases = [({**good, "schema_version": 4}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
+        cases = [({**good, "schema_version": 5}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
                  ({**good, "schema_version": True}, "state_corrupt"), ({**good, "task": "t2"}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "model": 5}}}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "dispatches": [{"nonce": "n", "report": "/r", "sent_at": "yesterday"}]}}}, "state_corrupt"),
@@ -1718,11 +1857,12 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 1
+        del old["diagnoses"]
         del old["workers"]["dev"]["check"]
         path.write_text(json.dumps(old))
         code, out, err = self.cli(fake, "status", "--task", "t1")
         self.assertEqual((code, out["workers"]["dev"]["check"]), (0, None), err)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (3, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (4, None))
 
     def test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head(self):
         fake = FakeRex()
@@ -1730,10 +1870,11 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 2
+        del old["diagnoses"]
         old["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat()}]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (3, False))
+        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (4, False))
 
     def test_a_head_on_a_version_2_dispatch_is_corrupt(self):
         fake = FakeRex()
@@ -1741,9 +1882,46 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         bad = self.state()
         bad["schema_version"] = 2
+        del bad["diagnoses"]
         bad["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat(), "head": "abc"}]
         path.write_text(json.dumps(bad))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
+
+    def test_a_version_3_record_is_migrated_with_no_diagnoses(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        old = self.state()
+        old["schema_version"] = 3
+        del old["diagnoses"]
+        path.write_text(json.dumps(old))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
+        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"]), (4, []))
+
+    def test_diagnoses_on_a_version_3_record_are_corrupt(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        bad = self.state()
+        bad["schema_version"] = 3
+        path.write_text(json.dumps(bad))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
+
+    def test_malformed_diagnoses_are_corrupt(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        good = {"judge": "judge", "nonce": "n", "remedy": "continue", "bound": 2, "candidate": "c", "assessment": "/r", "recorded_at": SENT.isoformat()}
+        for entry in ({**good, "remedy": "retry"}, {**good, "bound": 6}, {**good, "bound": 0}, {**good, "bound": True},
+                      {k: v for k, v in good.items() if k != "bound"}, {**good, "remedy": "stop"}, {**good, "recorded_at": "2026-11-07"}, "x"):
+            bad = self.state()
+            bad["diagnoses"] = [entry]
+            path.write_text(json.dumps(bad))
+            self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt", entry)
+        ok = self.state()
+        ok["diagnoses"] = [good, {**{k: v for k, v in good.items() if k != "bound"}, "remedy": "stop"}]
+        path.write_text(json.dumps(ok))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
 
     def test_check_records_are_validated(self):
         fake = FakeRex()

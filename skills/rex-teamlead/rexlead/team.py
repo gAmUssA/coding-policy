@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `authority`, `status`, `down` (see `--help`).
+          `package`, `authority`, `diagnose`, `status`, `down` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -34,7 +34,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -50,6 +50,13 @@ CHECK_KILL_SETTLE_SEC = 1
 CHECK_VERDICTS = ("pass", "fail", "invalid")
 #: Seconds one `gh` call may take in `authority` before it answers `authority_failed`.
 GH_TIMEOUT_SEC = 60
+#: The judge's remedy ladder, in the order a task may descend it.
+LADDER = ("continue", "restructure", "stop")
+#: The most developer attempts one diagnosis may grant, and the most diagnoses a task takes.
+BOUND_CEILING = 5
+MAX_DIAGNOSES = 5
+JUDGE_ROLE = re.compile(r"judge(-[0-9]+)?")
+INVESTIGATOR_ROLE = re.compile(r"spec-investigator(-[0-9]+)?")
 REVIEW_VERDICTS = ("approve", "changes-requested")
 TEST_VERDICTS = ("pass", "fail")
 PACKAGE_SCHEMA_VERSION = 1
@@ -123,7 +130,7 @@ class Store:
             version = None  # JSON `true` would otherwise compare equal to 1
         if version is not None and version > SCHEMA_VERSION:
             raise TeamError("state_newer", "{} has schema_version {}, newer than this plugin reads ({}) — update coding-policy and retry".format(path, version, SCHEMA_VERSION))
-        if version not in (1, 2, SCHEMA_VERSION):
+        if version is None or version not in range(1, SCHEMA_VERSION + 1):
             # Version 1 has no predecessor, so any other value is corrupt, not older.
             raise TeamError("state_corrupt", "{} has schema_version {!r}, which no writer produced — restore it, or remove it and run `team up` again".format(path, version))
         problem = invalid(record, version) or (None if record["task"] == task else "it records task {!r}".format(record["task"]))
@@ -131,10 +138,11 @@ class Store:
             raise TeamError("state_corrupt", "{} is malformed: {} — restore it, or remove it and run `team up` again".format(path, problem))
         if version < SCHEMA_VERSION:
             # The owner migrates: version 2 adds the optional worker `check`, version 3
-            # the optional dispatch `head`; an old dispatch has none and stays that way.
+            # the optional dispatch `head` and `fix`, version 4 the `diagnoses` list.
             record["schema_version"] = SCHEMA_VERSION
             for worker in record["workers"].values():
                 worker.setdefault("check", None)
+            record.setdefault("diagnoses", [])
             self.save(record)
         return record
 
@@ -152,6 +160,7 @@ class Store:
 
 
 RECORD_FIELDS = {"task": str, "repo": str, "base": str, "session": str, "workers": dict}
+DIAGNOSIS_FIELDS = {"judge": str, "nonce": str, "remedy": str, "candidate": str, "assessment": str, "recorded_at": str}
 WORKER_FIELDS = {"agent": str, "window": str, "block": str, "worktree": str, "commit": str, "dispatches": list}
 #: What a finished `wait` shows on the worker's tab, by outcome.
 OUTCOME_LABELS = {"delivered": "delivered", "undelivered": "no report", "blocked": "blocked", "error": "error"}
@@ -169,6 +178,17 @@ def invalid(record, version=SCHEMA_VERSION):
     for field, kind in RECORD_FIELDS.items():
         if not isinstance(record.get(field), kind):
             return "field {} is missing or not a {}".format(field, kind.__name__)
+    if "diagnoses" in record and version < 4:
+        return "field diagnoses predates schema_version 4"
+    diagnoses = record.get("diagnoses", [])
+    if not isinstance(diagnoses, list):
+        return "field diagnoses is not a list"
+    for entry in diagnoses:
+        if (not isinstance(entry, dict) or any(not isinstance(entry.get(f), k) for f, k in DIAGNOSIS_FIELDS.items())
+                or entry["remedy"] not in LADDER or not utc_stamp(entry["recorded_at"])
+                or (entry["remedy"] == "stop") != (entry.get("bound") is None)
+                or (entry.get("bound") is not None and (type(entry["bound"]) is not int or not 1 <= entry["bound"] <= BOUND_CEILING))):
+            return "a diagnosis is not {judge, nonce, remedy, candidate, assessment, recorded_at, bound for a non-stop remedy}"
     for role, worker in record["workers"].items():
         if not isinstance(worker, dict):
             return "worker {} is not an object".format(role)
@@ -477,7 +497,7 @@ class Team:
             record["session"] = session
         else:
             record = {"schema_version": SCHEMA_VERSION, "task": task, "repo": str(repo), "base": git(repo, "rev-parse", "HEAD"),
-                      "session": session, "workers": {}}
+                      "session": session, "workers": {}, "diagnoses": []}
         self.store.save(record)
         return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **tab}
 
@@ -564,8 +584,12 @@ class Team:
         rounds = sum(1 for d in worker["dispatches"] if d.get("fix"))
         if fix and not worker.get("branch"):
             raise UsageError("{} is a read-only worker; only a writer has fix rounds".format(role))
-        if fix and rounds >= FIX_ALLOWANCE:
-            raise TeamError("fix_exhausted", "{} has had {} fix rounds — stop the round and bring the remaining findings to the operator".format(role, rounds))
+        diagnoses = record.get("diagnoses", [])
+        if fix and diagnoses and diagnoses[-1]["remedy"] == "stop":
+            raise TeamError("fix_stopped", "the judge's remedy is `stop`: implementation on this task has ended — bring the remaining findings to the operator")
+        allowance = self._allowance(record)
+        if fix and rounds >= allowance:
+            raise TeamError("fix_exhausted", "{} has had {} fix rounds of {} allowed — run `team diagnose` through the judge, or stop the round and bring the remaining findings to the operator".format(role, rounds, allowance))
         nonce = self.nonce()
         report = self.store.reports(task) / "{}-{}.md".format(role, len(worker["dispatches"]) + 1)
         text = Path(brief).read_text() + DELIVERY.format(report=report, nonce=nonce)
@@ -593,6 +617,82 @@ class Team:
             self._unconfirmed(task, role, "the brief is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused"))
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
+
+    @staticmethod
+    def _allowance(record):
+        """Fix rounds the writer may be sent: the base allowance plus every recorded diagnosis's bound."""
+        return FIX_ALLOWANCE + sum(entry.get("bound") or 0 for entry in record.get("diagnoses", []))
+
+    def diagnose(self, task, role, assessment_role, sha):
+        """Record the judge's diagnosis of an exhausted fix loop (team-operation Judge Seat, diagnosis mode)."""
+        record = self.store.load(task)
+        worker = self._worker(record, role)
+        if not JUDGE_ROLE.fullmatch(role) or worker.get("branch"):
+            raise UsageError("{} is not a judge: a judge role is `judge` or `judge-<n>` and its checkout is read-only".format(role))
+        if worker["dispatches"] and any(entry["nonce"] == worker["dispatches"][-1]["nonce"] for entry in record["diagnoses"]):
+            raise TeamError("already_recorded", "this judge report is already recorded as a diagnosis")
+        investigator = self._worker(record, assessment_role)
+        if not INVESTIGATOR_ROLE.fullmatch(assessment_role) or investigator.get("branch"):
+            raise UsageError("{} is not an investigator: its role is `spec-investigator` or `spec-investigator-<n>` and its checkout is read-only".format(assessment_role))
+        writers = [name for name, w in record["workers"].items() if w.get("branch")]
+        if len(writers) != 1:
+            raise TeamError("candidate_mismatch", "the task has {} writers ({}), not one — a diagnosis needs exactly one developer branch".format(len(writers), ", ".join(writers) or "none"))
+        developer = record["workers"][writers[0]]
+        candidate = self.candidate(task, writers[0], sha)["candidate"]
+        rounds = sum(1 for d in developer["dispatches"] if d.get("fix"))
+        if rounds < self._allowance(record):
+            raise TeamError("not_exhausted", "{} has used {} of {} fix rounds — a diagnosis follows an exhausted allowance only".format(writers[0], rounds, self._allowance(record)))
+        diagnoses = record["diagnoses"]
+        if diagnoses and diagnoses[-1]["remedy"] == "stop":
+            raise TeamError("fix_stopped", "the judge already ruled `stop`: implementation on this task has ended, and no later diagnosis runs")
+        if len(diagnoses) >= MAX_DIAGNOSES:
+            raise TeamError("diagnoses_spent", "the task has had {} diagnoses — bring the remaining findings to the operator".format(len(diagnoses)))
+        if not worker["dispatches"] or not investigator["dispatches"] or not developer["dispatches"]:
+            raise TeamError("not_dispatched", "the developer, the investigator and the judge each need a delivered assignment first")
+        verdict, found = worker["dispatches"][-1], investigator["dispatches"][-1]
+        for name, dispatch in ((role, verdict), (assessment_role, found)):
+            delivered, reason = self._delivery(dispatch)
+            if not delivered:
+                raise TeamError("not_delivered", "{}'s current report is not delivered: {} — `team wait` for it first".format(name, reason))
+        sent_by_developer = parse_time(developer["dispatches"][-1]["sent_at"])
+        sent_to_investigator = parse_time(found["sent_at"])
+        if sent_by_developer is None or sent_to_investigator is None or sent_to_investigator < sent_by_developer:
+            raise TeamError("assessment_stale", "{}'s assignment predates the developer's latest attempt — assign a fresh investigation, then diagnose".format(assessment_role))
+        lines = [line.strip() for line in Path(verdict["report"]).read_text().splitlines()]
+
+        def one(prefix):
+            found_lines = [line[len(prefix):].strip() for line in lines if line.startswith(prefix)]
+            return found_lines[0] if len(found_lines) == 1 else None
+        reviewed, remedy, bound, assessment, progress = one("reviewed:"), one("remedy:"), one("bound:"), one("assessment:"), one("progress:")
+        if reviewed is None or reviewed.strip("`") != candidate:
+            raise TeamError("review_mismatch", "{}'s report does not name the candidate {} on one `reviewed:` line — send it one correction brief".format(role, candidate))
+        if remedy not in LADDER:
+            raise TeamError("no_verdict", "{}'s report has no single `remedy: continue`, `remedy: restructure` or `remedy: stop` line — send it one correction brief".format(role))
+        if assessment is None or assessment.strip("`") != found["report"]:
+            raise TeamError("assessment_mismatch", "{}'s report does not cite the investigator report {} on one `assessment:` line — the judge rules on that assessment, never investigates from scratch".format(role, found["report"]))
+        if remedy == "stop":
+            if bound != "none":
+                raise TeamError("bound_invalid", "a `stop` remedy carries `bound: none`")
+            number = None
+        else:
+            if bound is None or not bound.isdigit() or not 1 <= int(bound) <= BOUND_CEILING:
+                raise TeamError("bound_invalid", "a `{}` remedy needs one `bound: <attempts>` line from 1 to {} — the ceiling is never silently honoured".format(remedy, BOUND_CEILING))
+            number = int(bound)
+        if diagnoses:
+            previous = LADDER.index(diagnoses[-1]["remedy"])
+            if LADDER.index(remedy) < previous:
+                raise TeamError("ladder_backwards", "the ladder runs continue, restructure, stop and never backwards: the last remedy was `{}`".format(diagnoses[-1]["remedy"]))
+            if LADDER.index(remedy) == previous:
+                if len(diagnoses) > 1 and diagnoses[-2]["remedy"] == remedy:
+                    raise TeamError("rung_spent", "the `{}` rung was already repeated once — descend the ladder".format(remedy))
+                if not progress:
+                    raise TeamError("progress_missing", "repeating the `{}` rung needs one `progress:` line naming what the prior remedy changed".format(remedy))
+        entry = {"judge": role, "nonce": verdict["nonce"], "remedy": remedy, "candidate": candidate, "assessment": found["report"], "recorded_at": self.now().isoformat()}
+        if number is not None:
+            entry["bound"] = number
+        diagnoses.append(entry)
+        self.store.save(record)
+        return {"task": task, "role": role, "remedy": remedy, "bound": number, "allowance": self._allowance(record), "diagnoses": len(diagnoses), "report": verdict["report"]}
 
     @staticmethod
     def _unconfirmed(task, role, what) -> NoReturn:
@@ -834,7 +934,7 @@ class Team:
                          "check": worker.get("check")}
             if worker.get("branch"):
                 out[role]["fix_rounds"] = sum(1 for d in worker["dispatches"] if d.get("fix"))
-                out[role]["fix_allowance"] = FIX_ALLOWANCE
+                out[role]["fix_allowance"] = self._allowance(record)
         return {"task": task, "session": record["session"], "workers": out}
 
     def down(self, task, role=None):
@@ -953,6 +1053,11 @@ def parser():
     vd.add_argument("--task", required=True)
     vd.add_argument("--role", required=True)
     vd.add_argument("--candidate", required=True)
+    dg = sub.add_parser("diagnose")
+    dg.add_argument("--task", required=True)
+    dg.add_argument("--role", required=True, help="the judge")
+    dg.add_argument("--assessment", required=True, help="the investigator role the judge ruled on")
+    dg.add_argument("--candidate", required=True)
     pk = sub.add_parser("package")
     pk.add_argument("--task", required=True)
     pk.add_argument("--candidate", required=True)
@@ -1013,6 +1118,8 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
                     signal.signal(sig, handler)
         elif args.command == "verdict":
             result = team.verdict(args.task, args.role, args.candidate)
+        elif args.command == "diagnose":
+            result = team.diagnose(args.task, args.role, args.assessment, args.candidate)
         elif args.command == "authority":
             result = team.authority(args.task)
         elif args.command == "package":

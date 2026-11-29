@@ -6,19 +6,20 @@ only writer and the only reader. One record per task at
 whole and atomically through a temporary file and `os.replace`. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
-## Record, `schema_version` 3
+## Record, `schema_version` 4
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `3` |
+| `schema_version` | integer | `4` |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
 | `workers` | object | Role name → worker, below |
+| `diagnoses` | array | Each recorded `diagnose`: `{judge, nonce, remedy, bound, candidate, assessment, recorded_at}`; `bound` is absent for `stop`. Added in `schema_version` 4 |
 
 Worker:
 
@@ -77,6 +78,7 @@ agent and its latest outcome.
 ## Contract
 
 - `2` adds the optional worker `check`, an additive change.
+- `4` adds the `diagnoses` list, an additive change; a version-1, 2 or 3 record is stamped `4` with `diagnoses: []` on read, and `diagnoses` on a record below 4 is refused with `state_corrupt`.
 - `3` adds the optional dispatch `head` and `fix`, an additive change. A version-1 or 2 record is stamped `3` by the owner on read and rewritten; its dispatches keep no `head`. A `head` on a dispatch of a record below version 3 was written by no plugin and is refused with `state_corrupt`.
 - A `schema_version` 1 record is upgraded by the owner on read: each worker gets `check: null`, it is stamped with the current version, and it is rewritten before the command continues. A version-1 worker carrying `check` was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
@@ -109,3 +111,18 @@ a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
 `FIX_ALLOWANCE` were sent; `status`
 shows `fix_rounds` and `fix_allowance`. An `assign` whose paste Rex refused removes its dispatch again, so an unsent round is never counted. One whose paste or Enter got no answer, or whose Enter was refused, keeps its dispatch, counts it and answers `delivery_unconfirmed`; the lead stops for the operator, and a resend after an empty prompt counts again. `down` of a writer forgets its
 dispatches, so the lead never downs the developer mid-loop.
+
+## Diagnoses
+
+`diagnose` records the judge's ruling on an exhausted loop, only when the
+writer's `fix_rounds` equal its allowance (`FIX_ALLOWANCE` plus every recorded
+`bound`). It binds the ruling to the candidate (`reviewed:`), to the
+investigator report the judge cites (`assessment:`, which must be the current
+delivered report of a `spec-investigator` role assigned after the developer's
+latest attempt) and to the judge dispatch's `nonce`, so one report records once.
+
+The ladder is `continue`, `restructure`, `stop`. A remedy never moves to an
+earlier rung. The same rung repeats once, with a `progress:` line, and then is
+spent. `stop` is terminal: `assign --fix` answers `fix_stopped` and no later
+diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
+`BOUND_CEILING`; a value outside it is refused, never clamped.
