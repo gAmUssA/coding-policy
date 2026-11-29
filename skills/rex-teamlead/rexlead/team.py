@@ -760,11 +760,15 @@ class Team:
         """Does the operator own the repo the round writes in? Namespace ownership: write permission never decides."""
         record = self.store.load(task)
         repo = Path(record["repo"])
-        remote = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", "origin"], capture_output=True, text=True, check=False)
+        remote = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "--push", "--all", "origin"], capture_output=True, text=True, check=False)
         # Git exits 2 for a remote that does not exist; its message is localized, so only the code is read.
         if remote.returncode not in (0, 2):
             raise TeamError("git_failed", "`git remote get-url` failed in {} (exit {}) — run it by hand to read its message, check the repository path, permissions and Git configuration, then retry".format(repo, remote.returncode))
-        slug = github_slug(remote.stdout) if remote.returncode == 0 else None
+        urls = remote.stdout.split() if remote.returncode == 0 else []
+        slugs = {github_slug(url) for url in urls}
+        if len(slugs) > 1:
+            raise TeamError("authority_failed", "`origin` pushes to {} different locations in {} — a push writes to all of them, so no single verdict covers it; keep one push URL (`git remote set-url --delete --push origin <url>`), then run again".format(len(slugs), repo))
+        slug = next(iter(slugs), None)
         if slug is None:
             raise TeamError("no_remote", "{} has no github.com `origin` push URL in a shape this check reads (https, ssh, optional user and port), so ownership cannot be checked — set `origin` to the repository's github.com URL (`git remote add origin <url>`), then run again".format(repo))
 
@@ -798,7 +802,9 @@ class Team:
         owner_login = owner.get("login")
         if not (isinstance(viewer_login, str) and LOGIN.fullmatch(viewer_login) and isinstance(owner_login, str) and LOGIN.fullmatch(owner_login)):
             raise TeamError("authority_failed", "`gh api` payloads lack a valid login — no verdict; run `gh api user` and `gh api repos/{}` by hand and inspect them".format(slug))
-        owner_type = owner.get("type") if isinstance(owner.get("type"), str) else "unknown"
+        owner_type = owner.get("type")
+        if owner_type not in ("User", "Organization"):
+            raise TeamError("authority_failed", "`gh api repos/{}` reports an owner type this check does not know — no verdict; run it by hand and inspect `owner.type`".format(slug))
         perms = info["permissions"] if isinstance(info.get("permissions"), dict) else {}
         permission = next((name for name, key in (("admin", "admin"), ("maintain", "maintain"), ("write", "push"), ("triage", "triage"), ("read", "pull")) if perms.get(key)), "none")
         owns = viewer_login.lower() == owner_login.lower()
@@ -809,8 +815,10 @@ class Team:
                     membership = json.loads(out)
                 except json.JSONDecodeError:
                     raise TeamError("authority_failed", "the org membership answer was not JSON — no verdict; run `gh api orgs/{}/memberships/{}` by hand".format(owner_login, viewer_login)) from None
+                if not isinstance(membership, dict) or membership.get("state") not in ("active", "pending") or membership.get("role") not in ("admin", "member", "billing_manager"):
+                    raise TeamError("authority_failed", "the org membership answer has no known state and role — no verdict; run `gh api orgs/{}/memberships/{}` by hand and inspect it".format(owner_login, viewer_login))
                 # A pending invitation also answers, with the invited role: only an active admin owns.
-                owns = isinstance(membership, dict) and membership.get("state") == "active" and membership.get("role") == "admin"
+                owns = membership["state"] == "active" and membership["role"] == "admin"
             elif "HTTP 404" not in err:
                 raise TeamError("authority_failed", "could not read org membership of {} in {} (exit {}) — no verdict; run `gh api orgs/{}/memberships/{}` by hand to read its message, then run again".format(viewer_login, owner_login, code, owner_login, viewer_login))
         return {"task": task, "repo": slug, "viewer_login": viewer_login, "owner_login": owner_login, "owner_type": owner_type,

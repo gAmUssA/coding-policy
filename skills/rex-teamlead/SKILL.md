@@ -84,7 +84,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh author
 - Without that grant, tell the operator the repository is not theirs
 - Without that grant, write nothing
 - Without that grant, finish here after telling them
-- `no_remote` or `authority_failed` — report the message verbatim
+- `no_remote`, `authority_failed`, `git_failed` or any other error — report the message verbatim
 - Then finish here
 - An unanswered check is never permission
 

@@ -644,6 +644,30 @@ class AuthorityTest(Fixture):
             code, out, err = self.verdict(answers)
             self.assertEqual((code, out, err["error"]["code"]), (1, {}, "authority_failed"), login)
 
+    def test_two_push_urls_naming_different_repos_have_no_single_verdict(self):
+        self.gh(self.answers())
+        git("remote", "set-url", "--push", "origin", "https://github.com/gAmUssA/coding-policy.git", cwd=self.repo)
+        git("remote", "set-url", "--add", "--push", "origin", "https://github.com/other/repo.git", cwd=self.repo)
+        code, _, err = self.cli(FakeRex(), "authority", "--task", "t1")
+        self.assertEqual((code, err["error"]["code"]), (1, "authority_failed"))
+        self.assertIn("different locations", err["error"]["message"])
+
+    def test_two_push_urls_naming_the_same_repo_are_one_destination(self):
+        self.gh(self.answers(perms={"admin": True}))
+        git("remote", "set-url", "--push", "origin", "https://github.com/gAmUssA/coding-policy.git", cwd=self.repo)
+        git("remote", "set-url", "--add", "--push", "origin", "git@github.com:gAmUssA/coding-policy.git", cwd=self.repo)
+        self.assertEqual(self.cli(FakeRex(), "authority", "--task", "t1")[1]["authorized"], True)
+
+    def test_an_unknown_owner_type_is_no_verdict(self):
+        answers = self.answers(viewer="octo", owner="other", owner_type="Mannequin", perms={"pull": True})
+        self.assertEqual(self.verdict(answers)[2]["error"]["code"], "authority_failed")
+
+    def test_a_membership_answer_without_a_known_state_and_role_is_no_verdict(self):
+        for body in ({}, {"role": "admin"}, {"state": "active"}, {"state": "active", "role": "owner"}, []):
+            self.setUp()
+            answers = self.answers(viewer="octo", owner="gAmUssA", owner_type="Organization", perms={"pull": True}, membership=[0, json.dumps(body), ""])
+            self.assertEqual(self.verdict(answers)[2]["error"]["code"], "authority_failed", body)
+
     def test_a_gh_that_is_not_executable_is_authority_failed_with_its_own_advice(self):
         self.gh(self.answers())
         plain = Path(self.tmp.name) / "plain-gh"
