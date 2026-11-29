@@ -2465,6 +2465,36 @@ class MarkerLifecycleTest(Fixture):
         self.cli(fake, "down", "--task", "t1")
         self.assertFalse(self.marker.exists())
 
+    def test_a_record_whose_lock_is_busy_is_not_read_at_all_whatever_its_version(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        other.write_text("{not json")  # unreadable, but never opened while another command holds t2
+        with open(other.with_suffix(".lock"), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.cli(fake, "down", "--task", "t1")
+            fcntl.flock(handle, fcntl.LOCK_UN)
+        self.assertTrue(self.marker.exists())
+        self.assertTrue(any("held by another command and was not read" in w for w in self.warnings), self.warnings)
+        self.assertFalse(any("cannot be read" in w for w in self.warnings), self.warnings)
+
+    def test_warnings_ride_in_the_json_result_because_the_launcher_drops_stderr_on_success(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        (Path(self.env["REX_TEAM_HOME"]) / "t2.json").write_text("{not json")
+        code, out, _ = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out["warnings"]), 1)
+        self.assertIn("t2.json cannot be read", out["warnings"][0])
+        self.assertEqual(out["warnings"], self.warnings)
+
+    def test_a_down_with_nothing_to_warn_about_carries_no_warnings_field(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.assertNotIn("warnings", self.cli(fake, "down", "--task", "t1")[1])
+
     def test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker(self):
         fake = FakeRex()
         self.up(fake, "t1")
