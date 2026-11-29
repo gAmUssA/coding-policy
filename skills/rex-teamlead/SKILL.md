@@ -102,7 +102,8 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - `memory_unverified` or `no_stow` — carry on from `status` and `ledger` alone
 - Every obligation is a last-seen snapshot: check it against `status` before you present it
 - A `blocked`, `error` or `stall` obligation whose worker `status` now shows working or delivered is recovered: `resolve` it, quoting that `status`
-- A `fix_exhausted`, `stopped` or `delivery_unconfirmed` obligation stands until the operator answers: present it
+- A `stopped` or `delivery_unconfirmed` obligation stands until the operator answers: present it
+- A `fix_exhausted` obligation stays open until `diagnose` records a ruling, which resolves it
 - Mark an obligation `unverified` when `status` cannot show its worker
 - Present each standing obligation to the operator before any other action
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
