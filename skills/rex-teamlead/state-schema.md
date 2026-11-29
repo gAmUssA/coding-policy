@@ -215,7 +215,8 @@ worker blocks is live; Rex unable to answer keeps the marker with a warning. The
 decision to write or remove the marker runs under the advisory lock
 `$REX_TEAM_HOME/lead-<session id>.lock`, and a record of a readable version but of a
 shape this plugin does not accept keeps the marker. A marker that cannot be removed
-is a warning on stderr, never a failed `down`. A marker that outlives its round (a lead that never ran `down`) holds that
+is a warning, never a failed `down`. Every warning goes to stderr and, because the launcher forwards stderr
+only on a failure, also into the command's JSON result as `warnings`. A marker that outlives its round (a lead that never ran `down`) holds that
 terminal once, at most, when the gate itself fails.
 
 ## Standup Question Round

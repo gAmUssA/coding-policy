@@ -1837,8 +1837,15 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
         return 2
     home = env.get("REX_TEAM_HOME") or str(Path.home() / ".rex-team")
     # Worker checkouts live under ~/.worktrees/ (rules/agent-team-operation.md Workers).
+    warnings = []
+
+    def warn(message):
+        # The launcher forwards stderr only on a failure, so a warning on a success also rides in the result.
+        warnings.append(message)
+        print(message, file=stderr)
+
     team = Team(rex or Rex(binary=args.rex), Store(home), str(Path(env.get("HOME") or Path.home()) / ".worktrees"), now=now,
-                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), warn=lambda message: print(message, file=stderr), **({"nonce": nonce} if nonce else {}))
+                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), warn=warn, **({"nonce": nonce} if nonce else {}))
     try:
         if args.command == "up":
             result = team.up(args.task, args.repo)
@@ -1907,5 +1914,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
     except Exception as exc:  # noqa: BLE001 — outer-boundary-process-contract
         envelope(stderr, "internal_error", "team failed unexpectedly ({}) — rerun the same command; if it repeats, report it with the command".format(type(exc).__name__))
         return 1
+    if warnings:
+        result = {**result, "warnings": warnings}
     stdout.write(json.dumps(result) + "\n")
     return 0
