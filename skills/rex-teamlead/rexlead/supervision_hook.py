@@ -28,10 +28,11 @@ from pathlib import Path
 
 import hashlib
 
-from .team import Team, parse_time
+from .team import SCHEMA_VERSION, Team, parse_time
 
-#: The only record version this gate reads; an older record has no `lead_session`, a newer one is the owner's to read.
-SUPPORTED_VERSION = 7
+#: The oldest record version this gate reads: an older record has no `lead_session`. Every later version
+#: keeps the fields the gate reads; a version this plugin does not know is the owner's to read.
+FIRST_VERSION = 7
 
 
 def _bare(session):
@@ -86,9 +87,10 @@ def evaluate(env, stderr):
     for path in sorted(home.glob("*.json")):
         try:
             record = json.loads(path.read_text())
-            if not isinstance(record, dict) or record.get("schema_version") != SUPPORTED_VERSION:
+            version = record.get("schema_version") if isinstance(record, dict) else None
+            if type(version) is not int or not FIRST_VERSION <= version <= SCHEMA_VERSION:
                 # A non-owner reader treats any other version as no usable prior state and never migrates it.
-                if isinstance(record, dict) and isinstance(record.get("schema_version"), int) and record["schema_version"] > SUPPORTED_VERSION:
+                if type(version) is int and version > SCHEMA_VERSION:
                     print("rex-team-stop: {} was written by a newer plugin — update coding-policy to gate it".format(path.name), file=stderr)
                 continue
             if _bare(record.get("lead_session")) != lead:
