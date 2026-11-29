@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 1.15.2 — 2026-11-29
+
+### Fixed
+
+- **`rex-teamlead` marker release migrates the older records it reads**. `down` read other tasks' records of an older schema without migrating them, against the owner-migrates policy. It now loads a record of any older version through the owner's migration before deciding, with the other task's lock only tried (`Store.locked(wait=False)`): a busy lock keeps the marker with a warning and leaves the record alone, which keeps two concurrent `down` calls from deadlocking. See [ADR 0035](docs/adr/0035-rex-marker-release-migrates-by-try-lock.md), which supersedes ADR 0031. Closes #120.
+
 ## 1.15.1 — 2026-11-29
 
 ### Fixed
