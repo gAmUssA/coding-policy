@@ -6,19 +6,34 @@ only writer and the only reader. One record per task at
 whole and atomically through a temporary file and `os.replace`. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
-## Record, `schema_version` 3
+## Record, `schema_version` 4
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `3` |
+| `schema_version` | integer | `4` |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
 | `workers` | object | Role name → worker, below |
+| `diagnoses` | array | Required at `schema_version` 4, empty by default; each entry is a diagnosis, below. Added in `schema_version` 4 |
+
+Diagnosis, one per recorded `diagnose`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `judge` | string | The judge role that ruled |
+| `nonce` | string | The judge dispatch's nonce; one dispatch records once |
+| `remedy` | string | `continue`, `restructure` or `stop` |
+| `bound` | integer, optional | 1 to `BOUND_CEILING`; present for `continue` and `restructure`; absent, never null, for `stop` |
+| `candidate` | string | The commit the judge reviewed |
+| `report` | string | The judge's report path |
+| `report_sha256` | string | SHA-256 of that report when recorded; `assign --fix` refuses with `diagnosis_unverified` once the file is missing or differs |
+| `assessment` | string | The investigator report the judge cited |
+| `recorded_at` | string | ISO-8601 with a UTC offset (`+00:00`), as `sent_at` |
 
 Worker:
 
@@ -43,7 +58,7 @@ offset. The record's `task` must equal the task it is stored under. A worker's p
 toward `wait` only when its `updated_at` is at or after the current
 dispatch's `sent_at`.
 
-Files under `$REX_TEAM_HOME/<task>/reports/`: `<role>-<n>.md` (a dispatch's
+Files under `$REX_TEAM_HOME/<task>/reports/`: `<role>-<n>-<last 8 of nonce>.md` (a dispatch's
 report) and `review-<base7>..<candidate7>.diff` (the package `package` writes;
 rebuilt identically, never overwritten with different content). `team.py`
 owns the package schema, `schema_version: 1` on its second line, then `BASE:`, `HEAD:`,
@@ -76,9 +91,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- `2` adds the optional worker `check`, an additive change.
-- `3` adds the optional dispatch `head` and `fix`, an additive change. A version-1 or 2 record is stamped `3` by the owner on read and rewritten; its dispatches keep no `head`. A `head` on a dispatch of a record below version 3 was written by no plugin and is refused with `state_corrupt`.
-- A `schema_version` 1 record is upgraded by the owner on read: each worker gets `check: null`, it is stamped with the current version, and it is rewritten before the command continues. A version-1 worker carrying `check` was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `4`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list; each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4) was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.
@@ -109,3 +124,18 @@ a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
 `FIX_ALLOWANCE` were sent; `status`
 shows `fix_rounds` and `fix_allowance`. An `assign` whose paste Rex refused removes its dispatch again, so an unsent round is never counted. One whose paste or Enter got no answer, or whose Enter was refused, keeps its dispatch, counts it and answers `delivery_unconfirmed`; the lead stops for the operator, and a resend after an empty prompt counts again. `down` of a writer forgets its
 dispatches, so the lead never downs the developer mid-loop.
+
+## Diagnoses
+
+`diagnose` records the judge's ruling (a repeated call returns the recorded one with `replayed: true`) on an exhausted loop, only when the
+writer's `fix_rounds` equal its allowance (`FIX_ALLOWANCE` plus every recorded
+`bound`). It binds the ruling to the candidate (`reviewed:`), to the
+investigator report the judge cites (`assessment:`, which must be the current
+delivered report of a `spec-investigator` role assigned after the developer's
+latest attempt) and to the judge dispatch's `nonce`, so one report records once.
+
+The ladder is `continue`, `restructure`, `stop`. A remedy never moves to an
+earlier rung. The same rung repeats once, with a `progress:` line, and then is
+spent. `stop` is terminal: `assign --fix` answers `fix_stopped` and no later
+diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
+`BOUND_CEILING`; a value outside it is refused, never clamped.

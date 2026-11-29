@@ -28,14 +28,15 @@ skills/rex-teamlead/state-schema.md
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `tab_label` | Creates or reuses the task's Rex session and state record |
 | `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `tab_label` | Creates or adopts a worktree, opens the worker's tab |
-| `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent |
+| `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
 | `check` | `--task`, `--role`, `--candidate`, one or more `--run`, optional `--timeout` | `candidate`, `verdict`, `runs[]`: `command`, `exit`, `verdict`, `reason`, `seconds`; `tab_label` | Runs each command in the writer's worktree, keeps none of its output, kills what is left in its process group (a process that left the group with `setsid` survives), records the check; exit 1 `check_mismatch`, `check_unsupported` or `check_dirty` before any run; exit 1 `check_interrupted` if interrupted, including during a run |
 | `verdict` | `--task`, `--role`, `--candidate` | `reviewed`, `verdict`, `report` | None; exit 1 `review_mismatch`, `no_verdict`, `not_delivered`, or `candidate_mismatch` once the developer's branch moved |
 | `package` | `--task`, `--candidate` | `package`, `base`, `candidate` | Writes `review-<base7>..<candidate7>.diff` under the task's reports directory; exit 1 `candidate_mismatch` unless `--candidate` is the developer's branch tip, `package_conflict` if a different file holds the name |
 | `authority` | `--task` | `repo`, `viewer_login`, `owner_login`, `owner_type`, `viewer_permission`, `namespace_owner`, `authorized` | None; reads `origin` and calls `gh`; exit 1 `no_remote` or `authority_failed`, never a verdict on an unanswered check |
-| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance` | None |
+| `diagnose` | `--task`, `--role` (the judge), `--assessment` (the investigator), `--candidate` | `remedy`, `bound`, `allowance`, `diagnoses`, `report`; `replayed` when the ruling was already recorded | Appends the judge's ruling to the task record, or returns it again; exit 1 `candidate_mismatch`, `replay_mismatch`, `checkout_moved`, `fix_overrun`, `diagnosis_unverified`, `not_exhausted`, `fix_stopped`, `diagnoses_spent`, `not_dispatched`, `not_delivered`, `review_mismatch`, `no_verdict`, `assessment_mismatch`, `assessment_stale`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing`; exit 2 when `--role` is not a judge role or `--assessment` is not an investigator role |
+| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; exit 1 `worktree_remove_failed` keeps the worker for a retry |
 
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
@@ -121,9 +122,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign
 ```
 
 Steps 14 and 19 add `--fix`; a stall resend or a check or candidate correction
-never does. `fix_exhausted` ends the round: tell the operator the open
-findings and stop. Run the Step 20 closure command and finish here without proceeding to Step 21;
-the allowance has no override.
+never does.
+`fix_exhausted` — tell the operator the open findings, then run Step 20.
+`fix_stopped` — run the Step 21 closure command and finish here without proceeding to Step 22.
 A failed `assign` is routed by its error code; never run `down` for it:
 
 - `rex_failed` — Rex refused the paste; nothing was sent or counted
@@ -134,7 +135,7 @@ A failed `assign` is routed by its error code; never run `down` for it:
 - Operator reports the worker running: run Step 7
 - Operator reports the brief visible and unsubmitted: they press Enter, then run Step 7
 - Operator reports the prompt empty or cleared: run this step again, and that round counts again
-- `fix_exhausted` — handled above
+- `fix_exhausted` and `fix_stopped` — handled above
 Steps 12 and 17 handle a failed `assign` the same way.
 Otherwise proceed immediately to Step 7.
 
@@ -200,12 +201,12 @@ developer as a correction without the operator's instruction:
 - Stop for the operator's decision
 - If the operator requests a supported checkout or candidate, send the developer a correction brief through Step 6
 - If the operator supplies a supported checkout of the same candidate, proceed immediately to Step 9
-- If the operator ends the round, run the Step 20 closure command and finish here without proceeding to Step 21
+- If the operator ends the round, run the Step 21 closure command and finish here without proceeding to Step 22
 
 `check_interrupted` means no verdict was reached. Stop and report its `message`
 to the operator. If the operator requests a rerun, proceed immediately to
-Step 9. If the operator ends the round, run the Step 20 closure command and
-finish here without proceeding to Step 21.
+Step 9. If the operator ends the round, run the Step 21 closure command and
+finish here without proceeding to Step 22.
 
 Route on `verdict`:
 
@@ -216,7 +217,7 @@ Route on `verdict`:
 - Stop for the operator's decision
 - If the operator authorizes another correction, send the developer a correction brief through Step 6
 - If the operator requests a rerun, proceed immediately to Step 9
-- If the operator ends the round, run the Step 20 closure command and finish here without proceeding to Step 21
+- If the operator ends the round, run the Step 21 closure command and finish here without proceeding to Step 22
 - `invalid` — the check itself is broken, never a code defect for the fix loop
 - Tell the operator each invalid command and its `reason`
 - Stop until the operator reports the environment repaired
@@ -288,8 +289,10 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - `verdict: changes-requested` — run `down --task <task> --role <review-role>`
 - Brief the developer with the findings verbatim through Step 6 with `--fix`
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 8
-- Stop when `assign --fix` answers `fix_exhausted`
-- Bring the remaining findings to the operator
+- When `assign --fix` answers `fix_exhausted`, run Step 20
+- When it answers `fix_stopped`, tell the operator the remaining findings
+- Then run the Step 21 closure command
+- Then finish here without proceeding to Step 22
 
 The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
 
@@ -366,7 +369,7 @@ tip.
 
 The tester's classification of each finding binds as in Step 14:
 
-- `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 20
+- `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 21
 - `verdict: fail` — run `down --task <task> --role <test-role>`
 - Brief the developer with the findings verbatim through Step 6 with `--fix`
 - Confirm, check, review and test the new candidate from Step 8
@@ -374,7 +377,29 @@ The tester's classification of each finding binds as in Step 14:
 - A `pass` listing a `blocking` finding is routed as `fail`
 - A `fail` listing no `blocking` finding is routed as `pass`
 
-## Step 20 — Close the Round
+## Step 20 — Diagnose an Exhausted Loop
+
+Runs only when `assign --fix` answered `fix_exhausted` with blocking work
+remaining. Read the sequence, then run it end to end:
+
+```text
+skills/rex-teamlead/references/exhaustion.md
+```
+
+Its last command records the judge's ruling:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>
+```
+
+- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`
+- For `continue` or `restructure`, never close the round
+- `remedy: stop` — tell the operator the remaining blocking findings
+- For `stop` only, run the Step 21 closure command
+- For `stop` only, finish here without proceeding to Step 22
+- Any error — route it by the error table in the reference
+
+## Step 21 — Close the Round
 
 Close the worker tabs. Reviewer checkouts are removed; the developer's
 worktree stays for the release:
@@ -383,9 +408,9 @@ worktree stays for the release:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down --task <task>
 ```
 
-Proceed immediately to Step 21.
+Proceed immediately to Step 22.
 
-## Step 21 — Release the Branch
+## Step 22 — Release the Branch
 
 Ship `team/<task>-dev` from the developer's worktree through the release
 skill, whose cleanup removes that worktree and branch:
