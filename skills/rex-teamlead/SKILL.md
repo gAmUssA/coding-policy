@@ -40,7 +40,7 @@ skills/rex-teamlead/state-schema.md
 | `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
 | `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 1 `note_unreadable`, exit 2 for an empty or over-long note |
 | `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
-| `standup` | `--task` | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table) | None; reads Rex's live status per worker |
+| `standup` | `--task`, optional `--ask`, `--timeout` (1 to 3600; one budget for the whole round; a worker with an open `delivery_unconfirmed` obligation is never asked) | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table); with `--ask` each worker adds `ask` (`answered`, `no_answer`, `unparseable`, `refused`, `unconfirmed`, `rex_failed`, `blocked`, `error` or `not_asked`; `error` names the Rex diagnostic) and `answer` (`done`, `plan`, `blocked`, `report`) | Reads Rex's live status per worker; with `--ask` also pastes the question into each ready worker's tab, the worker writes its answer file under `reports/`, and an unconfirmed paste or a blocked or errored turn opens an obligation (no dispatch, no other record change) |
 | `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
@@ -54,6 +54,10 @@ Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
 
 The operator asking where everyone stands mid-round: run `standup`, which prints a
 table from the record and Rex's live status, and relay the table without commentary.
+The operator asking each worker to speak for itself: run `standup --ask`, which sends the
+four-line question (DONE, PLAN, BLOCKED, REPORT) to every ready worker and relay the
+answers without commentary. A busy worker is answered from the record and never interrupted.
+An `unconfirmed` row means the question may sit unsubmitted in that tab: tell the operator to look at it, and never assign to that worker until they say the prompt is empty.
 
 `attention` lists a blocked, errored or stalled worker, an exhausted allowance,
 an unconfirmed delivery and a `stop` ruling; every other refusal is in the
@@ -101,6 +105,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - `resume` returns a hint, never the round's state: rebuild the state from `status` and `ledger`
 - `memory_unverified` or `no_stow` — carry on from `status` and `ledger` alone
 - Every obligation is a last-seen snapshot: check it against `status` before you present it
+- `standup --ask` opens a `delivery_unconfirmed` obligation for a question it cannot confirm, and a `blocked` or `error` obligation for a worker whose question turn ended so
 - A `blocked`, `error` or `stall` obligation whose worker `status` now shows working or delivered is recovered: `resolve` it, quoting that `status`
 - A `stopped` or `delivery_unconfirmed` obligation stands until the operator answers: present it
 - A `fix_exhausted` obligation stays open until `diagnose` records a ruling, which resolves it

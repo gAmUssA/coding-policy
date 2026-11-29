@@ -20,6 +20,7 @@ import io
 import itertools
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -31,6 +32,7 @@ import time
 import unittest
 from unittest import mock
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from rexlead import team as teammod
@@ -111,6 +113,9 @@ class FakeRex:
         self.close_stream = close_stream
         self.live = list(live)
         self.launched, self.writes, self.closed = [], [], []
+        self.responders = {}
+        self.wait_spy: "Callable[..., Any] | None" = None
+        self.fail_events = False
         self.next_block = 1
 
     def runner(self, argv):
@@ -159,6 +164,8 @@ class FakeRex:
         if verb == "api":
             payload = json.loads(argv[4])
             self.writes.append(("paste", payload["block_id"], payload["event"]["payload"]["text"]))
+            if payload["block_id"] in self.responders:
+                self.responders[payload["block_id"]](payload["event"]["payload"]["text"])
             return Done(0, "{}")
         if verb == "send-key":
             self.writes.append(("keys", argv[5], argv[6:]))
@@ -170,11 +177,17 @@ class FakeRex:
         raise AssertionError("unexpected rex call: {}".format(argv))
 
     def events(self, argv):
+        if self.fail_events:
+            raise OSError(2, "No such file or directory")
         lines, self.queued = self.queued, []
         return Stream(lines, self.close_stream)
 
     def client(self):
-        return Rex(binary="rex", runner=self.runner, events=self.events)
+        rex = Rex(binary="rex", runner=self.runner, events=self.events)
+        if self.wait_spy is not None:
+            real, spy = rex.wait_status, self.wait_spy
+            setattr(rex, "wait_status", lambda session, block, accept, timeout_sec: spy(real, session, block, accept, timeout_sec))
+        return rex
 
 
 def git(*args, cwd):
@@ -1618,6 +1631,264 @@ class TransitionCoverageTest(Fixture):
         self.assertEqual(self.cli(fake, "down", "--task", "t1")[2]["error"]["code"], "retro_required")
         path.unlink()
         self.assertEqual(self.cli(fake, "down", "--task", "t1")[2]["error"]["code"], "retro_required")
+
+
+class StandupAskTest(Fixture):
+    """`standup --ask`: ready workers answer the four-line question; the rest are drawn from the record."""
+
+    ANSWER = "DONE: wrote the parser\nPLAN: add tests\nBLOCKED: none\nREPORT: none\n"
+
+    def answering(self, fake, block, body=ANSWER, nonce_line=True, state="done"):
+        """The worker at `block` writes its answer file as soon as the question is pasted, then finishes its turn."""
+        def respond(text):
+            match = re.search(r"^    (/\S+)$", text, re.M)
+            found = re.search(r"task-nonce: (\S+)", text)
+            assert match and found, "the question names its answer file and nonce"
+            nonce = found.group(1)
+            Path(match.group(1)).write_text(("task-nonce: {}\n".format(nonce) if nonce_line else "") + body)
+            fake.queued = [event(block, status(state))]
+        fake.responders[block] = respond
+
+    def ask(self, fake, *extra):
+        return self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "5", *extra)
+
+    def test_a_ready_worker_answers_and_the_table_shows_its_four_lines(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block)
+        code, out, _ = self.ask(fake)
+        row = out["workers"][0]
+        self.assertEqual((code, row["ask"]), (0, "answered"))
+        self.assertEqual(row["answer"], {"done": "wrote the parser", "plan": "add tests", "blocked": "none", "report": "none"})
+        self.assertIn("dev (claude) [answered]: DONE: wrote the parser | PLAN: add tests | BLOCKED: none | REPORT: none", out["markdown"])
+
+    def test_the_question_names_the_labels_and_a_nonce_bound_file(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block)
+        self.ask(fake)
+        text = fake.writes[0][2]
+        for label in ("DONE:", "PLAN:", "BLOCKED:", "REPORT:"):
+            self.assertIn(label, text)
+        self.assertRegex(text, r"standup-dev-[0-9a-f]{8}\.md")
+        self.assertRegex(text, r"task-nonce: [0-9a-f]{16}")
+        self.assertEqual(fake.writes[1], ("keys", block, ["enter"]))
+
+    def test_a_busy_worker_is_not_interrupted_and_is_answered_from_the_record(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+        fake.statuses[block] = status("working")
+        writes = len(fake.writes)
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual(len(fake.writes), writes)
+        self.assertEqual(row["ask"], "not_asked")
+        self.assertEqual(row["answer"]["done"], "1 assignment(s); last report not delivered")
+        self.assertEqual((row["answer"]["plan"], row["answer"]["blocked"]), (None, "none"))
+
+    def test_an_unanswered_question_is_reported_not_failed(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        code, out, _ = self.ask(fake)
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "no_answer"))
+        self.assertEqual(out["workers"][0]["answer"]["done"], "0 assignment(s); none sent")
+
+    def test_an_answer_without_this_questions_nonce_does_not_count(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block, nonce_line=False)
+        self.assertEqual(self.ask(fake)[1]["workers"][0]["ask"], "no_answer")
+
+    def test_an_answer_with_none_of_the_labels_is_unparseable(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block, body="all good here\n")
+        self.assertEqual(self.ask(fake)[1]["workers"][0]["ask"], "unparseable")
+
+    def test_a_refused_paste_is_reported_per_worker_and_opens_nothing(self):
+        fake = FakeRex(fail_paste=True)
+        self.spawned(fake)
+        code, out, _ = self.ask(fake)
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "refused"))
+        self.assertTrue(out["workers"][0]["error"])
+        self.assertEqual(self.state()["attention"], [])
+
+    def test_the_question_asks_for_the_nonce_line_then_four_labels_and_nothing_else(self):
+        fake = FakeRex()
+        self.answering(fake, self.spawned(fake)["block"])
+        self.ask(fake)
+        text = fake.writes[0][2]
+        self.assertNotIn("## BLOCKED", text)
+        self.assertNotIn("complete report", text)
+        self.assertRegex(text, r"First line of the file, exactly:\n\n    task-nonce: [0-9a-f]{16}\n")
+        self.assertIn("exactly four\nlines", text)
+
+    def test_a_worker_with_an_unconfirmed_delivery_open_is_never_pasted_over(self):
+        fake = FakeRex(fail_paste="timeout")
+        self.spawned(fake)
+        self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))[2]["error"]["code"], "delivery_unconfirmed")
+        fake.fail_paste = False
+        pastes = len(fake.writes)
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual(row["ask"], "not_asked")
+        self.assertIn("unconfirmed delivery is open", row["error"])
+        self.assertEqual(len(fake.writes), pastes)
+        self.assertEqual(row["answer"]["done"], "1 assignment(s); last report not delivered")
+
+    def test_a_silent_worker_row_shows_the_state_observed_after_the_wait(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+
+        def spy(real, session, blk, accept, timeout_sec):
+            fake.statuses[block] = status("working")
+            raise Timeout("silent")
+
+        fake.wait_spy = spy
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual((row["ask"], row["state"]), ("no_answer", "working"))
+
+    def test_a_paste_nobody_answered_is_unconfirmed_and_opens_an_obligation(self):
+        fake = FakeRex(fail_paste="timeout")
+        self.spawned(fake)
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual(row["ask"], "unconfirmed")
+        self.assertIn("did not answer the paste", row["error"])
+        entries = self.state()["attention"]
+        self.assertEqual([(e["kind"], e["role"]) for e in entries], [("delivery_unconfirmed", "dev")])
+        self.assertIn("unsubmitted standup question", entries[0]["detail"])
+
+    def test_enter_failing_after_a_paste_is_unconfirmed_whether_refused_or_silent(self):
+        for fail_keys, reason in ((True, "was refused"), ("timeout", "got no answer")):
+            with self.subTest(fail_keys=fail_keys):
+                self.setUp()
+                fake = FakeRex(fail_keys=fail_keys)
+                self.spawned(fake)
+                row = self.ask(fake)[1]["workers"][0]
+                self.assertEqual(row["ask"], "unconfirmed")
+                self.assertIn(reason, row["error"])
+                self.assertEqual([e["kind"] for e in self.state()["attention"]], ["delivery_unconfirmed"])
+
+    def test_the_waits_share_one_budget_instead_of_adding_up(self):
+        fake = FakeRex()
+        self.spawned(fake, "dev")
+        self.spawned(fake, "review")
+        calls = []
+
+        def spy(real, session, block, accept, timeout_sec):
+            calls.append(timeout_sec)
+            self.offset += dt.timedelta(seconds=timeout_sec)  # a silent worker uses the whole of what it was given
+            raise Timeout("silent")
+
+        fake.wait_spy = spy
+        out = self.ask(fake)[1]
+        self.assertEqual(calls, [5, 0])
+        self.assertEqual([r["ask"] for r in out["workers"]], ["no_answer", "no_answer"])
+
+    def test_a_timeout_below_one_second_is_a_usage_error(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        code, _, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "0")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+        self.assertEqual(fake.writes, [])
+
+    def test_a_rex_failure_while_waiting_is_named_not_called_silence(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block)
+        fake.fail_events = True
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual(row["ask"], "rex_failed")
+        self.assertIn("could not start", row["error"])
+
+    def test_an_answer_delivered_before_the_turn_ended_blocked_or_in_error_still_opens_the_obligation(self):
+        for state in ("blocked", "error"):
+            with self.subTest(state=state):
+                self.setUp()
+                fake = FakeRex()
+                block = self.spawned(fake)["block"]
+                self.answering(fake, block, state=state)
+                row = self.ask(fake)[1]["workers"][0]
+                self.assertEqual((row["ask"], row["state"]), ("answered", state))
+                self.assertEqual(row["answer"]["done"], "wrote the parser")
+                self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [(state, "dev")])
+
+    def test_a_timeout_that_is_not_a_finite_number_in_range_is_refused_before_any_question(self):
+        for value in ("nan", "inf", "-inf", "0", "0.5", "3601", "1e308"):
+            with self.subTest(value=value):
+                self.setUp()
+                fake = FakeRex()
+                self.spawned(fake)
+                code, _, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout=" + value)
+                self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+                self.assertIn("from 1 to 3600", err["error"]["message"])
+                self.assertEqual(fake.writes, [])
+
+    def test_the_counts_returned_include_the_obligations_this_command_opened(self):
+        fake = FakeRex(fail_keys=True)
+        self.spawned(fake)
+        out = self.ask(fake)[1]
+        self.assertEqual((out["open_attention"], out["workers"][0]["open_attention"]), (1, 1))
+        last = [line for line in out["markdown"].splitlines() if line.startswith("| dev")][0]
+        self.assertTrue(last.rstrip(" |").endswith("| 1"), last)
+
+    def test_the_counts_include_a_blocked_turn_the_command_saw(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block, state="blocked")
+        out = self.ask(fake)[1]
+        self.assertEqual((out["open_attention"], out["workers"][0]["open_attention"]), (1, 1))
+
+    def test_a_worker_that_became_busy_since_the_rows_were_built_is_not_asked(self):
+        fake = FakeRex()
+        dev = self.spawned(fake, "dev")["block"]
+        review = self.spawned(fake, "review")["block"]
+        self.answering(fake, dev)
+        inner = fake.responders[dev]
+
+        def respond(text):
+            inner(text)
+            fake.statuses[review] = status("working")  # the lead assigned it while the question went to dev
+
+        fake.responders[dev] = respond
+        rows = {r["role"]: (r["ask"], r["state"]) for r in self.ask(fake)[1]["workers"]}
+        self.assertEqual(rows, {"dev": ("answered", "done"), "review": ("not_asked", "working")})
+        self.assertEqual([w[1] for w in fake.writes if w[0] == "paste"], [dev])
+
+    def test_a_question_that_ends_blocked_is_named_and_opens_an_obligation(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+
+        def respond(text):
+            fake.queued = [event(block, status("blocked", kind="permission"))]
+
+        fake.responders[block] = respond
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual((row["ask"], row["state"]), ("blocked", "blocked"))
+        self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [("blocked", "dev")])
+
+    def test_asking_records_no_assignment_and_changes_no_state_when_all_goes_well(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block)
+        before = self.state()
+        self.ask(fake)
+        self.assertEqual(self.state(), before)
+
+    def test_one_answer_covers_each_worker_separately(self):
+        fake = FakeRex()
+        dev = self.spawned(fake, "dev")["block"]
+        review = self.spawned(fake, "review")["block"]
+        self.answering(fake, dev)
+        fake.statuses[review] = status("working")
+        rows = {r["role"]: r["ask"] for r in self.ask(fake)[1]["workers"]}
+        self.assertEqual(rows, {"dev": "answered", "review": "not_asked"})
+
+    def test_standup_without_ask_is_unchanged(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        out = self.cli(fake, "standup", "--task", "t1")[1]
+        self.assertNotIn("answer", out["workers"][0])
+        self.assertEqual(fake.writes, [])
 
 
 class RetroCadenceTest(Fixture):
