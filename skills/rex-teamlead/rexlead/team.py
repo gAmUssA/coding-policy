@@ -78,6 +78,8 @@ LEAD_MARKER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 LEAD_MARKER_VERSION = 1
 STOW_ID = re.compile(r"s[0-9]+")
 RETRO_ID = re.compile(r"r[0-9]+")
+#: Seconds after the last retrospective before the next one is due while work exists.
+RETRO_INTERVAL_SEC = 86400
 #: The format of a retrospective file, its first line `schema_version: <n>`; a reader accepts exactly this one.
 RETRO_SCHEMA_VERSION = 1
 #: What a retrospective's digest counted when it was written; each is a non-negative integer.
@@ -1321,6 +1323,21 @@ class Team:
             raise TeamError("memory_unverified", "the stowed note {} is missing or changed since it was stowed — treat nothing in it as known and rebuild the handoff from `team status` and `team ledger`".format(entry["id"]))
         return {"task": task, "id": entry["id"], "stowed_at": entry["at"], "note": data.decode("utf-8", errors="replace"), "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "hint": True}
 
+    def _retro_due(self, record):
+        """Whether a retrospective is due now: advisory, never a gate (team-operation Retrospectives, cadence).
+
+        Work with no retrospective yet is due at once; a team with no assignment has only its baseline to set."""
+        assigned = any(worker["dispatches"] for worker in record["workers"].values())
+        last = max(filter(None, (parse_time(entry["at"]) for entry in record["retros"])), default=None)
+        if not assigned:
+            return {"due": False, "reason": "no assignment yet: the first one sets the baseline", "last_at": last.isoformat() if last else None}
+        if last is None:
+            return {"due": True, "reason": "work exists and no retrospective has been saved", "last_at": None}
+        age = (self.now() - last).total_seconds()
+        if age >= RETRO_INTERVAL_SEC:
+            return {"due": True, "reason": "the last retrospective is {} hours old (interval {})".format(int(age // 3600), RETRO_INTERVAL_SEC // 3600), "last_at": last.isoformat()}
+        return {"due": False, "reason": "the last retrospective is {} hours old (interval {})".format(int(age // 3600), RETRO_INTERVAL_SEC // 3600), "last_at": last.isoformat()}
+
     def standup(self, task):
         """Where every worker stands, from the record and Rex's live status: one row each and a table to present."""
         record = self.store.load(task)
@@ -1337,7 +1354,11 @@ class Team:
         widths = [max(len(h), *(len(c[i]) for c in cells)) if cells else len(h) for i, h in enumerate(header)]
         line = lambda values: "| " + " | ".join(v.ljust(widths[i]) for i, v in enumerate(values)) + " |"
         table = [line(header), "| " + " | ".join("-" * w for w in widths) + " |"] + [line(c) for c in cells]
-        return {"task": task, "base": record["base"], "workers": rows, "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "markdown": "\n".join(table)}
+        retro = self._retro_due(record)
+        table.append("")
+        table.append("retrospective: {} — {}".format("due" if retro["due"] else "not due", retro["reason"]))
+        return {"task": task, "base": record["base"], "workers": rows, "retro": retro,
+                "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "markdown": "\n".join(table)}
 
     @serialized
     def retro(self, task, note):
@@ -1424,7 +1445,7 @@ class Team:
         following = len(diagnoses) + 1
         while "judge-{}".format(following) in record["workers"] or "spec-investigator-{}".format(following) in record["workers"]:
             following += 1
-        return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses,
+        return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses, "retro": self._retro_due(record),
                 "next_diagnosis": {"investigator": "spec-investigator-{}".format(following), "judge": "judge-{}".format(following)}}
 
     @serialized

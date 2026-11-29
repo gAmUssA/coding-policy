@@ -40,11 +40,11 @@ skills/rex-teamlead/state-schema.md
 | `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
 | `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 1 `note_unreadable`, exit 2 for an empty or over-long note |
 | `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
-| `standup` | `--task` | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `open_attention`, `markdown` (a fixed-width table) | None; reads Rex's live status per worker |
+| `standup` | `--task` | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table) | None; reads Rex's live status per worker |
 | `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
-| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `next_diagnosis`: the `investigator` and `judge` role names to use | None |
+| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry |
 
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
@@ -106,6 +106,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - A `fix_exhausted` obligation stays open until `diagnose` records a ruling, which resolves it
 - Mark an obligation `unverified` when `status` cannot show its worker
 - Present each standing obligation to the operator before any other action
+- `status` reports `retro.due: true` when work exists and the last retrospective is a day old or absent: run Step 21 before the next dispatch, and again whenever `standup` or `status` says due between waits; it never blocks a command
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
 
 A Stop hook (`hooks/rex-team-stop.sh`) holds the lead whose terminal ran `up`:
