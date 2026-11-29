@@ -635,6 +635,15 @@ class AuthorityTest(Fixture):
         self.assertEqual(err["error"]["code"], "authority_failed")
         self.assertIn("gh auth login", err["error"]["message"])
 
+    def test_equal_empty_or_malformed_logins_are_never_ownership(self):
+        for login in ("", " ", "a/b", None, 7):
+            self.setUp()
+            answers = self.answers()
+            answers["api --hostname github.com user"] = [0, json.dumps({"login": login}), ""]
+            answers["api --hostname github.com repos/gAmUssA/coding-policy"] = [0, json.dumps({"owner": {"login": login, "type": "User"}}), ""]
+            code, out, err = self.verdict(answers)
+            self.assertEqual((code, out, err["error"]["code"]), (1, {}, "authority_failed"), login)
+
     def test_a_gh_that_is_not_executable_is_authority_failed_with_its_own_advice(self):
         self.gh(self.answers())
         plain = Path(self.tmp.name) / "plain-gh"

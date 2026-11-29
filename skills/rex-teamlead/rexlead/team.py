@@ -417,6 +417,10 @@ def check_name(value, what):
 GITHUB_REMOTE = re.compile(r"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://(?:[^/@\s]+@)?github\.com(?::[0-9]+)?/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?")
 
 
+#: A GitHub login as the API reports it: non-empty, no whitespace or path characters (bots end in `[bot]`).
+LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\[\]-]*")
+
+
 def github_slug(url):
     """`owner/repo` of a github.com remote URL, or None for any other host or shape."""
     match = GITHUB_REMOTE.fullmatch(url.strip())
@@ -792,8 +796,8 @@ class Team:
         owner = info.get("owner") if isinstance(info, dict) else None
         owner = owner if isinstance(owner, dict) else {}
         owner_login = owner.get("login")
-        if not isinstance(viewer_login, str) or not isinstance(owner_login, str):
-            raise TeamError("authority_failed", "`gh api` payloads lack a login — no verdict; run `gh api repos/{}` by hand and inspect it".format(slug))
+        if not (isinstance(viewer_login, str) and LOGIN.fullmatch(viewer_login) and isinstance(owner_login, str) and LOGIN.fullmatch(owner_login)):
+            raise TeamError("authority_failed", "`gh api` payloads lack a valid login — no verdict; run `gh api user` and `gh api repos/{}` by hand and inspect them".format(slug))
         owner_type = owner.get("type") if isinstance(owner.get("type"), str) else "unknown"
         perms = info["permissions"] if isinstance(info.get("permissions"), dict) else {}
         permission = next((name for name, key in (("admin", "admin"), ("maintain", "maintain"), ("write", "push"), ("triage", "triage"), ("read", "pull")) if perms.get(key)), "none")
