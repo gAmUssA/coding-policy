@@ -1528,7 +1528,7 @@ class RetroCadenceTest(Fixture):
             fake.statuses[block] = status("working")
         return fake
 
-    def retro_at(self, when, text="schema_version: 1\n\n# Retrospective\n"):
+    def retro_at(self, when, text: "str | None" = "schema_version: 1\n\n# Retrospective\n"):
         """A saved retrospective whose file exists and hashes to its record, unless `text` is None (file never written)."""
         record = self.state()
         number = len(record["retros"]) + 1
