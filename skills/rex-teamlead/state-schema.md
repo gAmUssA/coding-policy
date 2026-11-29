@@ -19,7 +19,19 @@ writer writes every field on every save.
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
 | `workers` | object | Role name → worker, below |
-| `diagnoses` | array | Each recorded `diagnose`: `{judge, nonce, remedy, bound, candidate, assessment, recorded_at}`; `bound` is absent for `stop`. Added in `schema_version` 4 |
+| `diagnoses` | array | Required at `schema_version` 4, empty by default; each entry is a diagnosis, below. Added in `schema_version` 4 |
+
+Diagnosis, one per recorded `diagnose`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `judge` | string | The judge role that ruled |
+| `nonce` | string | The judge dispatch's nonce; one dispatch records once |
+| `remedy` | string | `continue`, `restructure` or `stop` |
+| `bound` | integer, optional | 1 to `BOUND_CEILING`; present for `continue` and `restructure`, absent for `stop` |
+| `candidate` | string | The commit the judge reviewed |
+| `assessment` | string | The investigator report the judge cited |
+| `recorded_at` | string | ISO-8601 with a UTC offset (`+00:00`), as `sent_at` |
 
 Worker:
 
@@ -77,10 +89,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- `2` adds the optional worker `check`, an additive change.
-- `4` adds the `diagnoses` list, an additive change; a version-1, 2 or 3 record is stamped `4` with `diagnoses: []` on read, and `diagnoses` on a record below 4 is refused with `state_corrupt`.
-- `3` adds the optional dispatch `head` and `fix`, an additive change. A version-1 or 2 record is stamped `3` by the owner on read and rewritten; its dispatches keep no `head`. A `head` on a dispatch of a record below version 3 was written by no plugin and is refused with `state_corrupt`.
-- A `schema_version` 1 record is upgraded by the owner on read: each worker gets `check: null`, it is stamped with the current version, and it is rewritten before the command continues. A version-1 worker carrying `check` was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `4`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list; each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4) was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.

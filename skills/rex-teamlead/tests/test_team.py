@@ -908,7 +908,7 @@ class DiagnoseTest(Fixture):
         git("add", "-A", cwd=judge)
         git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "moved", cwd=judge)
         code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
-        self.assertEqual((code, err["error"]["code"]), (1, "review_mismatch"))
+        self.assertEqual((code, err["error"]["code"]), (1, "checkout_moved"))
 
     def test_a_non_ascii_digit_bound_is_refused_not_a_crash(self):
         self.exhaust()

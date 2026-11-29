@@ -657,7 +657,7 @@ class Team:
         for name, held in ((role, worker), (assessment_role, investigator)):
             # The recorded checkout is a hint; the live one must still be the candidate.
             if not detached_at(Path(record["repo"]), held["worktree"], candidate):
-                raise TeamError("review_mismatch", "{}'s checkout at {} is no longer a detached checkout of the candidate {} — spawn a fresh {} with `--ref {}`".format(name, held["worktree"], candidate, name, candidate))
+                raise TeamError("checkout_moved", "{}'s checkout at {} is no longer a detached checkout of the candidate {} — `down` the judge and the investigator, then run the diagnosis again from the investigator's spawn".format(name, held["worktree"], candidate))
         rounds = sum(1 for d in developer["dispatches"] if d.get("fix"))
         if rounds < self._allowance(record):
             raise TeamError("not_exhausted", "{} has used {} of {} fix rounds — a diagnosis follows an exhausted allowance only".format(writers[0], rounds, self._allowance(record)))

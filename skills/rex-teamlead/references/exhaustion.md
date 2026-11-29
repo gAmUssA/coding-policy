@@ -32,11 +32,12 @@ Fill `skills/rex-teamlead/templates/brief-remedy.md` with the open findings, the
 
 ## Errors
 
-- `review_mismatch` and the report names the judge or the investigator — its checkout moved: `<cmd> down --task <task> --role <that-role>`, then run the sequence again from its spawn with the next `<n>`
+- `checkout_moved` or `candidate_mismatch` — both workers are tied to a commit that is no longer the candidate
+- Run `<cmd> down --task <task> --role judge-<n>` and `<cmd> down --task <task> --role spec-investigator-<n>`
+- For `candidate_mismatch`, restart SKILL.md at Step 8; for `checkout_moved`, run the sequence again from step 1 with the same `<n>`
 - `review_mismatch`, `no_verdict`, `assessment_mismatch`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing` — send `judge-<n>` one correction brief naming the error through `assign`, `wait`, then `diagnose`
 - `not_delivered` — `wait` for the named role, then `diagnose`
 - `assessment_stale` — assign `spec-investigator-<n>` a fresh assessment through `assign` and `wait`, read it, send `judge-<n>` a correction brief citing it through `assign` and `wait`, then `diagnose`
 - `not_dispatched` — assign the role the error names through `assign` and `wait`, then `diagnose`
-- `candidate_mismatch` — the developer's branch moved: restart SKILL.md at Step 8
 - `not_exhausted` — send the developer its next fix round through SKILL.md Step 6 with `--fix`
 - `fix_stopped` or `diagnoses_spent` — SKILL.md Step 20's closing route
