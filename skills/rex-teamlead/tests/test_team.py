@@ -1733,6 +1733,76 @@ class ConcurrencyTest(Fixture):
         self.assertEqual(sorted(p.name for p in home.iterdir() if p.is_file()), ["t1.json", "t1.lock"])
 
 
+class MarkerLifecycleTest(Fixture):
+    """The lead marker is written once `up` has succeeded and removed when the last round the terminal leads is closed."""
+
+    def setUp(self):
+        super().setUp()
+        self.env["REX_SESSION"] = "session:01a2-lead"
+        self.marker = Path(self.env["REX_TEAM_HOME"]) / "leads" / "01a2-lead"
+
+    def up(self, fake, task="t1"):
+        return self.cli(fake, "up", "--task", task, "--repo", str(self.repo))
+
+    def spawn(self, fake, task, role="dev"):
+        return self.cli(fake, "spawn", "--task", task, "--role", role, "--agent", "claude")
+
+    def test_an_up_that_fails_leaves_no_marker(self):
+        fake = FakeRex()
+        self.up(fake)
+        self.marker.unlink()
+        other = Path(self.tmp.name) / "other-repo"
+        other.mkdir()
+        git("init", "-q", "-b", "main", cwd=other)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init", cwd=other)
+        code, _, err = self.cli(fake, "up", "--task", "t1", "--repo", str(other))
+        self.assertEqual((code, err["error"]["code"], self.marker.exists()), (1, "repo_mismatch", False))
+
+    def test_a_marker_that_cannot_be_written_never_fails_up(self):
+        (Path(self.env["REX_TEAM_HOME"])).mkdir(parents=True, exist_ok=True)
+        (Path(self.env["REX_TEAM_HOME"]) / "leads").write_text("a file where the directory goes")
+        code, out, _ = self.up(FakeRex())
+        self.assertEqual((code, out["reused"]), (0, False))
+
+    def test_closing_every_worker_of_the_only_round_removes_the_marker(self):
+        fake = FakeRex()
+        self.up(fake)
+        self.spawn(fake, "t1")
+        self.assertTrue(self.marker.exists())
+        self.cli(fake, "down", "--task", "t1", "--role", "dev")
+        self.assertTrue(self.marker.exists())
+        self.spawn(fake, "t1")
+        self.cli(fake, "down", "--task", "t1")
+        self.assertFalse(self.marker.exists())
+
+    def test_another_round_the_terminal_still_leads_keeps_the_marker(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        self.spawn(fake, "t2")
+        self.spawn(fake, "t1")
+        self.cli(fake, "down", "--task", "t1")
+        self.assertTrue(self.marker.exists())
+        self.cli(fake, "down", "--task", "t2")
+        self.assertFalse(self.marker.exists())
+
+    def test_a_record_that_cannot_be_read_keeps_the_marker(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        (Path(self.env["REX_TEAM_HOME"]) / "t2.json").write_text("{not json")
+        self.cli(fake, "down", "--task", "t1")
+        self.assertTrue(self.marker.exists())
+
+    def test_the_release_never_removes_another_terminals_marker(self):
+        fake = FakeRex()
+        self.up(fake)
+        theirs = self.marker.parent / "someone-else"
+        theirs.write_text("schema_version: 1\n")
+        self.cli(fake, "down", "--task", "t1")
+        self.assertEqual((self.marker.exists(), theirs.exists()), (False, True))
+
+
 class WaitTest(Fixture):
     def dispatched(self, fake):
         block = self.spawned(fake)["block"]

@@ -638,19 +638,44 @@ class Team:
         self.now = now
         self.nonce = nonce
 
-    def _mark_lead(self):
-        """Leave the empty marker the Stop gate's failure paths read: this terminal ran `up` as a lead."""
+    def _marker_path(self):
+        """Where this terminal's lead marker lives, or None outside Rex or for a session id that is not a safe file name."""
         bare = self.lead_session[len("session:"):] if self.lead_session and self.lead_session.startswith("session:") else self.lead_session
-        if bare and LEAD_MARKER.fullmatch(bare):
-            directory = self.store.home / "leads"
-            directory.mkdir(parents=True, exist_ok=True)
-            (directory / bare).write_text("schema_version: {}\n".format(LEAD_MARKER_VERSION))
+        return self.store.home / "leads" / bare if bare and LEAD_MARKER.fullmatch(bare) else None
+
+    def _mark_lead(self):
+        """Leave the versioned marker the Stop gate's failure paths read: this terminal ran `up` as a lead.
+
+        Best effort: a marker that cannot be written costs the gate its failure-path hold, never the round."""
+        path = self._marker_path()
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("schema_version: {}\n".format(LEAD_MARKER_VERSION))
+        except OSError as exc:
+            print("team: could not write the lead marker {} ({}) — the Stop gate will not hold this terminal if it fails".format(path, type(exc).__name__), file=sys.stderr)
+
+    def _release_lead(self, task):
+        """Remove this terminal's marker once no other round it leads still has workers."""
+        path = self._marker_path()
+        if path is None:
+            return
+        for other in sorted(self.store.home.glob("*.json")):
+            if other.stem == task:
+                continue
+            try:
+                record = json.loads(other.read_text())
+            except (OSError, ValueError):
+                return  # a record it cannot read might still be this terminal's round: keep the marker
+            if isinstance(record, dict) and record.get("lead_session") == self.lead_session and record.get("workers"):
+                return
+        path.unlink(missing_ok=True)
 
     @serialized
     def up(self, task, repo):
         repo = Path(repo).resolve()
         git(repo, "rev-parse", "--git-dir")
-        self._mark_lead()
         try:
             record = self.store.load(task)
         except TeamError as exc:
@@ -664,6 +689,7 @@ class Team:
                 # A replaced lead binds the round to its own terminal; the Stop gate reads this.
                 record["lead_session"] = self.lead_session
                 self.store.save(record)
+            self._mark_lead()
             return {"task": task, "session": record["session"], "base": record["base"], "reused": True, "workers": sorted(record["workers"]), **self._kept(record)}
         session, window, _ = self.rex.new_session("team-" + task, str(repo))
         shell_tab = "shell · " + repo.name
@@ -682,6 +708,7 @@ class Team:
             record = {"schema_version": SCHEMA_VERSION, "task": task, "repo": str(repo), "base": git(repo, "rev-parse", "HEAD"),
                       "session": session, "workers": {}, "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": self.lead_session, "retros": []}
         self.store.save(record)
+        self._mark_lead()
         return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **self._kept(record), **tab}
 
     def spawn(self, task, role, agent, model=None, effort=None, ref=None, read_only=False, timeout=READY_TIMEOUT_SEC):
@@ -1412,6 +1439,8 @@ class Team:
         if failed:
             raise TeamError("worktree_remove_failed", "could not remove {} — fix what git names ({}), then run `team down --task {}` again; the worker stays recorded until it succeeds".format(
                 ", ".join(f["worktree"] for f in failed), "; ".join(f["error"] for f in failed), task))
+        if role is None and not record["workers"]:
+            self._release_lead(task)
         return {"task": task, "closed": closed, "worktrees_removed": removed, "worktrees_kept": kept}
 
     def _label(self, record, role, suffix=None):

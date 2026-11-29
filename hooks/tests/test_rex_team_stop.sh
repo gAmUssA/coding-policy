@@ -25,7 +25,6 @@
 #  12. stdin unreadable (a directory), a marked lead -> silent, warning, exit 0.
 #  13. a marker that is not exactly `schema_version: 1` and a newline -> no hold.
 #  14. the exact marker -> one structured block.
-#  (case 12 label continues)                  -> one structured block, exit 0.
 #
 # Run: bash hooks/tests/test_rex_team_stop.sh
 set -uo pipefail
