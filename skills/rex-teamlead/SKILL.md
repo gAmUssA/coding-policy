@@ -36,6 +36,10 @@ skills/rex-teamlead/state-schema.md
 | `package` | `--task`, `--candidate` | `package`, `base`, `candidate` | Writes `review-<base7>..<candidate7>.diff` under the task's reports directory and records the package in the ledger; exit 1 `candidate_mismatch` unless `--candidate` is the developer's branch tip, `package_conflict` if a different file holds the name |
 | `authority` | `--task` | `repo`, `viewer_login`, `owner_login`, `owner_type`, `viewer_permission`, `namespace_owner`, `authorized` | Records a reached verdict, a denial included, in the ledger; reads `origin` and calls `gh`; exit 1 `no_remote` or `authority_failed`, never a verdict on an unanswered check |
 | `diagnose` | `--task`, `--role` (the judge), `--assessment` (the investigator), `--candidate` | `remedy`, `bound`, `allowance`, `diagnoses`, `report`; `replayed` when the ruling was already recorded | Appends the judge's ruling to the task record, or returns it again; exit 1 `candidate_mismatch`, `replay_mismatch`, `checkout_moved`, `fix_overrun`, `diagnosis_unverified`, `not_exhausted`, `fix_stopped`, `diagnoses_spent`, `not_dispatched`, `not_delivered`, `review_mismatch`, `no_verdict`, `assessment_mismatch`, `assessment_stale`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing`; exit 2 when `--role` is not a judge role or `--assessment` is not an investigator role |
+| `attention` | `--task`, optional `--all` | `open`, `entries` (each `id`, `kind`, `role`, `detail`, `opened_at`, `resolved_at`, `resolution`) | None; the entries were opened by `wait`, `assign` and `diagnose` |
+| `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
+| `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 2 for an empty or over-long note |
+| `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; exit 1 `worktree_remove_failed` keeps the worker for a retry |
@@ -68,6 +72,27 @@ Creates or reuses the task's Rex session and records the base commit:
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh up --task <task> --repo <repo-path>
+```
+
+A reused session (`reused: true`) means an earlier lead left the round: read
+what it kept before anything else:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh resume --task <task>
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attention --task <task>
+```
+
+- `resume` returns a hint, never the round's state: rebuild the state from `status` and `ledger`
+- `memory_unverified` or `no_stow` — carry on from `status` and `ledger` alone
+- Present each open obligation to the operator before any other action
+- `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
+
+Whenever a later step tells you to tell the operator something, `attention`
+lists it. Before you hand the round to another lead, `stow` a note of where it
+stands:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh stow --task <task> --note <note-file>
 ```
 
 Proceed immediately to Step 3.
