@@ -15,6 +15,7 @@ if _ROOT not in _sys.path:
     _sys.path.insert(0, _ROOT)
 
 import datetime as dt
+import hashlib
 import io
 import itertools
 import json
@@ -1499,6 +1500,34 @@ class RetroTest(Fixture):
         for line in ("2 assignment(s), 2 fix round(s)", "ledger: 1 package", "diagnosis 1: `continue` (bound 2)", "obligations: 1 opened, 1 resolved"):
             self.assertIn(line, text)
         self.assertEqual(out["covers"], {"ledger": 1, "diagnoses": 1, "attention": 1, "stows": 0, "workers": 1})
+
+    def test_the_file_is_utf_8_with_a_format_version_and_hashes_to_its_record_whatever_the_locale(self):
+        fake = self.started()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note("Learned: the review loop — résumé of the 2 rounds.\n"))[1]
+        data = Path(out["path"]).read_bytes()
+        self.assertTrue(data.startswith(b"schema_version: 1\n"))
+        self.assertEqual(hashlib.sha256(data).hexdigest(), self.state()["retros"][0]["sha256"])
+        self.assertIn("résumé", self.cli(fake, "retros", "--task", "t1", "--id", "r1")[1]["text"])
+
+    def test_a_retrospective_in_another_format_version_is_not_read(self):
+        fake = self.started()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]
+        path = Path(out["path"])
+        data = path.read_bytes().replace(b"schema_version: 1", b"schema_version: 2", 1)
+        path.write_bytes(data)
+        record = self.state()
+        record["retros"][0]["sha256"] = hashlib.sha256(data).hexdigest()
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        err = self.cli(fake, "retros", "--task", "t1", "--id", "r1")[2]
+        self.assertEqual(err["error"]["code"], "retro_unverified")
+        self.assertIn("update coding-policy", err["error"]["message"])
+
+    def test_the_digest_keeps_its_workers_when_the_retrospective_runs_before_the_workers_close(self):
+        fake = self.started()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]
+        self.assertEqual(out["covers"]["workers"], 1)
+        self.cli(fake, "down", "--task", "t1")
+        self.assertIn("- worker `dev`", self.cli(fake, "retros", "--task", "t1", "--id", "r1")[1]["text"])
 
     def test_a_second_retrospective_is_a_new_note_and_the_first_is_untouched(self):
         fake = self.started()

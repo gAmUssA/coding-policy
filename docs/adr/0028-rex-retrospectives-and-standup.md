@@ -24,7 +24,7 @@ Options considered:
 - `team retro --task --note` writes `<id>.md` under the task's retros directory: a digest `team.py` computes from the record, then the lead's conclusions. The file is written once, never overwritten, and recorded with its hash and what the digest counted.
 - `team retros` lists them and shows one after checking its hash.
 - `team standup` prints one row per worker from the record and Rex's live status, and a fixed-width table; it dispatches, clears and interrupts nothing.
-- Rex has no retrospective cadence and no transition coverage: the lead writes one when the round ends, and the skill's Step 22 says so.
+- Rex has no retrospective cadence and no transition coverage: the lead writes one when the round ends, and the skill's Step 21 says so.
 - The Stop gate reads every schema version from 7 to the current one, so a bump no longer silences it.
 
 ## Consequences

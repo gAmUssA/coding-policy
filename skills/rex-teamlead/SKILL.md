@@ -52,6 +52,9 @@ Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
 `worktree_conflict`, `check_mismatch`, `check_unsupported`, `check_dirty`, `check_interrupted`, `rex_failed`, `git_failed` or `state_corrupt`, with the fix in its `message`; exit 2 is `usage_error`.
 Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
 
+The operator asking where everyone stands mid-round: run `standup`, which prints a
+table from the record and Rex's live status, and relay the table without commentary.
+
 `attention` lists a blocked, errored or stalled worker, an exhausted allowance,
 an unconfirmed delivery and a `stop` ruling; every other refusal is in the
 command's error. Before you hand the round to another lead, `stow` a note of
@@ -164,7 +167,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign
 Steps 14 and 19 add `--fix`; a stall resend or a check or candidate correction
 never does.
 `fix_exhausted` — tell the operator the open findings, then run Step 20.
-`fix_stopped` — run the Step 21 closure command and run Step 22, then finish without proceeding to Step 23.
+`fix_stopped` — run Step 21, then Step 22, then finish without proceeding to Step 23.
 A failed `assign` is routed by its error code; never run `down` for it:
 
 - `rex_failed` — Rex refused the paste; nothing was sent or counted
@@ -241,12 +244,12 @@ developer as a correction without the operator's instruction:
 - Stop for the operator's decision
 - If the operator requests a supported checkout or candidate, send the developer a correction brief through Step 6
 - If the operator supplies a supported checkout of the same candidate, proceed immediately to Step 9
-- If the operator ends the round, run the Step 21 closure command and run Step 22, then finish without proceeding to Step 23
+- If the operator ends the round, run Step 21, then Step 22, then finish without proceeding to Step 23
 
 `check_interrupted` means no verdict was reached. Stop and report its `message`
 to the operator. If the operator requests a rerun, proceed immediately to
-Step 9. If the operator ends the round, run the Step 21 closure command and
-run Step 22, then finish without proceeding to Step 23.
+Step 9. If the operator ends the round, run Step 21, then Step 22,
+then finish without proceeding to Step 23.
 
 Route on `verdict`:
 
@@ -257,7 +260,7 @@ Route on `verdict`:
 - Stop for the operator's decision
 - If the operator authorizes another correction, send the developer a correction brief through Step 6
 - If the operator requests a rerun, proceed immediately to Step 9
-- If the operator ends the round, run the Step 21 closure command and run Step 22, then finish without proceeding to Step 23
+- If the operator ends the round, run Step 21, then Step 22, then finish without proceeding to Step 23
 - `invalid` — the check itself is broken, never a code defect for the fix loop
 - Tell the operator each invalid command and its `reason`
 - Stop until the operator reports the environment repaired
@@ -331,8 +334,9 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 8
 - When `assign --fix` answers `fix_exhausted`, run Step 20
 - When it answers `fix_stopped`, tell the operator the remaining findings
-- Then run the Step 21 closure command
-- Then run Step 22, then finish without proceeding to Step 23
+- Then run Step 21
+- Then run Step 22
+- Then finish without proceeding to Step 23
 
 The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
 
@@ -435,25 +439,16 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagno
 - `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`
 - For `continue` or `restructure`, never close the round
 - `remedy: stop` — tell the operator the remaining blocking findings
-- For `stop` only, run the Step 21 closure command
-- For `stop` only, run Step 22, then finish without proceeding to Step 23
+- For `stop` only, run Step 21
+- For `stop` only, run Step 22
+- For `stop` only, finish without proceeding to Step 23
 - Any error — route it by the error table in the reference
 
-## Step 21 — Close the Round
+## Step 21 — Write the Retrospective
 
-Close the worker tabs. Reviewer checkouts are removed; the developer's
-worktree stays for the release:
-
-```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down --task <task>
-```
-
-Proceed immediately to Step 22.
-
-## Step 22 — Write the Retrospective
-
-Runs after the round ends, whether or not the branch ships, including after a
-closure that skips the release. Read the ledger, the reports and the diagnoses,
+Runs before the workers are closed, because closing them removes the assignments and
+fix rounds its digest counts, and on every route that ends the round, whether or not
+the branch ships. Read the ledger, the reports and the diagnoses,
 write what held up the round and what to change next time in a note file, and
 save it; the command prepends a digest it computes from the record:
 
@@ -463,9 +458,18 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro 
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
 - `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
-- The operator asking where everyone stands mid-round: run `standup`, which prints a table from the record and Rex's live status, and relay the table without commentary
-- Proceed immediately to Step 23
-- A route that told you to run this step and then finish without Step 23 finishes here instead
+- Proceed immediately to Step 22
+
+## Step 22 — Close the Round
+
+Close the worker tabs. Reviewer checkouts are removed; the developer's
+worktree stays for the release:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down --task <task>
+```
+
+Proceed immediately to Step 23, unless the route that brought you here says to finish after this step.
 
 ## Step 23 — Release the Branch
 

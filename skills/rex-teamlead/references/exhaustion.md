@@ -33,7 +33,7 @@ Fill `skills/rex-teamlead/templates/brief-remedy.md` with the task, the develope
 ## Errors
 
 - `checkout_moved` or `candidate_mismatch` — the pair is tied to a commit that is no longer the candidate
-- Leave that pair alone: `status`'s `next_diagnosis` skips every role a worker still holds, and Step 21 closes the pair
+- Leave that pair alone: `status`'s `next_diagnosis` skips every role a worker still holds, and Step 22 closes the pair
 - For `candidate_mismatch`, restart SKILL.md at Step 8; for `checkout_moved`, run the sequence again from step 1 with the pair `status` now names
 - `review_mismatch`, `no_verdict`, `assessment_mismatch`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing` — send `<judge>` one correction brief naming the error through `assign`, `wait`, then `diagnose`
 - `not_delivered` — `wait` for the named role, then `diagnose`
@@ -43,4 +43,4 @@ Fill `skills/rex-teamlead/templates/brief-remedy.md` with the task, the develope
 - `not_exhausted` — send the developer its next fix round through SKILL.md Step 6 with `--fix`
 - `diagnosis_unverified` or `fix_overrun` — a recorded ruling or the fix count is inconsistent: tell the operator and stop
 - `fix_stopped` or `diagnoses_spent` — tell the operator the remaining blocking findings
-- For those two codes, run the SKILL.md Step 21 closure command and finish without proceeding to Step 22
+- For those two codes, run SKILL.md Step 21, then Step 22, and finish without proceeding to Step 23

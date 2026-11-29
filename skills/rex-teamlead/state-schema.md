@@ -54,10 +54,11 @@ Retrospective, one per `retro`; exactly these keys:
 | `at` | string | ISO-8601 with a UTC offset |
 | `covers` | object | Non-negative integers `ledger`, `diagnoses`, `attention`, `stows`, `workers`: what the digest counted |
 
-The file is the digest `retro` computed from the record (base, each worker's
+The file's first line is `schema_version: 1`, its format version: `retros --id`
+refuses any other with `retro_unverified` and never migrates it. The rest is the digest `retro` computed from the record (base, each worker's
 assignments and fix rounds, ledger entries by event, each diagnosis, obligations
-opened and resolved) followed by the lead's conclusions. It is written once and
-never overwritten: a later retrospective is a new `r<n>`.
+opened and resolved) followed by the lead's conclusions, UTF-8 and written once
+by an exclusive create, never overwritten: a later retrospective is a new `r<n>`.
 
 Stowed note, one per `stow`; exactly these keys:
 
@@ -179,7 +180,9 @@ agent and its latest outcome.
 
 `skills/rex-teamlead/rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
 writes, migrates or creates one. It accepts `schema_version` 7 up to the current one (`FIRST_VERSION` to
-`SCHEMA_VERSION`): an older record has no `lead_session` and is no usable prior
+`SCHEMA_VERSION`; every bump since 7 is additive, which `rules/stateful-artifacts.md`
+Cross-Pipeline Schema Bumps allows readers to dual-accept, and a record outlives
+the plugin update until the owner next runs): an older record has no `lead_session` and is no usable prior
 state, a newer one is the owner's to read (the gate warns to update coding-policy). From such a record it reads `lead_session`, each worker's last dispatch (`nonce`, `report`,
 `sent_at`), `attention` (`resolved_at`, `opened_at`) and `stows` (`path`,
 `sha256`, `at`). A stow counts only while its file still hashes to its

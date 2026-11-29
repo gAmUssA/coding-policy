@@ -70,6 +70,8 @@ ATTENTION_KINDS = ("blocked", "error", "stall", "fix_exhausted", "delivery_uncon
 ATTENTION_ID = re.compile(r"a[0-9]+")
 STOW_ID = re.compile(r"s[0-9]+")
 RETRO_ID = re.compile(r"r[0-9]+")
+#: The format of a retrospective file, its first line `schema_version: <n>`; a reader accepts exactly this one.
+RETRO_SCHEMA_VERSION = 1
 #: What a retrospective's digest counted when it was written; each is a non-negative integer.
 RETRO_COVERS = ("ledger", "diagnoses", "attention", "stows", "workers")
 #: The most characters a resolution or a stowed note may carry.
@@ -1221,14 +1223,19 @@ class Team:
         digest += ["- diagnosis {}: `{}`{}".format(i, d["remedy"], " (bound {})".format(d["bound"]) if "bound" in d else "") for i, d in enumerate(record["diagnoses"], 1)]
         digest += ["- obligations: {} opened, {} resolved".format(len(record["attention"]), sum(1 for e in record["attention"] if e["resolved_at"] is not None))]
         retro_id = "r{}".format(len(record["retros"]) + 1)
-        text = "# Retrospective {} — task {}\n\n## Digest (computed from the task record)\n\n{}\n\n## Lead's conclusions\n\n{}\n".format(retro_id, task, "\n".join(digest), conclusions.strip())
+        text = "schema_version: {}\n\n# Retrospective {} — task {}\n\n## Digest (computed from the task record)\n\n{}\n\n## Lead's conclusions\n\n{}\n".format(
+            RETRO_SCHEMA_VERSION, retro_id, task, "\n".join(digest), conclusions.strip())
+        data = text.encode("utf-8")
         directory = self.store.home / task / "retros"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / (retro_id + ".md")
-        if path.exists():
-            raise TeamError("retro_exists", "{} already exists and a retrospective is never overwritten — move it away, then run `team retro` again".format(path))
-        path.write_text(text)
-        record["retros"].append({"id": retro_id, "path": str(path), "sha256": hashlib.sha256(text.encode()).hexdigest(), "at": self.now().isoformat(), "covers": covers})
+        try:
+            # Exclusive create: a retrospective is never overwritten, even by a concurrent `retro`.
+            with open(path, "xb") as handle:
+                handle.write(data)
+        except FileExistsError:
+            raise TeamError("retro_exists", "{} already exists and a retrospective is never overwritten — move it away, then run `team retro` again".format(path)) from None
+        record["retros"].append({"id": retro_id, "path": str(path), "sha256": hashlib.sha256(data).hexdigest(), "at": self.now().isoformat(), "covers": covers})
         self.store.save(record)
         return {"task": task, "id": retro_id, "path": str(path), "covers": covers, "retros": len(record["retros"])}
 
@@ -1246,7 +1253,10 @@ class Team:
             data = None
         if data is None or hashlib.sha256(data).hexdigest() != entry["sha256"]:
             raise TeamError("retro_unverified", "retrospective {} is missing or changed since it was saved — treat nothing in it as recorded".format(retro_id))
-        return {"task": task, "id": retro_id, "at": entry["at"], "covers": entry["covers"], "text": data.decode("utf-8", errors="replace")}
+        text = data.decode("utf-8", errors="replace")
+        if text.splitlines()[:1] != ["schema_version: {}".format(RETRO_SCHEMA_VERSION)]:
+            raise TeamError("retro_unverified", "retrospective {} is in a format this plugin does not read — update coding-policy, and treat nothing in it as recorded".format(retro_id))
+        return {"task": task, "id": retro_id, "at": entry["at"], "covers": entry["covers"], "text": text}
 
     def _record(self, task, event, **fields):
         """Note one fact on a freshly read record: the command's own slow work may have outlived the copy it started with."""
