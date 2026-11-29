@@ -18,7 +18,10 @@ dispatch's nonce. Nothing parses pane text.
 """
 
 import argparse
+import contextlib
 import datetime as dt
+import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -181,12 +184,27 @@ class Store:
             self.save(record)
         return record
 
+    @contextlib.contextmanager
+    def locked(self, task):
+        """Hold the task's advisory lock: one writer at a time reads, changes and saves the record."""
+        self.home.mkdir(parents=True, exist_ok=True)
+        with open(self.home / (task + ".lock"), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
     def save(self, record):
         self.home.mkdir(parents=True, exist_ok=True)
         path = self.path(record["task"])
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, indent=2) + "\n")
-        os.replace(tmp, path)
+        # A temporary file of its own: two saves at once never replace each other's half-written file.
+        tmp = path.with_name("{}.{}.tmp".format(path.name, secrets.token_hex(4)))
+        try:
+            tmp.write_text(json.dumps(record, indent=2) + "\n")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def reports(self, task):
         directory = self.home / task / "reports"
@@ -570,6 +588,15 @@ def git(repo, *args):
     if done.returncode != 0:
         raise TeamError("git_failed", "`git {}` failed in {} — check the repository path, permissions and Git configuration, then retry".format(" ".join(args[:2]), repo))
     return done.stdout.strip()
+
+
+def serialized(method):
+    """Run a `Team` method that reads, changes and saves the task record under the task's lock; `task` is its first argument."""
+    @functools.wraps(method)
+    def wrapper(self, task, *args, **kwargs):
+        with self.store.locked(task):
+            return method(self, task, *args, **kwargs)
+    return wrapper
 
 
 class Team:
@@ -1130,6 +1157,7 @@ class Team:
                                     "opened_at": self.now().isoformat(), "resolved_at": None, "resolution": None})
         return True
 
+    @serialized
     def _attend(self, task, kind, role, detail):
         """Open an obligation on a freshly read record and save it."""
         fresh = self.store.load(task)
@@ -1142,6 +1170,7 @@ class Team:
         entries = [e for e in record["attention"] if include_resolved or e["resolved_at"] is None]
         return {"task": task, "open": sum(1 for e in record["attention"] if e["resolved_at"] is None), "entries": entries}
 
+    @serialized
     def resolve(self, task, entry_id, resolution):
         """Close one obligation with what settled it; the lead writes `resolution`, a fact it can name, never a secret."""
         if not resolution.strip() or len(resolution) > RESOLUTION_MAX:
@@ -1156,6 +1185,7 @@ class Team:
         self.store.save(record)
         return {"task": task, "id": entry_id, "resolved_at": entry["resolved_at"], "open": sum(1 for e in record["attention"] if e["resolved_at"] is None)}
 
+    @serialized
     def stow(self, task, note):
         """Keep the lead's handoff note outside its conversation; the note is a hint for a later lead, never an authority."""
         record = self.store.load(task)
@@ -1208,6 +1238,7 @@ class Team:
         table = [line(header), "| " + " | ".join("-" * w for w in widths) + " |"] + [line(c) for c in cells]
         return {"task": task, "base": record["base"], "workers": rows, "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "markdown": "\n".join(table)}
 
+    @serialized
     def retro(self, task, note):
         """Save the lead's retrospective as an immutable note after a digest of what the record held when it was written."""
         record = self.store.load(task)
@@ -1263,6 +1294,7 @@ class Team:
             raise TeamError("retro_unverified", "retrospective {} is in a format this plugin does not read — update coding-policy, and treat nothing in it as recorded".format(retro_id))
         return {"task": task, "id": retro_id, "at": entry["at"], "covers": entry["covers"], "text": text}
 
+    @serialized
     def _record(self, task, event, **fields):
         """Note one fact on a freshly read record: the command's own slow work may have outlived the copy it started with."""
         fresh = self.store.load(task)

@@ -1603,6 +1603,59 @@ class RetroTest(Fixture):
         self.assertEqual(self.cli(fake, "retros", "--task", "t1", "--id", "r1")[2]["error"]["code"], "retro_unverified")
 
 
+def _write_facts(home, worker, count):
+    """A separate process writing `count` distinct ledger facts through the real lead (the store's lock is across processes)."""
+    team = teammod.Team(None, teammod.Store(home), Path(home) / "wt", now=lambda: SENT)
+    for number in range(count):
+        team._record("t1", "package", candidate="w{}-{}".format(worker, number), package="/p.diff")
+
+
+class ConcurrencyTest(Fixture):
+    def started(self):
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+
+    def test_writers_in_separate_processes_never_lose_each_others_facts(self):
+        import multiprocessing
+        self.started()
+        context = multiprocessing.get_context("fork")
+        workers = [context.Process(target=_write_facts, args=(self.env["REX_TEAM_HOME"], n, 25)) for n in range(4)]
+        for process in workers:
+            process.start()
+        for process in workers:
+            process.join(120)
+        self.assertEqual([process.exitcode for process in workers], [0, 0, 0, 0])
+        candidates = {entry["candidate"] for entry in self.state()["ledger"]}
+        self.assertEqual(len(candidates), 100)
+
+    def test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file(self):
+        self.started()
+        store = teammod.Store(self.env["REX_TEAM_HOME"])
+        record = store.load("t1")
+        failures = []
+
+        def save():
+            try:
+                for _ in range(40):
+                    store.save(record)
+            except OSError as exc:
+                failures.append(exc)
+        threads = [threading.Thread(target=save) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(failures, [])
+        self.assertEqual(json.loads((Path(self.env["REX_TEAM_HOME"]) / "t1.json").read_text())["task"], "t1")
+        self.assertEqual(sorted(p.name for p in Path(self.env["REX_TEAM_HOME"]).glob("*.tmp")), [])
+
+    def test_the_lock_is_a_file_beside_the_record_and_is_not_read_as_one(self):
+        self.started()
+        team = teammod.Team(None, teammod.Store(self.env["REX_TEAM_HOME"]), Path(self.tmp.name) / "wt", now=lambda: SENT)
+        team._record("t1", "package", candidate="c", package="/p")
+        home = Path(self.env["REX_TEAM_HOME"])
+        self.assertEqual(sorted(p.name for p in home.iterdir() if p.is_file()), ["t1.json", "t1.lock"])
+
+
 class WaitTest(Fixture):
     def dispatched(self, fake):
         block = self.spawned(fake)["block"]
