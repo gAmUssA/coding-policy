@@ -884,6 +884,35 @@ class DiagnoseTest(Fixture):
         added = [e for e in record["attention"] if e not in before]
         self.assertEqual(([d["remedy"] for d in record["diagnoses"]], [(e["kind"], e["role"]) for e in added if e["kind"] == "stopped"]), (["stop"], [("stopped", "dev")]))
 
+    def open_kinds(self):
+        return [(e["id"], e["kind"], e["resolved_at"] is None) for e in self.state()["attention"]]
+
+    def test_a_ruling_resolves_the_exhaustion_it_answers_and_a_later_exhaustion_opens_a_new_obligation(self):
+        self.exhaust()
+        self.assertEqual(self.fix_round()[2]["error"]["code"], "fix_exhausted")
+        self.assertEqual(self.open_kinds(), [("a1", "fix_exhausted", True)])
+        self.diagnosis(remedy="continue", bound="1")
+        entry = self.state()["attention"][0]
+        self.assertEqual((entry["resolved_at"] is not None, "continue" in entry["resolution"], "1 more fix round" in entry["resolution"]), (True, True, True))
+        self.exhaust()
+        self.assertEqual(self.fix_round()[2]["error"]["code"], "fix_exhausted")
+        self.assertEqual(self.open_kinds(), [("a1", "fix_exhausted", False), ("a2", "fix_exhausted", True)])
+
+    def test_a_stop_ruling_resolves_the_exhaustion_and_opens_stopped(self):
+        self.exhaust()
+        self.fix_round()
+        self.diagnosis(remedy="stop", bound="none")
+        self.assertEqual(self.open_kinds(), [("a1", "fix_exhausted", False), ("a2", "stopped", True)])
+
+    def test_a_ruling_leaves_another_workers_obligation_alone(self):
+        self.exhaust()
+        self.fix_round()
+        record = self.state()
+        record["attention"].append({"id": "a2", "kind": "fix_exhausted", "role": "other", "detail": "d", "opened_at": SENT.isoformat(), "resolved_at": None, "resolution": None})
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        self.diagnosis(remedy="continue", bound="1")
+        self.assertEqual(self.open_kinds(), [("a1", "fix_exhausted", False), ("a2", "fix_exhausted", True)])
+
     def test_a_diagnosis_after_a_stop_is_refused(self):
         self.exhaust()
         self.diagnosis(remedy="stop", bound="none")

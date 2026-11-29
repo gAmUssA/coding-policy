@@ -39,7 +39,8 @@ Obligation, one per thing the operator owes an answer; exactly these keys:
 | `resolved_at`, `resolution` | string or null | Both null while open, both set by `resolve`; `resolution` is the lead's words, 1 to `RESOLUTION_MAX` characters |
 
 `wait` opens `blocked`, `error` and `stall`; `assign` opens `fix_exhausted` and
-`delivery_unconfirmed`; `diagnose` opens `stopped`. A command opens nothing when
+`delivery_unconfirmed`; `diagnose` opens `stopped` and, in the same save, resolves
+the writer's open `fix_exhausted` obligation (a ruling answers the exhaustion). A command opens nothing when
 an open obligation of the same `kind` and `role` exists. `attention` lists the
 open ones, `--all` the resolved too. A resolved obligation never reopens; the
 next occurrence opens a new `a<n>`.

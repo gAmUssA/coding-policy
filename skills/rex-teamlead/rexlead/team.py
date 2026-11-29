@@ -855,6 +855,11 @@ class Team:
         if number is not None:
             entry["bound"] = number
         diagnoses.append(entry)
+        # One atomic save: the ruling settles the exhaustion it answers, so a later exhaustion opens a new obligation.
+        for open_one in record["attention"]:
+            if open_one["kind"] == "fix_exhausted" and open_one["role"] == writers[0] and open_one["resolved_at"] is None:
+                open_one["resolved_at"] = self.now().isoformat()
+                open_one["resolution"] = "the judge ruled stop" if remedy == "stop" else "the judge ruled {} and granted {} more fix round(s)".format(remedy, number)
         if remedy == "stop":
             # One atomic save: a ruling that ends the task never lacks the obligation that tells the operator.
             self._open(record, "stopped", writers[0], "the judge ruled stop on {}: implementation has ended with blocking work open".format(candidate))
