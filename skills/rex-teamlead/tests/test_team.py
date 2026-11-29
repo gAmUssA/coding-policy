@@ -220,6 +220,21 @@ class UpTest(Fixture):
         self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual(self.state()["lead_session"], "session:lead-one")
 
+    def test_up_leaves_the_marker_the_stop_gate_requires_and_only_for_a_safe_session_id(self):
+        home = Path(self.env["REX_TEAM_HOME"])
+        self.env["REX_SESSION"] = "session:01a2-lead.one"
+        self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
+        self.assertEqual(sorted(p.name for p in (home / "leads").iterdir()), ["01a2-lead.one"])
+        self.assertEqual((home / "leads" / "01a2-lead.one").read_text(), "schema_version: 1\n")
+        self.env["REX_SESSION"] = "session:../escape"
+        self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
+        self.assertEqual(sorted(p.name for p in (home / "leads").iterdir()), ["01a2-lead.one"])
+        self.assertFalse((home / "escape").exists())
+
+    def test_up_outside_a_rex_terminal_leaves_no_marker(self):
+        self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
+        self.assertFalse((Path(self.env["REX_TEAM_HOME"]) / "leads").exists())
+
     def test_up_outside_a_rex_terminal_binds_no_lead(self):
         self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertIsNone(self.state()["lead_session"])

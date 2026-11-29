@@ -187,6 +187,17 @@ agent and its latest outcome.
 - `spawn` of a role whose worker is live reconnects to it; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
 - `down` closes each live tab, removes a read-only checkout with `--force` only after `git worktree list` shows it is still detached at the recorded `commit`, keeps a writer's worktree, and forgets each worker once its own cleanup succeeded; a checkout it cannot remove keeps its worker recorded and fails the command with `worktree_remove_failed`, so the next `down` retries it. Reports stay.
 
+## Lead Markers
+
+`up` writes `$REX_TEAM_HOME/leads/<session id>` (the terminal's `REX_SESSION`
+without its `session:` prefix, only when it is letters, digits, `.`, `_` and `-`)
+when it runs in a Rex terminal. The file is the single line `schema_version: 1`;
+`team.py` owns and writes it, and the Stop gate's failure paths (the wrapper in
+shell, the gate in Python) read it as the positive proof that this terminal ran `up`
+as a lead, because `REX_SESSION` alone marks nothing. A reader accepts exactly that
+line: a missing, empty or other-version file is no marker, and no reader migrates
+it. A marker is never removed; a stale one only means that terminal once led a round.
+
 ## Stop Gate Reader
 
 `skills/rex-teamlead/rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
