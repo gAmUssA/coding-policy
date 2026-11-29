@@ -85,7 +85,8 @@ ASK_TIMEOUT_MAX_SEC = 3600
 STANDUP_LABELS = ("DONE", "PLAN", "BLOCKED", "REPORT")
 STANDUP_QUESTION = """# Standup
 
-Answer in exactly four lines, each starting with its label:
+Answer this question in a file. Its first line is the task nonce below, and exactly four
+lines follow, each starting with its label:
 
 DONE: what you finished since your last report
 PLAN: what you will do next
@@ -93,6 +94,16 @@ BLOCKED: what stops you, or `none`
 REPORT: the path of your latest report, or `none`
 
 Write nothing else and run no other tool than the one that writes the answer file.
+
+Answer file:
+
+    {report}
+
+First line of the file, exactly:
+
+    task-nonce: {nonce}
+
+Finish your turn once the file is written.
 """
 #: Seconds after the last retrospective before the next one is due while work exists.
 RETRO_INTERVAL_SEC = 86400
@@ -1393,7 +1404,7 @@ class Team:
         """Paste the four-line question to one ready worker; return what it needs to be awaited, or why it was refused."""
         nonce = self.nonce()
         report = self.store.reports(task) / "standup-{}-{}.md".format(role, nonce[-8:])
-        text = STANDUP_QUESTION + DELIVERY.format(report=report, nonce=nonce)
+        text = STANDUP_QUESTION.format(report=report, nonce=nonce)
         sent = self.now()
         try:
             self.rex.paste(record["session"], worker["block"], text)
@@ -1420,20 +1431,24 @@ class Team:
         try:
             final = self.rex.wait_status(record["session"], worker["block"], settled, max(remaining, 0))
         except Timeout:
-            return "no_answer", None, None, None
+            try:
+                live = (self.rex.status(record["session"], worker["block"]) or {}).get("state")
+            except RexError:
+                live = None  # the state stays what it was when the question went out
+            return "no_answer", None, live, None
         except RexError as exc:
             return "rex_failed", None, None, exc.message
         state = (final or {}).get("state")
         ended = state if state in ("blocked", "error") else None
         delivered, _ = self._delivery(pending)
         if not delivered:
-            return (ended or "no_answer"), None, ended, None
+            return (ended or "no_answer"), None, state, None
         lines = Path(pending["report"]).read_text().splitlines()[1:]
         answer = {}
         for label in STANDUP_LABELS:
             found = next((line[len(label) + 1:].strip() for line in lines if line.startswith(label + ":")), None)
             answer[label.lower()] = found[:300] if found is not None else None
-        return ("answered", answer, ended, None) if any(v is not None for v in answer.values()) else ("unparseable", None, ended, None)
+        return ("answered", answer, state, None) if any(v is not None for v in answer.values()) else ("unparseable", None, state, None)
 
     def standup(self, task, ask=False, timeout=ASK_TIMEOUT_SEC):
         """Where every worker stands, from the record and Rex's live status: one row each and a table to present.
@@ -1459,7 +1474,11 @@ class Team:
                 # The task lock covers the live check and the paste, so an `assign` cannot land between them.
                 with self.store.locked(task):
                     live = (self.rex.status(record["session"], worker["block"]) or {}).get("state", "unknown")
-                    held = self._ask(task, record, row["role"], worker) if live in READY else None
+                    # An open unconfirmed delivery means a prompt may sit unsubmitted in the tab: never paste on top of it.
+                    unsubmitted = any(e["role"] == row["role"] and e["kind"] == "delivery_unconfirmed" and e["resolved_at"] is None for e in self.store.load(task)["attention"])
+                    held = self._ask(task, record, row["role"], worker) if live in READY and not unsubmitted else None
+                    if unsubmitted:
+                        row["error"] = "an unconfirmed delivery is open for this worker: the tab may hold an unsubmitted prompt, so it was not asked"
                     if held is None:
                         row["state"] = live
                     else:
@@ -1479,14 +1498,15 @@ class Team:
             for row in rows:
                 if row["ask"] == "pending":
                     remaining = (deadline - self.now()).total_seconds()
-                    row["ask"], answer, ended, error = self._collect(record, row["role"], record["workers"][row["role"]], asked[row["role"]], remaining)
+                    row["ask"], answer, observed, error = self._collect(record, row["role"], record["workers"][row["role"]], asked[row["role"]], remaining)
                     if answer:
                         row["answer"] = answer
                     if error:
                         row["error"] = error
-                    if ended:
-                        row["state"] = ended
-                        self._attend(task, ended, row["role"], "{} ended its standup turn {} in tab {}-{}".format(row["role"], ended, task, row["role"]))
+                    if observed:
+                        row["state"] = observed
+                    if observed in ("blocked", "error"):
+                        self._attend(task, observed, row["role"], "{} ended its standup turn {} in tab {}-{}".format(row["role"], observed, task, row["role"]))
             # The obligations just opened were saved on a fresh read: count from the record as it is now.
             record = self.store.load(task)
             for row in rows:

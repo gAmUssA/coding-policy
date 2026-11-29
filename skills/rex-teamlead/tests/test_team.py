@@ -1713,6 +1713,40 @@ class StandupAskTest(Fixture):
         self.assertTrue(out["workers"][0]["error"])
         self.assertEqual(self.state()["attention"], [])
 
+    def test_the_question_asks_for_the_nonce_line_then_four_labels_and_nothing_else(self):
+        fake = FakeRex()
+        self.answering(fake, self.spawned(fake)["block"])
+        self.ask(fake)
+        text = fake.writes[0][2]
+        self.assertNotIn("## BLOCKED", text)
+        self.assertNotIn("complete report", text)
+        self.assertRegex(text, r"First line of the file, exactly:\n\n    task-nonce: [0-9a-f]{16}\n")
+        self.assertIn("exactly four\nlines", text)
+
+    def test_a_worker_with_an_unconfirmed_delivery_open_is_never_pasted_over(self):
+        fake = FakeRex(fail_paste="timeout")
+        self.spawned(fake)
+        self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))[2]["error"]["code"], "delivery_unconfirmed")
+        fake.fail_paste = False
+        pastes = len(fake.writes)
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual(row["ask"], "not_asked")
+        self.assertIn("unconfirmed delivery is open", row["error"])
+        self.assertEqual(len(fake.writes), pastes)
+        self.assertEqual(row["answer"]["done"], "1 assignment(s); last report not delivered")
+
+    def test_a_silent_worker_row_shows_the_state_observed_after_the_wait(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+
+        def spy(real, session, blk, accept, timeout_sec):
+            fake.statuses[block] = status("working")
+            raise Timeout("silent")
+
+        fake.wait_spy = spy
+        row = self.ask(fake)[1]["workers"][0]
+        self.assertEqual((row["ask"], row["state"]), ("no_answer", "working"))
+
     def test_a_paste_nobody_answered_is_unconfirmed_and_opens_an_obligation(self):
         fake = FakeRex(fail_paste="timeout")
         self.spawned(fake)
@@ -1817,7 +1851,7 @@ class StandupAskTest(Fixture):
 
         fake.responders[dev] = respond
         rows = {r["role"]: (r["ask"], r["state"]) for r in self.ask(fake)[1]["workers"]}
-        self.assertEqual(rows, {"dev": ("answered", "idle"), "review": ("not_asked", "working")})
+        self.assertEqual(rows, {"dev": ("answered", "done"), "review": ("not_asked", "working")})
         self.assertEqual([w[1] for w in fake.writes if w[0] == "paste"], [dev])
 
     def test_a_question_that_ends_blocked_is_named_and_opens_an_obligation(self):
