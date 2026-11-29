@@ -18,7 +18,10 @@ dispatch's nonce. Nothing parses pane text.
 """
 
 import argparse
+import contextlib
 import datetime as dt
+import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -29,6 +32,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import NoReturn
@@ -143,11 +147,13 @@ class Store:
 
     def __init__(self, home):
         self.home = Path(home)
+        self._held = {}
 
     def path(self, task):
         return self.home / (task + ".json")
 
-    def load(self, task):
+    def _read(self, task):
+        """The record on disk, validated against its own version's shape: `(record, version)`."""
         path = self.path(task)
         try:
             record = json.loads(path.read_text())
@@ -166,27 +172,64 @@ class Store:
         problem = invalid(record, version) or (None if record["task"] == task else "it records task {!r}".format(record["task"]))
         if problem:
             raise TeamError("state_corrupt", "{} is malformed: {} — restore it, or remove it and run `team up` again".format(path, problem))
+        return record, version
+
+    def load(self, task):
+        record, version = self._read(task)
         if version < SCHEMA_VERSION:
-            # The owner migrates: version 2 adds the optional worker `check`, version 3
-            # the optional dispatch `head` and `fix`, version 4 the `diagnoses` list.
-            record["schema_version"] = SCHEMA_VERSION
-            for worker in record["workers"].values():
-                worker.setdefault("check", None)
-            record.setdefault("diagnoses", [])
-            record.setdefault("ledger", [])
-            record.setdefault("attention", [])
-            record.setdefault("stows", [])
-            record.setdefault("lead_session", None)
-            record.setdefault("retros", [])
-            self.save(record)
+            # The owner migrates under the lock and on a fresh read: another writer may have migrated and
+            # added entries since this copy was read, and saving the stale copy would drop them.
+            with self.locked(task):
+                record, version = self._read(task)
+                if version < SCHEMA_VERSION:
+                    # Version 2 adds the optional worker `check`, version 3 the optional dispatch `head` and `fix`,
+                    # version 4 the `diagnoses` list, and every later version a list or field with a default.
+                    record["schema_version"] = SCHEMA_VERSION
+                    for worker in record["workers"].values():
+                        worker.setdefault("check", None)
+                    record.setdefault("diagnoses", [])
+                    record.setdefault("ledger", [])
+                    record.setdefault("attention", [])
+                    record.setdefault("stows", [])
+                    record.setdefault("lead_session", None)
+                    record.setdefault("retros", [])
+                    self.save(record)
         return record
+
+    @contextlib.contextmanager
+    def locked(self, task):
+        """Hold the task's advisory lock: one writer at a time reads, changes and saves the record.
+
+        Reentrant within a thread, so a locked command may call a locked helper: a second `flock`
+        on a new file handle in the same process would wait on itself."""
+        held = self._held.setdefault(threading.get_ident(), {})
+        if held.get(task):
+            held[task] += 1
+            try:
+                yield
+            finally:
+                held[task] -= 1
+            return
+        self.home.mkdir(parents=True, exist_ok=True)
+        with open(self.home / (task + ".lock"), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            held[task] = 1
+            try:
+                yield
+            finally:
+                held[task] = 0
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
     def save(self, record):
         self.home.mkdir(parents=True, exist_ok=True)
         path = self.path(record["task"])
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, indent=2) + "\n")
-        os.replace(tmp, path)
+        # A temporary file of its own: two saves at once never replace each other's half-written file.
+        tmp = path.with_name("{}.{}.tmp".format(path.name, secrets.token_hex(4)))
+        try:
+            tmp.write_text(json.dumps(record, indent=2) + "\n")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def reports(self, task):
         directory = self.home / task / "reports"
@@ -572,6 +615,15 @@ def git(repo, *args):
     return done.stdout.strip()
 
 
+def serialized(method):
+    """Run a `Team` method that reads, changes and saves the task record under the task's lock; `task` is its first argument."""
+    @functools.wraps(method)
+    def wrapper(self, task, *args, **kwargs):
+        with self.store.locked(task):
+            return method(self, task, *args, **kwargs)
+    return wrapper
+
+
 class Team:
     def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh", lead_session=None):
         self.gh_bin = gh_bin
@@ -582,6 +634,7 @@ class Team:
         self.now = now
         self.nonce = nonce
 
+    @serialized
     def up(self, task, repo):
         repo = Path(repo).resolve()
         git(repo, "rev-parse", "--git-dir")
@@ -662,8 +715,13 @@ class Team:
             raise
         worker = {"agent": agent, "model": model, "effort": effort, "window": window, "block": block, "worktree": str(path),
                   "branch": branch, "commit": commit, "dispatches": [], "check": None}
-        record["workers"][role] = worker
-        self.store.save(record)
+        with self.store.locked(task):
+            record = self.store.load(task)
+            if role in record["workers"]:
+                # Another spawn of this role finished first: its worker is the recorded one, so this launch is the orphan.
+                raise TeamError("role_taken", "task {} gained a {} worker while this one started — `team down --task {} --role {}` closes the recorded one; close the tab {}-{} this spawn opened by hand".format(task, role, task, role, task, role))
+            record["workers"][role] = worker
+            self.store.save(record)
         tab = self._label(record, role)
         try:
             ready = self.rex.wait_status(record["session"], block, lambda r: bool(r) and r.get("state") in READY + ("error",), timeout)
@@ -706,6 +764,7 @@ class Team:
         if created_branch and branch:
             git(repo, "branch", "-d", branch)
 
+    @serialized
     def assign(self, task, role, brief, fix=False):
         record = self.store.load(task)
         worker = self._worker(record, role)
@@ -766,6 +825,7 @@ class Team:
         """Fix rounds the writer may be sent: the base allowance plus every recorded diagnosis's bound."""
         return FIX_ALLOWANCE + sum(entry.get("bound") or 0 for entry in record.get("diagnoses", []))
 
+    @serialized
     def diagnose(self, task, role, assessment_role, sha):
         """Record the judge's diagnosis of an exhausted fix loop (team-operation Judge Seat, diagnosis mode)."""
         if not JUDGE_ROLE.fullmatch(role):
@@ -973,12 +1033,13 @@ class Team:
             runs.append(run)
         verdicts = {run["verdict"] for run in runs}
         verdict = next(v for v in ("invalid", "fail", "pass") if v in verdicts)
-        # Re-read before writing: the runs may have taken long.
-        record = self.store.load(task)
-        worker = self._worker(record, role)
-        worker["check"] = {"candidate": candidate, "verdict": verdict, "checked_at": self.now().isoformat()}
-        self._note(record, "check", role=role, candidate=candidate, verdict=verdict)
-        self.store.save(record)
+        # Re-read before writing, under the lock: the runs may have taken long.
+        with self.store.locked(task):
+            record = self.store.load(task)
+            worker = self._worker(record, role)
+            worker["check"] = {"candidate": candidate, "verdict": verdict, "checked_at": self.now().isoformat()}
+            self._note(record, "check", role=role, candidate=candidate, verdict=verdict)
+            self.store.save(record)
         n = len(worker["dispatches"])
         tab = self._label(record, role, ("#{} ".format(n) if n else "") + "checks " + verdict)
         return {"task": task, "role": role, "candidate": candidate, "verdict": verdict, "runs": runs, **tab}
@@ -1130,6 +1191,7 @@ class Team:
                                     "opened_at": self.now().isoformat(), "resolved_at": None, "resolution": None})
         return True
 
+    @serialized
     def _attend(self, task, kind, role, detail):
         """Open an obligation on a freshly read record and save it."""
         fresh = self.store.load(task)
@@ -1142,6 +1204,7 @@ class Team:
         entries = [e for e in record["attention"] if include_resolved or e["resolved_at"] is None]
         return {"task": task, "open": sum(1 for e in record["attention"] if e["resolved_at"] is None), "entries": entries}
 
+    @serialized
     def resolve(self, task, entry_id, resolution):
         """Close one obligation with what settled it; the lead writes `resolution`, a fact it can name, never a secret."""
         if not resolution.strip() or len(resolution) > RESOLUTION_MAX:
@@ -1156,6 +1219,7 @@ class Team:
         self.store.save(record)
         return {"task": task, "id": entry_id, "resolved_at": entry["resolved_at"], "open": sum(1 for e in record["attention"] if e["resolved_at"] is None)}
 
+    @serialized
     def stow(self, task, note):
         """Keep the lead's handoff note outside its conversation; the note is a hint for a later lead, never an authority."""
         record = self.store.load(task)
@@ -1208,6 +1272,7 @@ class Team:
         table = [line(header), "| " + " | ".join("-" * w for w in widths) + " |"] + [line(c) for c in cells]
         return {"task": task, "base": record["base"], "workers": rows, "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "markdown": "\n".join(table)}
 
+    @serialized
     def retro(self, task, note):
         """Save the lead's retrospective as an immutable note after a digest of what the record held when it was written."""
         record = self.store.load(task)
@@ -1263,6 +1328,7 @@ class Team:
             raise TeamError("retro_unverified", "retrospective {} is in a format this plugin does not read — update coding-policy, and treat nothing in it as recorded".format(retro_id))
         return {"task": task, "id": retro_id, "at": entry["at"], "covers": entry["covers"], "text": text}
 
+    @serialized
     def _record(self, task, event, **fields):
         """Note one fact on a freshly read record: the command's own slow work may have outlived the copy it started with."""
         fresh = self.store.load(task)
@@ -1294,6 +1360,7 @@ class Team:
         return {"task": task, "session": record["session"], "workers": out, "diagnoses": diagnoses,
                 "next_diagnosis": {"investigator": "spec-investigator-{}".format(following), "judge": "judge-{}".format(following)}}
 
+    @serialized
     def down(self, task, role=None):
         """Close worker tabs and forget the workers. A read-only checkout's
         lifecycle ends here and it is removed; a writer's worktree stays for

@@ -4,7 +4,17 @@ Owner: `skills/rex-teamlead/rexlead/team.py` (the `team` command). It is the
 only writer. It is the only reader that migrates; `skills/rex-teamlead/rexlead/supervision_hook.py`
 (the Stop gate, `hooks/rex-team-stop.sh`) is a non-owner reader, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
-whole and atomically through a temporary file and `os.replace`. Report files
+whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`)
+and `os.replace`. Every command that writes the record does so under the advisory
+lock `$REX_TEAM_HOME/<task>.lock` (`fcntl.flock`, reentrant within a thread), so
+writers in separate processes lose no entry: `up`, `assign`, `diagnose`, `down`,
+`resolve`, `stow` and `retro` hold it for the whole command; `check`, `spawn` and
+the notes `authority`, `package`, `verdict` and `wait` leave in the ledger and
+attention list re-read the record and save it inside a short locked section, so
+their slow work (the runs, the agent starting, the network) never holds it.
+`status`, `standup`, `ledger`, `attention`, `resume` and `retros` only read, except that
+any command which reads an older record migrates it under the same lock, on a fresh
+read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
 ## Record, `schema_version` 8

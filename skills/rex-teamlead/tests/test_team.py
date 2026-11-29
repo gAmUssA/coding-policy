@@ -1603,6 +1603,121 @@ class RetroTest(Fixture):
         self.assertEqual(self.cli(fake, "retros", "--task", "t1", "--id", "r1")[2]["error"]["code"], "retro_unverified")
 
 
+def _run_commands(env, batches):
+    """A separate process running public `team` commands, each batch of argv `count` times; any non-zero exit is its exit code."""
+    for argv, count in batches:
+        for _ in range(count):
+            code = teammod.main(list(argv), rex=FakeRex().client(), stdout=io.StringIO(), stderr=io.StringIO(), env=env, now=lambda: SENT)
+            if code != 0:
+                raise SystemExit(code)
+
+
+class ConcurrencyTest(Fixture):
+    def committed(self, fake):
+        dev = self.spawned(fake)
+        worktree = Path(dev["worktree"])
+        (worktree / "lib.py").write_text("x = 2\n")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "change", cwd=worktree)
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=worktree, capture_output=True, text=True, check=True).stdout.strip()
+
+    def note(self, name, text):
+        path = Path(self.tmp.name) / name
+        path.write_text(text)
+        return str(path)
+
+    def test_public_commands_in_separate_processes_keep_every_fact_each_one_wrote(self):
+        import multiprocessing
+        tip = self.committed(FakeRex())
+        context = multiprocessing.get_context("fork")
+        stow, retro = self.note("stow.md", "handoff\n"), self.note("retro.md", "what held up\n")
+        check = ["check", "--task", "t1", "--role", "dev", "--candidate", tip]
+        jobs = [
+            [(check + ["--run", "true"], 12), (check + ["--run", "false"], 12)] * 3,
+            [(["stow", "--task", "t1", "--note", stow], 36)],
+            [(["retro", "--task", "t1", "--note", retro], 18)],
+            [(["package", "--task", "t1", "--candidate", tip], 36)],
+        ]
+        workers = [context.Process(target=_run_commands, args=(self.env, job)) for job in jobs]
+        for process in workers:
+            process.start()
+        # Every child is reaped even if an assertion above fails first; none is waited on by the clock.
+        self.addCleanup(lambda: [p.terminate() for p in workers if p.is_alive()])
+        for process in workers:
+            process.join()
+        self.assertEqual([process.exitcode for process in workers], [0, 0, 0, 0])
+        record = self.state()
+        events = [e["event"] for e in record["ledger"]]
+        self.assertEqual((len(record["stows"]), len(record["retros"]), events.count("package")), (36, 18, 1))
+        self.assertEqual((events.count("check") >= 2, record["workers"]["dev"]["check"] is not None), (True, True))
+
+    def test_migrating_an_old_record_takes_the_lock_and_a_current_record_never_does(self):
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        home = Path(self.env["REX_TEAM_HOME"])
+        for lock in home.glob("*.lock"):
+            lock.unlink()
+        self.cli(FakeRex(), "status", "--task", "t1")
+        self.assertEqual(list(home.glob("*.lock")), [])
+        old = self.state()
+        old["schema_version"] = 6
+        for field in ("retros", "lead_session"):
+            del old[field]
+        (home / "t1.json").write_text(json.dumps(old))
+        self.assertEqual(self.cli(FakeRex(), "status", "--task", "t1")[0], 0)
+        self.assertEqual((self.state()["schema_version"], sorted(p.name for p in home.glob("*.lock"))), (8, ["t1.lock"]))
+
+    def test_readers_migrating_an_old_record_in_separate_processes_never_drop_a_writers_entries(self):
+        import multiprocessing
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        context = multiprocessing.get_context("fork")
+        stow = self.note("stow.md", "handoff\n")
+        for round_number in range(12):
+            old = self.state()
+            old["schema_version"] = 6
+            for field in ("retros", "lead_session"):
+                del old[field]
+            path.write_text(json.dumps(old))
+            jobs = [[(["status", "--task", "t1"], 3)], [(["stow", "--task", "t1", "--note", stow], 1)], [(["standup", "--task", "t1"], 3)], [(["ledger", "--task", "t1"], 3)], [(["attention", "--task", "t1"], 3)]]
+            workers = [context.Process(target=_run_commands, args=(self.env, job)) for job in jobs]
+            self.addCleanup(lambda: [p.terminate() for p in workers if p.is_alive()])
+            before = len(old["stows"])
+            for process in workers:
+                process.start()
+            for process in workers:
+                process.join()
+            self.assertEqual([process.exitcode for process in workers], [0] * len(jobs), round_number)
+            record = self.state()
+            self.assertEqual((record["schema_version"], len(record["stows"]) - before), (8, 1), round_number)
+
+    def test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file(self):
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        store = teammod.Store(self.env["REX_TEAM_HOME"])
+        record = store.load("t1")
+        failures = []
+
+        def save():
+            try:
+                for _ in range(40):
+                    store.save(record)
+            except OSError as exc:
+                failures.append(exc)
+        threads = [threading.Thread(target=save) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(failures, [])
+        self.assertEqual(json.loads((Path(self.env["REX_TEAM_HOME"]) / "t1.json").read_text())["task"], "t1")
+        self.assertEqual(sorted(p.name for p in Path(self.env["REX_TEAM_HOME"]).glob("*.tmp")), [])
+
+    def test_the_lock_is_a_file_beside_the_record_and_is_not_read_as_one(self):
+        self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        team = teammod.Team(None, teammod.Store(self.env["REX_TEAM_HOME"]), Path(self.tmp.name) / "wt", now=lambda: SENT)
+        team._record("t1", "package", candidate="c", package="/p")
+        home = Path(self.env["REX_TEAM_HOME"])
+        self.assertEqual(sorted(p.name for p in home.iterdir() if p.is_file()), ["t1.json", "t1.lock"])
+
+
 class WaitTest(Fixture):
     def dispatched(self, fake):
         block = self.spawned(fake)["block"]
