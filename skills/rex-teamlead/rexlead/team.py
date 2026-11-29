@@ -673,9 +673,11 @@ class Team:
                     try:
                         record = json.loads(other.read_text())
                     except (OSError, ValueError):
+                        self.warn("team: keeping the lead marker: {} cannot be read".format(other.name))
                         return  # a record it cannot read might still be this terminal's round: keep the marker
                     version = record.get("schema_version") if isinstance(record, dict) else None
                     if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
+                        self.warn("team: keeping the lead marker: {} is of a schema_version this plugin does not read ({!r})".format(other.name, version))
                         return  # a version this plugin does not read might be this terminal's round: keep the marker
                     problem = invalid(record, version) or (None if record["task"] == other.stem else "it records task {!r}".format(record["task"]))
                     if problem:

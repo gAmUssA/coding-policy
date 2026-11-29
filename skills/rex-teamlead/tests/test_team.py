@@ -1913,7 +1913,7 @@ class MarkerLifecycleTest(Fixture):
             other.write_text(json.dumps(broken))
             self.cli(fake, "down", "--task", "t1")
             self.assertTrue(self.marker.exists(), broken)
-            self.assertTrue(any("keeping the lead marker" in w for w in self.warnings) or broken["schema_version"] == 0, self.warnings)
+            self.assertTrue(any("keeping the lead marker" in w and "t2.json" in w for w in self.warnings), self.warnings)
 
     def test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker(self):
         fake = FakeRex()
@@ -1931,6 +1931,7 @@ class MarkerLifecycleTest(Fixture):
         (Path(self.env["REX_TEAM_HOME"]) / "t2.json").write_text("{not json")
         self.cli(fake, "down", "--task", "t1")
         self.assertTrue(self.marker.exists())
+        self.assertTrue(any("t2.json cannot be read" in w for w in self.warnings), self.warnings)
 
     def test_the_release_never_removes_another_terminals_marker(self):
         fake = FakeRex()
