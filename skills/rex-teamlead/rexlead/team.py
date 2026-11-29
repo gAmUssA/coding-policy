@@ -701,6 +701,40 @@ class Team:
         except OSError as exc:
             self.warn("team: could not write the lead marker {} ({}) — the Stop gate will not hold this terminal if it fails".format(path, type(exc).__name__))
 
+    def _other_round_holds_the_marker(self, other):
+        """Whether another task's record, read under its lock, keeps this terminal's marker; a record it cannot trust keeps it, with a warning."""
+        try:
+            record = json.loads(other.read_text())
+        except (OSError, ValueError):
+            self.warn("team: keeping the lead marker: {} cannot be read — check its permissions, or restore or remove it, then run `team down` again".format(other.name))
+            return True  # a record it cannot read might still be this terminal's round
+        version = record.get("schema_version") if isinstance(record, dict) else None
+        if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
+            if type(version) is int and version > SCHEMA_VERSION:
+                self.warn("team: keeping the lead marker: {} is of schema_version {}, newer than this plugin reads ({}) — update coding-policy, then run `team down` again".format(other.name, version, SCHEMA_VERSION))
+            else:
+                self.warn("team: keeping the lead marker: {} has an invalid schema_version ({!r}) — restore it from a backup, or remove it only if its round is over, then run `team down` again".format(other.name, version))
+            return True  # a version this plugin does not read might be this terminal's round
+        problem = invalid(record, version) or (None if record["task"] == other.stem else "it records task {!r}".format(record["task"]))
+        if problem:
+            self.warn("team: keeping the lead marker: {} is malformed ({}) — restore it from a backup or remove it if its round is over, then run `team down` again".format(other.name, problem))
+            return True
+        if version < SCHEMA_VERSION:
+            # The owner migrates a record it reads (stateful-artifacts), under the lock the caller holds.
+            try:
+                record = self.store.load(other.stem)
+            except TeamError as exc:
+                self.warn("team: keeping the lead marker: {} could not be migrated ({}) — restore it from a backup, or remove it if its round is over, then run `team down` again".format(other.name, exc.message))
+                return True
+        if record["lead_session"] != self.lead_session or not record["workers"]:
+            return False  # a record migrated from before leads existed carries no lead_session
+        try:
+            live = self.rex.live_blocks(record["session"])
+        except RexError as exc:
+            self.warn("team: keeping the lead marker: Rex could not confirm the workers of {} ({}) — check the server with `rex whoami`, then run `team down` again".format(other.stem, exc.message))
+            return True
+        return any(worker["block"] in live for worker in record["workers"].values())  # a worker of another round this terminal leads is confirmed live
+
     def _release_lead(self, task):
         """Remove this terminal's marker once no other round it leads still has workers."""
         path = self._marker_path()
@@ -713,42 +747,17 @@ class Team:
                 for other in sorted(self.store.home.glob("*.json")):
                     if other.stem == task:
                         continue
+                    # The other task's lock is tried before its record is read and held through the read, the
+                    # validation and any migration. This `down` already holds its own task lock and the marker
+                    # lock, so that lock is never waited for: two concurrent `down` calls could deadlock on it.
                     try:
-                        record = json.loads(other.read_text())
-                    except (OSError, ValueError):
-                        self.warn("team: keeping the lead marker: {} cannot be read — check its permissions, or restore or remove it, then run `team down` again".format(other.name))
-                        return  # a record it cannot read might still be this terminal's round: keep the marker
-                    version = record.get("schema_version") if isinstance(record, dict) else None
-                    if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
-                        if type(version) is int and version > SCHEMA_VERSION:
-                            self.warn("team: keeping the lead marker: {} is of schema_version {}, newer than this plugin reads ({}) — update coding-policy, then run `team down` again".format(other.name, version, SCHEMA_VERSION))
-                        else:
-                            self.warn("team: keeping the lead marker: {} has an invalid schema_version ({!r}) — restore it from a backup, or remove it only if its round is over, then run `team down` again".format(other.name, version))
-                        return  # a version this plugin does not read might be this terminal's round: keep the marker
-                    problem = invalid(record, version) or (None if record["task"] == other.stem else "it records task {!r}".format(record["task"]))
-                    if problem:
-                        self.warn("team: keeping the lead marker: {} is malformed ({}) — restore it from a backup or remove it if its round is over, then run `team down` again".format(other.name, problem))
+                        with self.store.locked(other.stem, wait=False):
+                            keep = self._other_round_holds_the_marker(other)
+                    except Busy:
+                        self.warn("team: keeping the lead marker: {} is held by another command and was not read — run `team down` again once that command finishes".format(other.name))
                         return
-                    if version < SCHEMA_VERSION:
-                        # The owner migrates a record it reads (stateful-artifacts). This `down` holds its own task lock
-                        # and the marker lock, so the other task's lock is only tried: waiting on it could deadlock.
-                        try:
-                            record = self.store.load(other.stem, wait=False)
-                        except Busy:
-                            self.warn("team: keeping the lead marker: {} is held by another command and is of an older schema — run `team down` again once that command finishes".format(other.name))
-                            return
-                        except TeamError as exc:
-                            self.warn("team: keeping the lead marker: {} could not be migrated ({}) — restore it from a backup, or remove it if its round is over, then run `team down` again".format(other.name, exc.message))
-                            return
-                    if record["lead_session"] != self.lead_session or not record["workers"]:
-                        continue  # a record migrated from before leads existed carries no lead_session
-                    try:
-                        live = self.rex.live_blocks(record["session"])
-                    except RexError as exc:
-                        self.warn("team: keeping the lead marker: Rex could not confirm the workers of {} ({}) — check the server with `rex whoami`, then run `team down` again".format(other.stem, exc.message))
+                    if keep:
                         return
-                    if any(worker["block"] in live for worker in record["workers"].values()):
-                        return  # a worker of another round this terminal leads is confirmed live
                 path.unlink(missing_ok=True)
         except OSError as exc:
             self.warn("team: could not remove the lead marker {} ({})".format(path, type(exc).__name__))
