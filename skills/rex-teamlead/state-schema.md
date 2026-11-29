@@ -6,20 +6,38 @@ only writer and the only reader. One record per task at
 whole and atomically through a temporary file and `os.replace`. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
-## Record, `schema_version` 4
+## Record, `schema_version` 5
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `4` |
+| `schema_version` | integer | `5` |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
 | `workers` | object | Role name → worker, below |
+| `ledger` | array | Required at `schema_version` 5, empty by default; each entry is a ledger entry, below. Added in `schema_version` 5 |
 | `diagnoses` | array | Required at `schema_version` 4, empty by default; each entry is a diagnosis, below. Added in `schema_version` 4 |
+
+Ledger entry, one per fact a command reached an answer on. Every entry carries
+`event` and `at` (ISO-8601 with a UTC offset) and exactly the fields its event
+names; no other key is allowed:
+
+| `event` | Fields | Written by |
+| --- | --- | --- |
+| `authority` | `repo`, `viewer_login`, `owner_login` (strings), `authorized` (boolean) | `authority`, on a verdict |
+| `check` | `role`, `candidate`, `verdict` (strings) | `check`, once its runs are classified |
+| `package` | `candidate`, `package` (strings) | `package` |
+| `verdict` | `role`, `candidate`, `verdict`, `report` (strings) | `verdict`, on a valid report |
+
+An entry whose fields already appear in the ledger is not added again; `at` is
+the first time. A refused command adds nothing. `ledger` prints the entries in
+the order the facts arrived, with each recorded diagnosis. The ledger is a
+last-seen snapshot of what each command answered, never proof the branch is
+still there.
 
 Diagnosis, one per recorded `diagnose`:
 
@@ -91,9 +109,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `4`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
-- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list; each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4) was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `5`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list; each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5) was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.
