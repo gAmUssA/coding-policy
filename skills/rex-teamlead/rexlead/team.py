@@ -555,7 +555,7 @@ class Team:
         if record and record["repo"] != str(repo):
             raise TeamError("repo_mismatch", "task {} belongs to {} — use another task id for {}".format(task, record["repo"], repo))
         if record and any(s.get("session_id") == record["session"] for s in self.rex.sessions()):
-            return {"task": task, "session": record["session"], "base": record["base"], "reused": True, "workers": sorted(record["workers"])}
+            return {"task": task, "session": record["session"], "base": record["base"], "reused": True, "workers": sorted(record["workers"]), **self._kept(record)}
         session, window, _ = self.rex.new_session("team-" + task, str(repo))
         shell_tab = "shell · " + repo.name
         try:
@@ -571,7 +571,7 @@ class Team:
             record = {"schema_version": SCHEMA_VERSION, "task": task, "repo": str(repo), "base": git(repo, "rev-parse", "HEAD"),
                       "session": session, "workers": {}, "diagnoses": [], "ledger": [], "attention": [], "stows": []}
         self.store.save(record)
-        return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **tab}
+        return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **self._kept(record), **tab}
 
     def spawn(self, task, role, agent, model=None, effort=None, ref=None, read_only=False, timeout=READY_TIMEOUT_SEC):
         check_name(role, "role")
@@ -1055,6 +1055,11 @@ class Team:
             return False
         record["ledger"].append({"event": event, "at": self.now().isoformat(), **fields})
         return True
+
+    @staticmethod
+    def _kept(record):
+        """What an earlier lead left in the record: the open obligations and the stowed notes."""
+        return {"open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "stows": len(record["stows"])}
 
     def _open(self, record, kind, role, detail):
         """Add an obligation to `record` unless an open one for this kind and role exists; True when it was added."""

@@ -26,7 +26,7 @@ skills/rex-teamlead/state-schema.md
 
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
-| `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `tab_label` | Creates or reuses the task's Rex session and state record |
+| `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record |
 | `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `tab_label` | Creates or adopts a worktree, opens the worker's tab |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
@@ -48,6 +48,15 @@ Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
 `agent_failed`, `not_independent`, `worker_busy`, `role_taken`,
 `worktree_conflict`, `check_mismatch`, `check_unsupported`, `check_dirty`, `check_interrupted`, `rex_failed`, `git_failed` or `state_corrupt`, with the fix in its `message`; exit 2 is `usage_error`.
 Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
+
+`attention` lists a blocked, errored or stalled worker, an exhausted allowance,
+an unconfirmed delivery and a `stop` ruling; every other refusal is in the
+command's error. Before you hand the round to another lead, `stow` a note of
+where it stands:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh stow --task <task> --note <note-file>
+```
 
 ## Step 1 — Confirm the Round
 
@@ -74,8 +83,9 @@ Creates or reuses the task's Rex session and records the base commit:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh up --task <task> --repo <repo-path>
 ```
 
-A reused session (`reused: true`) means an earlier lead left the round: read
-what it kept before anything else:
+`open_attention` above 0 or `stows` above 0 means an earlier lead left the
+round, whether or not the Rex session survived (`reused`): read what it kept
+before anything else:
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh resume --task <task>
@@ -84,17 +94,12 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 
 - `resume` returns a hint, never the round's state: rebuild the state from `status` and `ledger`
 - `memory_unverified` or `no_stow` — carry on from `status` and `ledger` alone
-- Present each open obligation to the operator before any other action
+- Every obligation is a last-seen snapshot: check it against `status` before you present it
+- A `blocked`, `error` or `stall` obligation whose worker `status` now shows working or delivered is recovered: `resolve` it, quoting that `status`
+- A `fix_exhausted`, `stopped` or `delivery_unconfirmed` obligation stands until the operator answers: present it
+- Mark an obligation `unverified` when `status` cannot show its worker
+- Present each standing obligation to the operator before any other action
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
-
-Whenever a later step tells you to tell the operator about a blocked, errored
-or stalled worker, an exhausted allowance, an unconfirmed delivery or a `stop`
-ruling, `attention` lists it; every other refusal is in the command's error. Before you hand the round to another lead, `stow` a note of where it
-stands:
-
-```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh stow --task <task> --note <note-file>
-```
 
 Proceed immediately to Step 3.
 

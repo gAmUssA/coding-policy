@@ -1177,6 +1177,21 @@ class AttentionTest(Fixture):
     def open_entries(self, fake):
         return self.cli(fake, "attention", "--task", "t1")[1]["entries"]
 
+    def test_up_reports_what_an_earlier_lead_kept_even_after_a_rex_restart(self):
+        fake = FakeRex()
+        block, _ = self.dispatched(fake)
+        self.waited(fake, block, status("error"))
+        self.cli(fake, "stow", "--task", "t1", "--note", self.note())
+        again = self.cli(FakeRex(live=()), "up", "--task", "t1", "--repo", str(self.repo))[1]
+        self.assertEqual((again["reused"], again["open_attention"], again["stows"]), (False, 1, 1))
+        same = self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[1]
+        self.assertEqual((same["reused"], same["open_attention"], same["stows"]), (True, 1, 1))
+
+    def note(self):
+        path = Path(self.tmp.name) / "note.md"
+        path.write_text("lead notes\n")
+        return str(path)
+
     def test_a_delivered_report_opens_nothing(self):
         fake = FakeRex()
         block, sent = self.dispatched(fake)
