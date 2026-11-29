@@ -96,12 +96,13 @@ class Stream:
 class FakeRex:
     """The `rex` CLI: sessions, blocks with a current status, and recorded writes."""
 
-    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False, fail_paste: bool | str = False, fail_keys: bool | str = False):
+    def __init__(self, statuses=None, events=(), close_stream=False, live=(SESSION,), fail_run=False, new_session=SESSION, fail_label=False, bad_ls=False, bad_blocks=False, fail_paste: bool | str = False, fail_keys: bool | str = False, bad_sessions=()):
         self.statuses = dict(statuses or {})
         self.fail_run = fail_run
         self.fail_label = fail_label
         self.bad_ls = bad_ls
         self.bad_blocks = bad_blocks
+        self.bad_sessions = set(bad_sessions)
         self.fail_paste = fail_paste
         self.fail_keys = fail_keys
         self.tab_labels = {}
@@ -137,6 +138,8 @@ class FakeRex:
             window, label = [json.loads(part.split("]]", 1)[0]) for part in argv[5].split("([[")[1:]]
             self.tab_labels[window] = label
             return Done(0, '[{"revision":3}]')
+        if verb == "do" and "list_blocks" in argv[5] and argv[3] in self.bad_sessions:
+            return Done(0, "{}")
         if verb == "do" and "list_blocks" in argv[5] and self.bad_blocks:
             return Done(0, "{}")
         if verb == "do" and "list_blocks" in argv[5]:
@@ -198,11 +201,16 @@ class Fixture(unittest.TestCase):
         self.brief.write_text("# Brief\n\nAdd a function.\n")
 
     def cli(self, fake: "FakeRex", *argv: str) -> "tuple[int, dict[str, Any], dict[str, Any]]":
-        """Exit code, parsed stdout and parsed stderr; an empty stream parses as {}."""
+        """Exit code, parsed stdout and parsed stderr; an empty stream parses as {}.
+
+        Stderr is warnings (`self.warnings`, plain lines) and, on a failure, the JSON envelope as its last line."""
         out, err = io.StringIO(), io.StringIO()
         code = teammod.main(list(argv), rex=fake.client(), stdout=out, stderr=err, env=self.env, now=self.clock,
                             nonce=lambda: "{:016x}".format(next(self.nonces)))
-        return code, (json.loads(out.getvalue()) if out.getvalue() else {}), (json.loads(err.getvalue()) if err.getvalue() else {})
+        lines = [line for line in err.getvalue().splitlines() if line.strip()]
+        envelope = lines.pop() if lines and lines[-1].startswith("{") else None
+        self.warnings = lines
+        return code, (json.loads(out.getvalue()) if out.getvalue() else {}), (json.loads(envelope) if envelope else {})
 
     def state(self):
         return json.loads((Path(self.env["REX_TEAM_HOME"]) / "t1.json").read_text())
@@ -1763,6 +1771,8 @@ class MarkerLifecycleTest(Fixture):
         (Path(self.env["REX_TEAM_HOME"]) / "leads").write_text("a file where the directory goes")
         code, out, _ = self.up(FakeRex())
         self.assertEqual((code, out["reused"]), (0, False))
+        self.assertEqual(len(self.warnings), 1)
+        self.assertIn("could not write the lead marker", self.warnings[0])
 
     def test_closing_every_worker_of_the_only_round_removes_the_marker(self):
         fake = FakeRex()
@@ -1826,6 +1836,8 @@ class MarkerLifecycleTest(Fixture):
         self.marker.parent.write_text("a file where the directory goes")
         code, out, _ = self.cli(fake, "down", "--task", "t1")
         self.assertEqual((code, out["closed"]), (0, ["dev"]))
+        self.assertEqual(len(self.warnings), 1)
+        self.assertIn("could not remove the lead marker", self.warnings[0])
         self.assertEqual(self.cli(fake, "down", "--task", "t1")[0], 0)
 
     def test_a_reconnecting_spawn_marks_the_terminal_again(self):
@@ -1855,6 +1867,63 @@ class MarkerLifecycleTest(Fixture):
         leading = [t for t in ("t1", "t2") if json.loads((home / (t + ".json")).read_text())["workers"]]
         self.assertEqual((leading, self.marker.exists()), ([], False))
 
+    def test_another_round_whose_workers_are_gone_from_rex_no_longer_keeps_the_marker(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        block = self.spawn(fake, "t2")[1]["block"]
+        self.spawn(fake, "t1")
+        fake.statuses.pop(block)
+        self.cli(fake, "down", "--task", "t1")
+        self.assertFalse(self.marker.exists())
+
+    def test_another_round_whose_session_is_gone_from_rex_no_longer_keeps_the_marker(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        self.spawn(fake, "t2")
+        self.spawn(fake, "t1")
+        fake.live = []
+        self.cli(fake, "down", "--task", "t1")
+        self.assertFalse(self.marker.exists())
+
+    def test_rex_unable_to_answer_keeps_the_marker_and_says_so(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        self.spawn(fake, "t2")
+        self.spawn(fake, "t1")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        record = json.loads(other.read_text())
+        record["session"] = "session:t2-elsewhere"
+        other.write_text(json.dumps(record))
+        fake.live.append("session:t2-elsewhere")
+        fake.bad_sessions = {"session:t2-elsewhere"}
+        self.cli(fake, "down", "--task", "t1")
+        self.assertTrue(self.marker.exists())
+        self.assertTrue(any("Rex could not confirm the workers of t2" in w for w in self.warnings), self.warnings)
+
+    def test_a_malformed_record_of_any_readable_version_keeps_the_marker_and_says_so(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        self.up(fake, "t2")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        good = json.loads(other.read_text())
+        for broken in ({**good, "schema_version": 0}, {k: v for k, v in good.items() if k != "stows"}, {**good, "workers": {"dev": {"agent": "claude"}}}, {**good, "task": "other"}):
+            other.write_text(json.dumps(broken))
+            self.cli(fake, "down", "--task", "t1")
+            self.assertTrue(self.marker.exists(), broken)
+            self.assertTrue(any("keeping the lead marker" in w and "t2.json" in w for w in self.warnings), self.warnings)
+
+    def test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker(self):
+        fake = FakeRex()
+        self.up(fake, "t1")
+        other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
+        other.write_text(json.dumps({"schema_version": 6, "task": "t2", "repo": "/r", "base": "b", "session": "s", "workers": {},
+                                     "diagnoses": [], "ledger": [], "attention": [], "stows": []}))
+        self.cli(fake, "down", "--task", "t1")
+        self.assertFalse(self.marker.exists())
+
     def test_a_record_that_cannot_be_read_keeps_the_marker(self):
         fake = FakeRex()
         self.up(fake, "t1")
@@ -1862,6 +1931,7 @@ class MarkerLifecycleTest(Fixture):
         (Path(self.env["REX_TEAM_HOME"]) / "t2.json").write_text("{not json")
         self.cli(fake, "down", "--task", "t1")
         self.assertTrue(self.marker.exists())
+        self.assertTrue(any("t2.json cannot be read" in w for w in self.warnings), self.warnings)
 
     def test_the_release_never_removes_another_terminals_marker(self):
         fake = FakeRex()

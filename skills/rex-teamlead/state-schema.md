@@ -201,7 +201,13 @@ it cannot write is a warning, never a failure). `down` that leaves a task with n
 workers removes it, unless another record bound to this terminal still has workers or
 is of a version this plugin does not read or cannot be read; `spawn` writes it again,
 so a terminal that leads workers is always marked, including on a spawn that only
-reconnects. The decision to write or remove the marker runs under the advisory lock
+reconnects. Before removing it, `down` validates every other record with the record validator.
+It reads them directly and never migrates one, because a migration would take that
+task's lock while this `down` holds its own and the marker lock (ADR 0031): a record that is malformed, names another task than its file,
+or is of a version it does not read keeps the marker with a warning, and a record bound to
+this terminal that still lists workers keeps it only when Rex confirms one of those
+worker blocks is live; Rex unable to answer keeps the marker with a warning. The
+decision to write or remove the marker runs under the advisory lock
 `$REX_TEAM_HOME/lead-<session id>.lock`, and a record of a readable version but of a
 shape this plugin does not accept keeps the marker. A marker that cannot be removed
 is a warning on stderr, never a failed `down`. A marker that outlives its round (a lead that never ran `down`) holds that

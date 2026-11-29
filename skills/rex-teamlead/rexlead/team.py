@@ -629,7 +629,8 @@ def serialized(method):
 
 
 class Team:
-    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh", lead_session=None):
+    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh", lead_session=None, warn=None):
+        self.warn = warn or (lambda message: print(message, file=sys.stderr))
         self.gh_bin = gh_bin
         self.lead_session = lead_session or None
         self.rex = rex
@@ -655,7 +656,7 @@ class Team:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("schema_version: {}\n".format(LEAD_MARKER_VERSION))
         except OSError as exc:
-            print("team: could not write the lead marker {} ({}) — the Stop gate will not hold this terminal if it fails".format(path, type(exc).__name__), file=sys.stderr)
+            self.warn("team: could not write the lead marker {} ({}) — the Stop gate will not hold this terminal if it fails".format(path, type(exc).__name__))
 
     def _release_lead(self, task):
         """Remove this terminal's marker once no other round it leads still has workers."""
@@ -672,17 +673,28 @@ class Team:
                     try:
                         record = json.loads(other.read_text())
                     except (OSError, ValueError):
+                        self.warn("team: keeping the lead marker: {} cannot be read".format(other.name))
                         return  # a record it cannot read might still be this terminal's round: keep the marker
                     version = record.get("schema_version") if isinstance(record, dict) else None
-                    if type(version) is not int or version > SCHEMA_VERSION:
-                        return  # a record of a version this plugin does not read might be this terminal's: keep the marker
-                    if version >= 7 and not (isinstance(record.get("workers"), dict) and "lead_session" in record):
-                        return  # a record of a version it reads but of a shape it does not: keep the marker
-                    if version >= 7 and record["lead_session"] == self.lead_session and record["workers"]:
+                    if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
+                        self.warn("team: keeping the lead marker: {} is of a schema_version this plugin does not read ({!r})".format(other.name, version))
+                        return  # a version this plugin does not read might be this terminal's round: keep the marker
+                    problem = invalid(record, version) or (None if record["task"] == other.stem else "it records task {!r}".format(record["task"]))
+                    if problem:
+                        self.warn("team: keeping the lead marker: {} is malformed ({})".format(other.name, problem))
                         return
+                    if version < 7 or record["lead_session"] != self.lead_session or not record["workers"]:
+                        continue
+                    try:
+                        live = self.rex.live_blocks(record["session"])
+                    except RexError as exc:
+                        self.warn("team: keeping the lead marker: Rex could not confirm the workers of {} ({})".format(other.stem, exc.message))
+                        return
+                    if any(worker["block"] in live for worker in record["workers"].values()):
+                        return  # a worker of another round this terminal leads is confirmed live
                 path.unlink(missing_ok=True)
         except OSError as exc:
-            print("team: could not remove the lead marker {} ({})".format(path, type(exc).__name__), file=sys.stderr)
+            self.warn("team: could not remove the lead marker {} ({})".format(path, type(exc).__name__))
 
     @serialized
     def up(self, task, repo):
@@ -1596,7 +1608,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
     home = env.get("REX_TEAM_HOME") or str(Path.home() / ".rex-team")
     # Worker checkouts live under ~/.worktrees/ (rules/agent-team-operation.md Workers).
     team = Team(rex or Rex(binary=args.rex), Store(home), str(Path(env.get("HOME") or Path.home()) / ".worktrees"), now=now,
-                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), **({"nonce": nonce} if nonce else {}))
+                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), warn=lambda message: print(message, file=stderr), **({"nonce": nonce} if nonce else {}))
     try:
         if args.command == "up":
             result = team.up(args.task, args.repo)
