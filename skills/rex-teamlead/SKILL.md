@@ -40,6 +40,9 @@ skills/rex-teamlead/state-schema.md
 | `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
 | `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 1 `note_unreadable`, exit 2 for an empty or over-long note |
 | `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
+| `standup` | `--task` | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `open_attention`, `markdown` (a fixed-width table) | None; reads Rex's live status per worker |
+| `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
+| `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; exit 1 `worktree_remove_failed` keeps the worker for a retry |
@@ -48,6 +51,9 @@ Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
 `agent_failed`, `not_independent`, `worker_busy`, `role_taken`,
 `worktree_conflict`, `check_mismatch`, `check_unsupported`, `check_dirty`, `check_interrupted`, `rex_failed`, `git_failed` or `state_corrupt`, with the fix in its `message`; exit 2 is `usage_error`.
 Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
+
+The operator asking where everyone stands mid-round: run `standup`, which prints a
+table from the record and Rex's live status, and relay the table without commentary.
 
 `attention` lists a blocked, errored or stalled worker, an exhausted allowance,
 an unconfirmed delivery and a `stop` ruling; every other refusal is in the
@@ -161,7 +167,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign
 Steps 14 and 19 add `--fix`; a stall resend or a check or candidate correction
 never does.
 `fix_exhausted` — tell the operator the open findings, then run Step 20.
-`fix_stopped` — run the Step 21 closure command and finish here without proceeding to Step 22.
+`fix_stopped` — run Step 21, then Step 22, then finish without proceeding to Step 23.
 A failed `assign` is routed by its error code; never run `down` for it:
 
 - `rex_failed` — Rex refused the paste; nothing was sent or counted
@@ -238,12 +244,12 @@ developer as a correction without the operator's instruction:
 - Stop for the operator's decision
 - If the operator requests a supported checkout or candidate, send the developer a correction brief through Step 6
 - If the operator supplies a supported checkout of the same candidate, proceed immediately to Step 9
-- If the operator ends the round, run the Step 21 closure command and finish here without proceeding to Step 22
+- If the operator ends the round, run Step 21, then Step 22, then finish without proceeding to Step 23
 
 `check_interrupted` means no verdict was reached. Stop and report its `message`
 to the operator. If the operator requests a rerun, proceed immediately to
-Step 9. If the operator ends the round, run the Step 21 closure command and
-finish here without proceeding to Step 22.
+Step 9. If the operator ends the round, run Step 21, then Step 22,
+then finish without proceeding to Step 23.
 
 Route on `verdict`:
 
@@ -254,7 +260,7 @@ Route on `verdict`:
 - Stop for the operator's decision
 - If the operator authorizes another correction, send the developer a correction brief through Step 6
 - If the operator requests a rerun, proceed immediately to Step 9
-- If the operator ends the round, run the Step 21 closure command and finish here without proceeding to Step 22
+- If the operator ends the round, run Step 21, then Step 22, then finish without proceeding to Step 23
 - `invalid` — the check itself is broken, never a code defect for the fix loop
 - Tell the operator each invalid command and its `reason`
 - Stop until the operator reports the environment repaired
@@ -328,8 +334,9 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 8
 - When `assign --fix` answers `fix_exhausted`, run Step 20
 - When it answers `fix_stopped`, tell the operator the remaining findings
-- Then run the Step 21 closure command
-- Then finish here without proceeding to Step 22
+- Then run Step 21
+- Then run Step 22
+- Then finish without proceeding to Step 23
 
 The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
 
@@ -432,11 +439,28 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagno
 - `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`
 - For `continue` or `restructure`, never close the round
 - `remedy: stop` — tell the operator the remaining blocking findings
-- For `stop` only, run the Step 21 closure command
-- For `stop` only, finish here without proceeding to Step 22
+- For `stop` only, run Step 21
+- For `stop` only, run Step 22
+- For `stop` only, finish without proceeding to Step 23
 - Any error — route it by the error table in the reference
 
-## Step 21 — Close the Round
+## Step 21 — Write the Retrospective
+
+Runs before the workers are closed, because closing them removes the assignments and
+fix rounds its digest counts, and on every route that ends the round, whether or not
+the branch ships. Read the ledger, the reports and the diagnoses,
+write what held up the round and what to change next time in a note file, and
+save it; the command prepends a digest it computes from the record:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro --task <task> --note <note-file>
+```
+
+- Put the retrospective's `path` in the pull request body's Policy and risks section
+- `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
+- Proceed immediately to Step 22
+
+## Step 22 — Close the Round
 
 Close the worker tabs. Reviewer checkouts are removed; the developer's
 worktree stays for the release:
@@ -445,9 +469,9 @@ worktree stays for the release:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down --task <task>
 ```
 
-Proceed immediately to Step 22.
+Proceed immediately to Step 23, unless the route that brought you here says to finish after this step.
 
-## Step 22 — Release the Branch
+## Step 23 — Release the Branch
 
 Run `ledger`, and put its authority, check, review and test entries and each
 diagnosis in the pull request body's Policy and risks section, one line each:

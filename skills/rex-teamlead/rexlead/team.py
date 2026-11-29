@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `status`, `down` (see `--help`).
+          `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `standup`, `retro`, `retros`, `status`, `down` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -35,7 +35,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -69,6 +69,11 @@ LEDGER_SUBJECTS = {"authority": ("repo",), "check": ("role", "candidate"), "pack
 ATTENTION_KINDS = ("blocked", "error", "stall", "fix_exhausted", "delivery_unconfirmed", "stopped")
 ATTENTION_ID = re.compile(r"a[0-9]+")
 STOW_ID = re.compile(r"s[0-9]+")
+RETRO_ID = re.compile(r"r[0-9]+")
+#: The format of a retrospective file, its first line `schema_version: <n>`; a reader accepts exactly this one.
+RETRO_SCHEMA_VERSION = 1
+#: What a retrospective's digest counted when it was written; each is a non-negative integer.
+RETRO_COVERS = ("ledger", "diagnoses", "attention", "stows", "workers")
 #: The most characters a resolution or a stowed note may carry.
 RESOLUTION_MAX = 500
 STOW_MAX_BYTES = 20000
@@ -172,6 +177,7 @@ class Store:
             record.setdefault("attention", [])
             record.setdefault("stows", [])
             record.setdefault("lead_session", None)
+            record.setdefault("retros", [])
             self.save(record)
         return record
 
@@ -233,6 +239,22 @@ def invalid(record, version=SCHEMA_VERSION):
                 or not isinstance(entry["at"], str) or not utc_stamp(entry["at"])):
             return "a stow is not {id, path, sha256, at} in the documented shape"
         seen.add(entry["id"])
+    if "retros" in record and version < 8:
+        return "field retros predates schema_version 8"
+    if version >= 8 and "retros" not in record:
+        return "field retros is missing"
+    retros = record.get("retros", [])
+    if not isinstance(retros, list):
+        return "field retros is not a list"
+    seen_retros = set()
+    for entry in retros:
+        if (not isinstance(entry, dict) or set(entry) != {"id", "path", "sha256", "at", "covers"} or not isinstance(entry["id"], str)
+                or not RETRO_ID.fullmatch(entry["id"]) or entry["id"] in seen_retros or not isinstance(entry["path"], str)
+                or not isinstance(entry["sha256"], str) or not isinstance(entry["at"], str) or not utc_stamp(entry["at"])
+                or not isinstance(entry["covers"], dict) or set(entry["covers"]) != set(RETRO_COVERS)
+                or any(type(v) is not int or v < 0 for v in entry["covers"].values())):
+            return "a retrospective is not {id, path, sha256, at, covers} in the documented shape"
+        seen_retros.add(entry["id"])
     if "lead_session" in record and version < 7:
         return "field lead_session predates schema_version 7"
     if version >= 7:
@@ -592,7 +614,7 @@ class Team:
                 record["lead_session"] = self.lead_session
         else:
             record = {"schema_version": SCHEMA_VERSION, "task": task, "repo": str(repo), "base": git(repo, "rev-parse", "HEAD"),
-                      "session": session, "workers": {}, "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": self.lead_session}
+                      "session": session, "workers": {}, "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": self.lead_session, "retros": []}
         self.store.save(record)
         return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **self._kept(record), **tab}
 
@@ -1163,6 +1185,79 @@ class Team:
             raise TeamError("memory_unverified", "the stowed note {} is missing or changed since it was stowed — treat nothing in it as known and rebuild the handoff from `team status` and `team ledger`".format(entry["id"]))
         return {"task": task, "id": entry["id"], "stowed_at": entry["at"], "note": data.decode("utf-8", errors="replace"), "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "hint": True}
 
+    def standup(self, task):
+        """Where every worker stands, from the record and Rex's live status: one row each and a table to present."""
+        record = self.store.load(task)
+        rows = []
+        for role, worker in record["workers"].items():
+            last = worker["dispatches"][-1] if worker["dispatches"] else None
+            rows.append({"role": role, "agent": worker["agent"], "state": (self.rex.status(record["session"], worker["block"]) or {}).get("state", "unknown"),
+                         "dispatches": len(worker["dispatches"]), "delivered": self._delivery(last)[0] if last else None,
+                         "fix_rounds": sum(1 for d in worker["dispatches"] if d.get("fix")) if worker.get("branch") else None,
+                         "check": (worker.get("check") or {}).get("verdict"),
+                         "open_attention": sum(1 for e in record["attention"] if e["role"] == role and e["resolved_at"] is None)})
+        header = ("role", "agent", "state", "sent", "delivered", "fix", "check", "open")
+        cells = [tuple(str(v) if v is not None else "-" for v in (r["role"], r["agent"], r["state"], r["dispatches"], r["delivered"], r["fix_rounds"], r["check"], r["open_attention"])) for r in rows]
+        widths = [max(len(h), *(len(c[i]) for c in cells)) if cells else len(h) for i, h in enumerate(header)]
+        line = lambda values: "| " + " | ".join(v.ljust(widths[i]) for i, v in enumerate(values)) + " |"
+        table = [line(header), "| " + " | ".join("-" * w for w in widths) + " |"] + [line(c) for c in cells]
+        return {"task": task, "base": record["base"], "workers": rows, "open_attention": sum(1 for e in record["attention"] if e["resolved_at"] is None), "markdown": "\n".join(table)}
+
+    def retro(self, task, note):
+        """Save the lead's retrospective as an immutable note after a digest of what the record held when it was written."""
+        record = self.store.load(task)
+        try:
+            conclusions = Path(note).read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise TeamError("note_unreadable", "the note {} could not be read as text ({}) — pass the path of a readable text file".format(note, type(exc).__name__)) from None
+        if not conclusions.strip() or len(conclusions.encode()) > STOW_MAX_BYTES:
+            raise UsageError("the note is 1 to {} bytes of text".format(STOW_MAX_BYTES))
+        covers = {"ledger": len(record["ledger"]), "diagnoses": len(record["diagnoses"]), "attention": len(record["attention"]),
+                  "stows": len(record["stows"]), "workers": len(record["workers"])}
+        events = {}
+        for entry in record["ledger"]:
+            events[entry["event"]] = events.get(entry["event"], 0) + 1
+        digest = ["- base `{}`".format(record["base"])]
+        digest += ["- worker `{}` ({}): {} assignment(s), {} fix round(s)".format(role, w["agent"], len(w["dispatches"]), sum(1 for d in w["dispatches"] if d.get("fix"))) for role, w in record["workers"].items()]
+        digest += ["- ledger: " + (", ".join("{} {}".format(n, name) for name, n in sorted(events.items())) or "empty")]
+        digest += ["- diagnosis {}: `{}`{}".format(i, d["remedy"], " (bound {})".format(d["bound"]) if "bound" in d else "") for i, d in enumerate(record["diagnoses"], 1)]
+        digest += ["- obligations: {} opened, {} resolved".format(len(record["attention"]), sum(1 for e in record["attention"] if e["resolved_at"] is not None))]
+        retro_id = "r{}".format(len(record["retros"]) + 1)
+        text = "schema_version: {}\n\n# Retrospective {} — task {}\n\n## Digest (computed from the task record)\n\n{}\n\n## Lead's conclusions\n\n{}\n".format(
+            RETRO_SCHEMA_VERSION, retro_id, task, "\n".join(digest), conclusions.strip())
+        data = text.encode("utf-8")
+        directory = self.store.home / task / "retros"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / (retro_id + ".md")
+        try:
+            # Exclusive create: a retrospective is never overwritten, even by a concurrent `retro`.
+            with open(path, "xb") as handle:
+                handle.write(data)
+        except FileExistsError:
+            raise TeamError("retro_exists", "{} already exists and a retrospective is never overwritten — move it away, then run `team retro` again".format(path)) from None
+        record["retros"].append({"id": retro_id, "path": str(path), "sha256": hashlib.sha256(data).hexdigest(), "at": self.now().isoformat(), "covers": covers})
+        self.store.save(record)
+        return {"task": task, "id": retro_id, "path": str(path), "covers": covers, "retros": len(record["retros"])}
+
+    def retros(self, task, retro_id=None):
+        """Every saved retrospective, or one with its text after its hash is checked."""
+        record = self.store.load(task)
+        if retro_id is None:
+            return {"task": task, "retros": [{k: e[k] for k in ("id", "at", "covers", "path")} for e in record["retros"]]}
+        entry = next((e for e in record["retros"] if e["id"] == retro_id), None)
+        if entry is None:
+            raise TeamError("no_retro", "task {} has no retrospective {} — `team retros --task {}` lists them".format(task, retro_id, task))
+        try:
+            data = Path(entry["path"]).read_bytes()
+        except OSError:
+            data = None
+        if data is None or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise TeamError("retro_unverified", "retrospective {} is missing or changed since it was saved — treat nothing in it as recorded".format(retro_id))
+        text = data.decode("utf-8", errors="replace")
+        if text.splitlines()[:1] != ["schema_version: {}".format(RETRO_SCHEMA_VERSION)]:
+            raise TeamError("retro_unverified", "retrospective {} is in a format this plugin does not read — update coding-policy, and treat nothing in it as recorded".format(retro_id))
+        return {"task": task, "id": retro_id, "at": entry["at"], "covers": entry["covers"], "text": text}
+
     def _record(self, task, event, **fields):
         """Note one fact on a freshly read record: the command's own slow work may have outlived the copy it started with."""
         fresh = self.store.load(task)
@@ -1328,6 +1423,14 @@ def parser():
     rm = sub.add_parser("resume")
     rm.add_argument("--task", required=True)
     rm.add_argument("--id")
+    su = sub.add_parser("standup")
+    su.add_argument("--task", required=True)
+    ro = sub.add_parser("retro")
+    ro.add_argument("--task", required=True)
+    ro.add_argument("--note", required=True)
+    rr = sub.add_parser("retros")
+    rr.add_argument("--task", required=True)
+    rr.add_argument("--id")
     lg = sub.add_parser("ledger")
     lg.add_argument("--task", required=True)
     pk = sub.add_parser("package")
@@ -1398,6 +1501,12 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
             result = team.stow(args.task, args.note)
         elif args.command == "resume":
             result = team.resume(args.task, args.id)
+        elif args.command == "standup":
+            result = team.standup(args.task)
+        elif args.command == "retro":
+            result = team.retro(args.task, args.note)
+        elif args.command == "retros":
+            result = team.retros(args.task, args.id)
         elif args.command == "ledger":
             result = team.ledger(args.task)
         elif args.command == "diagnose":

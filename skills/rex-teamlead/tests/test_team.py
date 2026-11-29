@@ -15,6 +15,7 @@ if _ROOT not in _sys.path:
     _sys.path.insert(0, _ROOT)
 
 import datetime as dt
+import hashlib
 import io
 import itertools
 import json
@@ -258,16 +259,17 @@ class UpTest(Fixture):
         self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
         old = self.state()
         old["schema_version"] = 6
+        del old["retros"]
         del old["lead_session"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["lead_session"]), (7, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["lead_session"]), (8, None))
 
     def test_up_opens_one_session_and_records_the_base(self):
         code, out, _ = self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual((code, out["session"], out["reused"]), (0, SESSION, False))
         record = self.state()
-        self.assertEqual((record["schema_version"], record["base"]), (7, out["base"]))
+        self.assertEqual((record["schema_version"], record["base"]), (8, out["base"]))
 
     def test_up_reuses_a_live_session_and_names_its_workers(self):
         fake = FakeRex()
@@ -1415,6 +1417,163 @@ class MemoryTest(Fixture):
         self.assertEqual(self.state()["stows"], [])
 
 
+class StandupTest(Fixture):
+    def test_each_worker_has_a_row_with_its_live_state_and_a_table_to_present(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        fake.statuses[block] = status("working")
+        out = self.cli(fake, "standup", "--task", "t1")[1]
+        row = out["workers"][0]
+        self.assertEqual((row["role"], row["agent"], row["state"], row["dispatches"], row["delivered"], row["fix_rounds"], row["check"], row["open_attention"]),
+                         ("dev", "claude", "working", 1, False, 1, None, 0))
+        lines = out["markdown"].splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith("| role") and set(lines[1]) <= set("| -"))
+        self.assertIn("working", lines[2])
+        self.assertEqual(len({len(line) for line in lines}), 1)
+
+    def test_a_reviewer_has_no_fix_rounds_and_a_worker_with_no_assignment_is_not_delivered_or_unknown(self):
+        fake = FakeRex()
+        tip = self.spawned(fake)["commit"]
+        self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", tip, "--read-only")
+        rows = {r["role"]: r for r in self.cli(fake, "standup", "--task", "t1")[1]["workers"]}
+        self.assertEqual((rows["review"]["fix_rounds"], rows["review"]["delivered"], rows["dev"]["fix_rounds"]), (None, None, 0))
+
+    def test_open_obligations_are_counted_per_role_and_overall(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        record = self.state()
+        record["attention"] = [{"id": "a1", "kind": "stall", "role": "dev", "detail": "d", "opened_at": SENT.isoformat(), "resolved_at": None, "resolution": None},
+                               {"id": "a2", "kind": "error", "role": "dev", "detail": "d", "opened_at": SENT.isoformat(), "resolved_at": SENT.isoformat(), "resolution": "fixed"}]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        out = self.cli(fake, "standup", "--task", "t1")[1]
+        self.assertEqual((out["open_attention"], out["workers"][0]["open_attention"]), (1, 1))
+
+    def test_a_round_with_no_workers_prints_only_the_header(self):
+        fake = FakeRex()
+        self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
+        out = self.cli(fake, "standup", "--task", "t1")[1]
+        self.assertEqual((out["workers"], len(out["markdown"].splitlines())), ([], 2))
+
+    def test_a_worker_whose_tab_is_gone_reads_unknown(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        del fake.statuses[block]
+        self.assertEqual(self.cli(fake, "standup", "--task", "t1")[1]["workers"][0]["state"], "unknown")
+
+
+class RetroTest(Fixture):
+    def note(self, text="What held up the round: the review loop.\n"):
+        path = Path(self.tmp.name) / "retro.md"
+        path.write_text(text)
+        return str(path)
+
+    def started(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        return fake
+
+    def test_a_retrospective_is_saved_with_a_digest_the_lead_did_not_write(self):
+        fake = self.started()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]
+        self.assertEqual((out["id"], out["covers"], out["retros"]), ("r1", {"ledger": 0, "diagnoses": 0, "attention": 0, "stows": 0, "workers": 1}, 1))
+        text = Path(out["path"]).read_text()
+        self.assertIn("## Digest (computed from the task record)", text)
+        self.assertIn("- worker `dev` (claude): 0 assignment(s), 0 fix round(s)", text)
+        self.assertIn("- ledger: empty", text)
+        self.assertTrue(text.rstrip().endswith("What held up the round: the review loop."))
+
+    def test_the_digest_counts_what_the_record_held_at_that_time(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        for _ in range(2):
+            fake.statuses[block] = status("done", at=BEFORE)
+            self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
+        record = self.state()
+        record["ledger"] = [{"event": "package", "at": SENT.isoformat(), "candidate": "c", "package": "/p"}]
+        record["diagnoses"] = [{"judge": "judge", "nonce": "n", "remedy": "continue", "bound": 2, "candidate": "c", "assessment": "/r", "report": "/j", "report_sha256": "0" * 64, "recorded_at": SENT.isoformat()}]
+        record["attention"] = [{"id": "a1", "kind": "stall", "role": "dev", "detail": "d", "opened_at": SENT.isoformat(), "resolved_at": SENT.isoformat(), "resolution": "ok"}]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]
+        text = Path(out["path"]).read_text()
+        for line in ("2 assignment(s), 2 fix round(s)", "ledger: 1 package", "diagnosis 1: `continue` (bound 2)", "obligations: 1 opened, 1 resolved"):
+            self.assertIn(line, text)
+        self.assertEqual(out["covers"], {"ledger": 1, "diagnoses": 1, "attention": 1, "stows": 0, "workers": 1})
+
+    def test_the_file_is_utf_8_with_a_format_version_and_hashes_to_its_record_whatever_the_locale(self):
+        fake = self.started()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note("Learned: the review loop — résumé of the 2 rounds.\n"))[1]
+        data = Path(out["path"]).read_bytes()
+        self.assertTrue(data.startswith(b"schema_version: 1\n"))
+        self.assertEqual(hashlib.sha256(data).hexdigest(), self.state()["retros"][0]["sha256"])
+        self.assertIn("résumé", self.cli(fake, "retros", "--task", "t1", "--id", "r1")[1]["text"])
+
+    def test_a_retrospective_in_another_format_version_is_not_read(self):
+        fake = self.started()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]
+        path = Path(out["path"])
+        data = path.read_bytes().replace(b"schema_version: 1", b"schema_version: 2", 1)
+        path.write_bytes(data)
+        record = self.state()
+        record["retros"][0]["sha256"] = hashlib.sha256(data).hexdigest()
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        err = self.cli(fake, "retros", "--task", "t1", "--id", "r1")[2]
+        self.assertEqual(err["error"]["code"], "retro_unverified")
+        self.assertIn("update coding-policy", err["error"]["message"])
+
+    def test_the_digest_keeps_its_workers_when_the_retrospective_runs_before_the_workers_close(self):
+        fake = self.started()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]
+        self.assertEqual(out["covers"]["workers"], 1)
+        self.cli(fake, "down", "--task", "t1")
+        self.assertIn("- worker `dev`", self.cli(fake, "retros", "--task", "t1", "--id", "r1")[1]["text"])
+
+    def test_a_second_retrospective_is_a_new_note_and_the_first_is_untouched(self):
+        fake = self.started()
+        first = self.cli(fake, "retro", "--task", "t1", "--note", self.note("first\n"))[1]
+        before = Path(first["path"]).read_text()
+        second = self.cli(fake, "retro", "--task", "t1", "--note", self.note("second\n"))[1]
+        self.assertEqual((second["id"], Path(first["path"]).read_text()), ("r2", before))
+
+    def test_a_note_that_cannot_be_read_or_is_empty_or_too_long_saves_nothing(self):
+        fake = self.started()
+        self.assertEqual(self.cli(fake, "retro", "--task", "t1", "--note", str(Path(self.tmp.name) / "none.md"))[2]["error"]["code"], "note_unreadable")
+        binary = Path(self.tmp.name) / "bin"
+        binary.write_bytes(b"\xff\xfe\x00")
+        self.assertEqual(self.cli(fake, "retro", "--task", "t1", "--note", str(binary))[2]["error"]["code"], "note_unreadable")
+        for text in ("", "  \n", "x" * 20001):
+            self.assertEqual(self.cli(fake, "retro", "--task", "t1", "--note", self.note(text))[2]["error"]["code"], "usage_error")
+        self.assertEqual(self.state()["retros"], [])
+
+    def test_a_retrospective_file_already_on_disk_is_never_overwritten(self):
+        fake = self.started()
+        directory = Path(self.env["REX_TEAM_HOME"]) / "t1" / "retros"
+        directory.mkdir(parents=True)
+        (directory / "r1.md").write_text("someone else's\n")
+        self.assertEqual(self.cli(fake, "retro", "--task", "t1", "--note", self.note())[2]["error"]["code"], "retro_exists")
+        self.assertEqual((directory / "r1.md").read_text(), "someone else's\n")
+        self.assertEqual(self.state()["retros"], [])
+
+    def test_retros_lists_each_and_shows_one_with_its_text(self):
+        fake = self.started()
+        self.cli(fake, "retro", "--task", "t1", "--note", self.note("first\n"))
+        self.cli(fake, "retro", "--task", "t1", "--note", self.note("second\n"))
+        listed = self.cli(fake, "retros", "--task", "t1")[1]["retros"]
+        self.assertEqual([r["id"] for r in listed], ["r1", "r2"])
+        shown = self.cli(fake, "retros", "--task", "t1", "--id", "r1")[1]
+        self.assertTrue("first" in shown["text"] and "second" not in shown["text"])
+
+    def test_a_changed_or_missing_retrospective_is_unverified_and_an_unknown_id_is_refused(self):
+        fake = self.started()
+        path = Path(self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]["path"])
+        self.assertEqual(self.cli(fake, "retros", "--task", "t1", "--id", "r9")[2]["error"]["code"], "no_retro")
+        path.write_text(path.read_text() + "edited\n")
+        self.assertEqual(self.cli(fake, "retros", "--task", "t1", "--id", "r1")[2]["error"]["code"], "retro_unverified")
+        path.unlink()
+        self.assertEqual(self.cli(fake, "retros", "--task", "t1", "--id", "r1")[2]["error"]["code"], "retro_unverified")
+
+
 class WaitTest(Fixture):
     def dispatched(self, fake):
         block = self.spawned(fake)["block"]
@@ -2370,7 +2529,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         good = self.state()
         worker = {"agent": "claude", "window": "window:a", "block": "block:a", "worktree": "/w", "commit": "c", "dispatches": []}
-        cases = [({**good, "schema_version": 8}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
+        cases = [({**good, "schema_version": 9}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
                  ({**good, "schema_version": True}, "state_corrupt"), ({**good, "task": "t2"}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "model": 5}}}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "dispatches": [{"nonce": "n", "report": "/r", "sent_at": "yesterday"}]}}}, "state_corrupt"),
@@ -2391,6 +2550,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 1
+        del old["retros"]
         del old["lead_session"]
         del old["diagnoses"]
         del old["ledger"]
@@ -2400,7 +2560,7 @@ class StateTest(Fixture):
         path.write_text(json.dumps(old))
         code, out, err = self.cli(fake, "status", "--task", "t1")
         self.assertEqual((code, out["workers"]["dev"]["check"]), (0, None), err)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (7, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (8, None))
 
     def test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head(self):
         fake = FakeRex()
@@ -2408,6 +2568,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 2
+        del old["retros"]
         del old["lead_session"]
         del old["diagnoses"]
         del old["ledger"]
@@ -2416,7 +2577,7 @@ class StateTest(Fixture):
         old["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat()}]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (7, False))
+        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (8, False))
 
     def test_a_head_on_a_version_2_dispatch_is_corrupt(self):
         fake = FakeRex()
@@ -2424,6 +2585,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         bad = self.state()
         bad["schema_version"] = 2
+        del bad["retros"]
         del bad["lead_session"]
         del bad["diagnoses"]
         del bad["ledger"]
@@ -2439,6 +2601,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 3
+        del old["retros"]
         del old["lead_session"]
         del old["diagnoses"]
         del old["ledger"]
@@ -2446,7 +2609,7 @@ class StateTest(Fixture):
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (7, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (8, [], []))
 
     def test_diagnoses_on_a_version_3_record_are_corrupt(self):
         fake = FakeRex()
@@ -2463,13 +2626,14 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         old = self.state()
         old["schema_version"] = 4
+        del old["retros"]
         del old["lead_session"]
         del old["ledger"]
         del old["attention"]
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (7, [], [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (8, [], [], []))
 
     def test_a_ledger_on_a_version_4_record_or_missing_on_a_version_5_one_is_corrupt(self):
         fake = FakeRex()
@@ -2504,12 +2668,13 @@ class StateTest(Fixture):
         self.spawned(fake)
         old = self.state()
         old["schema_version"] = 5
+        del old["retros"]
         del old["lead_session"]
         del old["attention"]
         del old["stows"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (7, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (8, [], []))
 
     def test_attention_and_stows_are_refused_before_version_6_and_required_from_it(self):
         fake = FakeRex()
@@ -2549,6 +2714,49 @@ class StateTest(Fixture):
         record = self.state()
         record["attention"] = [good, {**closed, "id": "a2"}]
         record["stows"] = [stow]
+        path.write_text(json.dumps(record))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
+
+    def test_a_version_7_record_is_migrated_with_no_retrospectives(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        old = self.state()
+        old["schema_version"] = 7
+        del old["retros"]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
+        self.assertEqual((self.state()["schema_version"], self.state()["retros"]), (8, []))
+
+    def test_retros_are_refused_before_version_8_and_required_from_it(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        early = self.state()
+        early["schema_version"] = 7
+        missing = self.state()
+        del missing["retros"]
+        for record in (early, missing):
+            path.write_text(json.dumps(record))
+            self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
+
+    def test_malformed_retrospective_entries_are_corrupt(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
+        covers = {"ledger": 0, "diagnoses": 0, "attention": 0, "stows": 0, "workers": 1}
+        good = {"id": "r1", "path": "/r.md", "sha256": "0" * 64, "at": SENT.isoformat(), "covers": covers}
+        for entry in ({**good, "id": "x1"}, {**good, "extra": 1}, {**good, "at": "2026-11-07"}, {**good, "covers": {**covers, "ledger": -1}},
+                      {**good, "covers": {**covers, "ledger": True}}, {**good, "covers": {k: v for k, v in covers.items() if k != "stows"}},
+                      {**good, "covers": {**covers, "extra": 1}}, {k: v for k, v in good.items() if k != "path"}, "x"):
+            record = self.state()
+            record["retros"] = [entry]
+            path.write_text(json.dumps(record))
+            self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt", entry)
+        record = self.state()
+        record["retros"] = [good, good]
+        path.write_text(json.dumps(record))
+        self.assertEqual(self.cli(fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
+        record["retros"] = [good, {**good, "id": "r2"}]
         path.write_text(json.dumps(record))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
 

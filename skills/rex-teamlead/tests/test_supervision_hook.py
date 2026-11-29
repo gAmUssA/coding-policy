@@ -107,14 +107,21 @@ class Gate(unittest.TestCase):
         Path(stow["path"]).unlink()
         self.assertEqual(self.run_gate()[1]["decision"], "block")
 
+    def test_every_version_from_the_first_the_gate_reads_up_to_the_current_one_is_gated(self):
+        for version in range(supervision_hook.FIRST_VERSION, supervision_hook.SCHEMA_VERSION + 1):
+            rec = record(dispatches=[dispatch(self.undelivered())])
+            rec["schema_version"] = version
+            self.write(rec)
+            self.assertEqual(self.run_gate()[1]["decision"], "block", version)
+
     def test_a_record_of_another_version_is_no_usable_state(self):
-        for version in (3, 6, 8):
+        for version in (3, 6, supervision_hook.SCHEMA_VERSION + 1):
             rec = record(dispatches=[dispatch(self.undelivered())])
             rec["schema_version"] = version
             self.write(rec)
             code, out, err = self.run_gate()
             self.assertEqual((code, out), (0, {}), version)
-            self.assertEqual("newer plugin" in err, version == 8, version)
+            self.assertEqual("newer plugin" in err, version == supervision_hook.SCHEMA_VERSION + 1, version)
 
     def test_a_stowed_note_older_than_an_open_assignment_does_not_release(self):
         stow = {**self.note(), "at": EARLY}

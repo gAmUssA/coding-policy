@@ -7,19 +7,20 @@ only writer. It is the only reader that migrates; `skills/rex-teamlead/rexlead/s
 whole and atomically through a temporary file and `os.replace`. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
-## Record, `schema_version` 7
+## Record, `schema_version` 8
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `7` |
+| `schema_version` | integer | `8` |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
 | `workers` | object | Role name → worker, below |
+| `retros` | array | Required at `schema_version` 8, empty by default; each entry is a retrospective, below. Added in `schema_version` 8 |
 | `lead_session` | string or null | Required at `schema_version` 7. The `REX_SESSION` of the terminal where `up` last ran inside Rex, which binds the Stop gate (`hooks/rex-team-stop.sh`) to that lead; null until `up` runs in a Rex terminal, and an `up` outside Rex leaves it as it was. Added in `schema_version` 7 |
 | `attention` | array | Required at `schema_version` 6, empty by default; each entry is an obligation, below. Added in `schema_version` 6 |
 | `stows` | array | Required at `schema_version` 6, empty by default; each entry is a stowed note, below. Added in `schema_version` 6 |
@@ -42,6 +43,22 @@ Obligation, one per thing the operator owes an answer; exactly these keys:
 an open obligation of the same `kind` and `role` exists. `attention` lists the
 open ones, `--all` the resolved too. A resolved obligation never reopens; the
 next occurrence opens a new `a<n>`.
+
+Retrospective, one per `retro`; exactly these keys:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | `r<n>`, unique in the record |
+| `path` | string | `$REX_TEAM_HOME/<task>/retros/<id>.md` |
+| `sha256` | string | SHA-256 of the file when saved; `retros --id` refuses with `retro_unverified` once it differs or is gone |
+| `at` | string | ISO-8601 with a UTC offset |
+| `covers` | object | Non-negative integers `ledger`, `diagnoses`, `attention`, `stows`, `workers`: what the digest counted |
+
+The file's first line is `schema_version: 1`, its format version: `retros --id`
+refuses any other with `retro_unverified` and never migrates it. The rest is the digest `retro` computed from the record (base, each worker's
+assignments and fix rounds, ledger entries by event, each diagnosis, obligations
+opened and resolved) followed by the lead's conclusions, UTF-8 and written once
+by an exclusive create, never overwritten: a later retrospective is a new `r<n>`.
 
 Stowed note, one per `stow`; exactly these keys:
 
@@ -147,9 +164,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `7`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), and a dispatch made before version 3 keeps no `head` or `fix`.
-- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field; each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7) was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `8`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list; each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8) was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.
@@ -162,10 +179,11 @@ agent and its latest outcome.
 ## Stop Gate Reader
 
 `skills/rex-teamlead/rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
-writes, migrates or creates one. It accepts only `schema_version` 7: an older
-record has no `lead_session` and is no usable prior state, a newer one is the
-owner's to read (the gate warns to update coding-policy). From a version-7
-record it reads `lead_session`, each worker's last dispatch (`nonce`, `report`,
+writes, migrates or creates one. It accepts `schema_version` 7 up to the current one (`FIRST_VERSION` to
+`SCHEMA_VERSION`; every bump since 7 is additive, which `rules/stateful-artifacts.md`
+Cross-Pipeline Schema Bumps allows readers to dual-accept, and a record outlives
+the plugin update until the owner next runs): an older record has no `lead_session` and is no usable prior
+state, a newer one is the owner's to read (the gate warns to update coding-policy). From such a record it reads `lead_session`, each worker's last dispatch (`nonce`, `report`,
 `sent_at`), `attention` (`resolved_at`, `opened_at`) and `stows` (`path`,
 `sha256`, `at`). A stow counts only while its file still hashes to its
 `sha256`. A record the gate cannot read holds a lead in a Rex terminal once, naming the
