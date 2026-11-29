@@ -605,7 +605,8 @@ class Team:
         if fix and rounds >= allowance:
             raise TeamError("fix_exhausted", "{} has had {} fix rounds of {} allowed — run `team diagnose` through the judge, or stop the round and bring the remaining findings to the operator".format(role, rounds, allowance))
         nonce = self.nonce()
-        report = self.store.reports(task) / "{}-{}.md".format(role, len(worker["dispatches"]) + 1)
+        # The nonce keeps a respawned role from overwriting an earlier report, a recorded ruling's included.
+        report = self.store.reports(task) / "{}-{}-{}.md".format(role, len(worker["dispatches"]) + 1, nonce[-8:])
         text = Path(brief).read_text() + DELIVERY.format(report=report, nonce=nonce)
         state = (self.rex.status(record["session"], worker["block"]) or {}).get("state")
         if state not in READY:
@@ -672,6 +673,7 @@ class Team:
                 if entry["nonce"] == worker["dispatches"][-1]["nonce"]:
                     if entry["candidate"] != candidate or not investigator["dispatches"] or entry["assessment"] != investigator["dispatches"][-1]["report"]:
                         raise TeamError("replay_mismatch", "{}'s ruling is recorded for candidate {} and assessment {} — repeat `diagnose` with those, or `team status` shows the recorded diagnoses".format(role, entry["candidate"], entry["assessment"]))
+                    self._verify_diagnoses([entry])
                     return {"task": task, "role": role, "remedy": entry["remedy"], "bound": entry.get("bound"), "allowance": self._allowance(record),
                             "diagnoses": len(record["diagnoses"]), "report": worker["dispatches"][-1]["report"], "replayed": True}
         for name, held in ((role, worker), (assessment_role, investigator)):

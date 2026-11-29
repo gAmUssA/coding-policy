@@ -874,6 +874,27 @@ class DiagnoseTest(Fixture):
         code, _, err = self.cli(self.fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief), "--fix")
         self.assertEqual((code, err["error"]["code"]), (1, "diagnosis_unverified"))
 
+    def test_a_replay_of_a_ruling_whose_report_changed_is_refused(self):
+        self.exhaust()
+        self.diagnosis(remedy="stop", bound="none")
+        report = Path(self.state()["diagnoses"][0]["report"])
+        report.write_text(report.read_text() + "tampered\n")
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "diagnosis_unverified"))
+
+    def test_a_judge_role_used_again_after_down_never_overwrites_a_recorded_report(self):
+        self.exhaust()
+        self.diagnosis(remedy="continue", bound="1")
+        recorded = Path(self.state()["diagnoses"][0]["report"])
+        before = recorded.read_text()
+        self.cli(self.fake, "down", "--task", "t1", "--role", "judge")
+        self.cli(self.fake, "down", "--task", "t1", "--role", "spec-investigator")
+        self.exhaust()
+        self.diagnosis(remedy="restructure", bound="1")
+        self.assertEqual(recorded.read_text(), before)
+        self.assertEqual(len({d["report"] for d in self.state()["diagnoses"]}), 2)
+        self.assertEqual(self.fix_round()[0], 0)
+
     def test_a_ruling_whose_report_is_gone_grants_no_fix_round(self):
         self.exhaust()
         self.diagnosis(remedy="continue", bound="2")

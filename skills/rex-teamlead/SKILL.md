@@ -392,7 +392,8 @@ Its last command records the judge's ruling:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>
 ```
 
-- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`; never close the round
+- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`
+- For `continue` or `restructure`, never close the round
 - `remedy: stop` — tell the operator the remaining blocking findings
 - For `stop` only, run the Step 21 closure command
 - For `stop` only, finish here without proceeding to Step 22
