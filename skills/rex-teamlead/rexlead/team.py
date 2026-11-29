@@ -1332,6 +1332,22 @@ class Team:
             return False
         return hashlib.sha256(data).hexdigest() == entry["sha256"] and data.decode("utf-8", errors="replace").splitlines()[:1] == ["schema_version: {}".format(RETRO_SCHEMA_VERSION)]
 
+    def _uncovered(self, record, roles):
+        """Roles with an assignment that no intact retrospective saved at or after its latest one covers.
+
+        One retrospective covers every worker whose latest assignment predates it; a worker with no assignment is exempt."""
+        saved = [parse_time(entry["at"]) for entry in record["retros"] if self._retro_intact(entry)]
+        newest = max(filter(None, saved), default=None)
+        out = []
+        for name in roles:
+            dispatches = record["workers"][name]["dispatches"]
+            if not dispatches:
+                continue
+            sent = parse_time(dispatches[-1]["sent_at"])
+            if newest is None or sent is None or newest < sent:  # an unreadable stamp never reads as covered
+                out.append(name)
+        return out
+
     def _retro_due(self, record):
         """Whether a retrospective is due now: advisory, never a gate (team-operation Retrospectives, cadence).
 
@@ -1468,6 +1484,9 @@ class Team:
         roles = [role] if role else list(record["workers"])
         for name in roles:
             self._worker(record, name)
+        uncovered = self._uncovered(record, roles)
+        if uncovered:
+            raise TeamError("retro_required", "no retrospective saved after the latest assignment of {} — write one with `team retro --task {} --note <file>`, then run `team down` again (a worker that never had an assignment needs none)".format(", ".join(uncovered), task))
         live = self.rex.live_blocks(record["session"])
         repo = Path(record["repo"])
         closed, removed, kept, failed = [], [], [], []

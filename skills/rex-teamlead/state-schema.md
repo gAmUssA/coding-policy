@@ -222,6 +222,16 @@ assignment is not due: its first assignment sets the baseline. The value is comp
 from the record and the lead's clock each time and stored nowhere; it is advice, and
 no command refuses on it.
 
+## Transition Coverage
+
+`down` refuses with `retro_required`, and closes nothing, when a named worker has an
+assignment and no intact retrospective was saved at or after that worker's latest
+dispatch `sent_at`. Intact means the file exists, hashes to its record and carries a
+`schema_version` this plugin reads. One retrospective covers every worker whose latest
+assignment predates it. A worker with no assignment is exempt. Nothing is stored:
+coverage is computed from `retros[].at` and `dispatches[-1].sent_at`, so the record
+shape is unchanged.
+
 ## Stop Gate Reader
 
 `skills/rex-teamlead/rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never

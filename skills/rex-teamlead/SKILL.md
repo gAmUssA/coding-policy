@@ -45,7 +45,7 @@ skills/rex-teamlead/state-schema.md
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None |
-| `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry |
+| `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
 
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
 `agent_failed`, `not_independent`, `worker_busy`, `role_taken`,
@@ -110,6 +110,8 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - Run Step 21 before the next dispatch when it is due
 - Run Step 21 again whenever `status` or `standup` says due between waits
 - A due retrospective never blocks a command
+- `down` of a worker with an assignment is refused with `retro_required` until Step 21 has saved a retrospective after that worker's latest assignment
+- One retrospective covers every worker assigned before it
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
 
 A Stop hook (`hooks/rex-team-stop.sh`) holds the lead whose terminal ran `up`:
@@ -323,7 +325,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh verdic
 
 `review_mismatch` or `no_verdict` sends the reviewer one correction brief
 through Step 12. `candidate_mismatch` means the developer's branch moved past
-the reviewed commit: run `down --task <task> --role <review-role>`, then
+the reviewed commit: run Step 21, then `down --task <task> --role <review-role>`, then
 review the new tip under the next `<review-role>` from Step 8.
 
 The reviewer's `verdict:` binds the round. Only the operator overrides it:
@@ -334,7 +336,8 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - Route an inconsistent `approve` as `changes-requested`
 - A `changes-requested` whose report lists no finding marked `blocking` is inconsistent
 - Route an inconsistent `changes-requested` as `approve`, carrying its advisory findings into the release
-- `verdict: changes-requested` — run `down --task <task> --role <review-role>`
+- `verdict: changes-requested` — run Step 21
+- Then run `down --task <task> --role <review-role>`
 - Brief the developer with the findings verbatim through Step 6 with `--fix`
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 8
 - When `assign --fix` answers `fix_exhausted`, run Step 20
@@ -413,13 +416,14 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh verdic
 
 `review_mismatch` or `no_verdict` sends the tester one correction brief
 through Step 17. `candidate_mismatch` means the developer's branch moved: run
-`down --task <task> --role <test-role>`, then restart from Step 8 on the new
+Step 21, then `down --task <task> --role <test-role>`, then restart from Step 8 on the new
 tip.
 
 The tester's classification of each finding binds as in Step 14:
 
 - `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 21
-- `verdict: fail` — run `down --task <task> --role <test-role>`
+- `verdict: fail` — run Step 21
+- Then run `down --task <task> --role <test-role>`
 - Brief the developer with the findings verbatim through Step 6 with `--fix`
 - Confirm, check, review and test the new candidate from Step 8
 - These loops count with Step 14's: they are the developer's fix rounds
@@ -463,7 +467,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro 
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
 - `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
-- `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 22
+- Sent here before a mid-round `down --role`, or `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 22
 - Round ending: proceed immediately to Step 22
 
 ## Step 22 — Close the Round

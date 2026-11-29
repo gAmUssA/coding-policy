@@ -182,12 +182,18 @@ def git(*args, cwd):
 
 
 class Fixture(unittest.TestCase):
+    offset = dt.timedelta(0)
+    #: A test that expects `down` to be refused for want of a retrospective sets this; any other refusal is a test that never checked its `down`.
+    expects_retro_refusal = False
+
     def clock(self):
-        return SENT
+        return SENT + self.offset
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.unchecked_refusals = []
+        self.addCleanup(lambda: self.assertEqual(self.unchecked_refusals, [], "a `down` was refused with retro_required and the test never checked it"))
         root = Path(self.tmp.name)
         self.repo = root / "repo"
         self.repo.mkdir()
@@ -210,6 +216,8 @@ class Fixture(unittest.TestCase):
         lines = [line for line in err.getvalue().splitlines() if line.strip()]
         envelope = lines.pop() if lines and lines[-1].startswith("{") else None
         self.warnings = lines
+        if code == 1 and argv[0] == "down" and not self.expects_retro_refusal and '"retro_required"' in (envelope or ""):
+            self.unchecked_refusals.append(argv)
         return code, (json.loads(out.getvalue()) if out.getvalue() else {}), (json.loads(envelope) if envelope else {})
 
     def state(self):
@@ -1017,8 +1025,12 @@ class DiagnoseTest(Fixture):
         self.diagnosis(remedy="continue", bound="1")
         recorded = Path(self.state()["diagnoses"][0]["report"])
         before = recorded.read_text()
-        self.cli(self.fake, "down", "--task", "t1", "--role", "judge")
-        self.cli(self.fake, "down", "--task", "t1", "--role", "spec-investigator")
+        note = Path(self.tmp.name) / "note.md"
+        note.write_text("what held up\n")
+        self.assertEqual(self.cli(self.fake, "retro", "--task", "t1", "--note", str(note))[0], 0)
+        self.assertEqual(self.cli(self.fake, "down", "--task", "t1", "--role", "judge")[0], 0)
+        self.assertEqual(self.cli(self.fake, "down", "--task", "t1", "--role", "spec-investigator")[0], 0)
+        self.assertNotIn("judge", self.state()["workers"])
         self.exhaust()
         self.diagnosis(remedy="restructure", bound="1")
         self.assertEqual(recorded.read_text(), before)
@@ -1515,6 +1527,97 @@ class StandupTest(Fixture):
         block = self.spawned(fake)["block"]
         del fake.statuses[block]
         self.assertEqual(self.cli(fake, "standup", "--task", "t1")[1]["workers"][0]["state"], "unknown")
+
+
+class TransitionCoverageTest(Fixture):
+    """`down` of a worker with an assignment needs a verified retrospective saved after its latest assignment."""
+
+    expects_retro_refusal = True
+
+    def note(self):
+        path = Path(self.tmp.name) / "note.md"
+        path.write_text("what held up\n")
+        return str(path)
+
+    def assigned(self, fake, role="dev"):
+        block = self.spawned(fake, role)["block"]
+        self.cli(fake, "assign", "--task", "t1", "--role", role, "--brief", str(self.brief))
+        return block
+
+    def tick(self, seconds=60):
+        self.offset += dt.timedelta(seconds=seconds)
+
+    def test_down_of_a_worker_with_an_assignment_is_refused_without_a_retrospective(self):
+        fake = FakeRex()
+        self.assigned(fake)
+        code, _, err = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual((code, err["error"]["code"]), (1, "retro_required"))
+        self.assertIn("dev", err["error"]["message"])
+        self.assertIn("team retro --task t1", err["error"]["message"])
+        self.assertIn("dev", self.state()["workers"])
+
+    def test_a_retrospective_saved_after_the_assignment_lets_it_go(self):
+        fake = FakeRex()
+        self.assigned(fake)
+        self.tick()
+        self.assertEqual(self.cli(fake, "retro", "--task", "t1", "--note", self.note())[0], 0)
+        code, out, _ = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual((code, out["closed"]), (0, ["dev"]))
+
+    def test_a_retrospective_older_than_the_latest_assignment_does_not_cover_it(self):
+        fake = FakeRex()
+        self.assigned(fake)
+        self.tick()
+        self.cli(fake, "retro", "--task", "t1", "--note", self.note())
+        self.tick()
+        self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+        code, _, err = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual((code, err["error"]["code"]), (1, "retro_required"))
+
+    def test_one_retrospective_covers_a_batch_of_workers(self):
+        fake = FakeRex()
+        self.assigned(fake, "dev")
+        self.assigned(fake, "review")
+        self.tick()
+        self.cli(fake, "retro", "--task", "t1", "--note", self.note())
+        code, out, _ = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual((code, sorted(out["closed"])), (0, ["dev", "review"]))
+
+    def test_only_the_worker_assigned_after_the_retrospective_is_named(self):
+        fake = FakeRex()
+        self.assigned(fake, "dev")
+        self.tick()
+        self.cli(fake, "retro", "--task", "t1", "--note", self.note())
+        self.tick()
+        self.assigned(fake, "review")
+        code, _, err = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual(code, 1)
+        self.assertIn("of review", err["error"]["message"])
+        self.assertNotIn("dev,", err["error"]["message"])
+        self.assertEqual(self.cli(fake, "down", "--task", "t1", "--role", "dev")[0], 0)
+
+    def test_a_worker_that_never_had_an_assignment_needs_no_retrospective(self):
+        fake = FakeRex()
+        self.spawned(fake, "dev")
+        code, out, _ = self.cli(fake, "down", "--task", "t1")
+        self.assertEqual((code, out["closed"]), (0, ["dev"]))
+
+    def test_a_refused_down_closes_nothing(self):
+        fake = FakeRex()
+        block = self.assigned(fake)
+        self.cli(fake, "down", "--task", "t1")
+        self.assertIn(block, fake.statuses)
+
+    def test_a_missing_or_changed_retrospective_does_not_cover_it(self):
+        fake = FakeRex()
+        self.assigned(fake)
+        self.tick()
+        out = self.cli(fake, "retro", "--task", "t1", "--note", self.note())[1]
+        path = Path(out["path"])
+        path.write_text(path.read_text() + "edited\n")
+        self.assertEqual(self.cli(fake, "down", "--task", "t1")[2]["error"]["code"], "retro_required")
+        path.unlink()
+        self.assertEqual(self.cli(fake, "down", "--task", "t1")[2]["error"]["code"], "retro_required")
 
 
 class RetroCadenceTest(Fixture):
@@ -2146,7 +2249,10 @@ class TabLabelTest(Fixture):
                 fake.queued = [event(block, record)]
                 self.cli(fake, "wait", "--task", "t1", "--role", "dev", "--timeout", "5")
                 self.assertEqual(self.tab(fake, block), label)
-                self.cli(fake, "down", "--task", "t1")
+                note = Path(self.tmp.name) / "note.md"
+                note.write_text("what held up\n")
+                self.assertEqual(self.cli(fake, "retro", "--task", "t1", "--note", str(note))[0], 0)
+                self.assertEqual(self.cli(fake, "down", "--task", "t1")[0], 0)
                 git("worktree", "remove", "--force", str(Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev"), cwd=self.repo)
                 git("branch", "-D", "team/t1-dev", cwd=self.repo)
 
