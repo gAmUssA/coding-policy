@@ -63,6 +63,8 @@ LEDGER_EVENTS = {
     "package": {"candidate": str, "package": str},
     "verdict": {"role": str, "candidate": str, "verdict": str, "report": str},
 }
+#: The fields that name what a ledger fact is about; a fact repeats only when the latest one for its subject differs.
+LEDGER_SUBJECTS = {"authority": ("repo",), "check": ("role", "candidate"), "package": ("candidate",), "verdict": ("role", "candidate")}
 JUDGE_ROLE = re.compile(r"judge(-[0-9]+)?")
 INVESTIGATOR_ROLE = re.compile(r"spec-investigator(-[0-9]+)?")
 REVIEW_VERDICTS = ("approve", "changes-requested")
@@ -999,8 +1001,10 @@ class Team:
                 "viewer_permission": permission, "namespace_owner": owns, "authorized": owns}
 
     def _note(self, record, event, **fields):
-        """Append one fact to the round's ledger unless the same fact is already there; True when it was added."""
-        if any(entry["event"] == event and all(entry[name] == value for name, value in fields.items()) for entry in record["ledger"]):
+        """Append one fact to the round's ledger unless the latest entry for the same subject already says it; True when it was added."""
+        subject = [name for name in LEDGER_SUBJECTS[event]]
+        latest = next((entry for entry in reversed(record["ledger"]) if entry["event"] == event and all(entry[name] == fields[name] for name in subject)), None)
+        if latest is not None and all(latest[name] == value for name, value in fields.items()):
             return False
         record["ledger"].append({"event": event, "at": self.now().isoformat(), **fields})
         return True

@@ -33,8 +33,11 @@ names; no other key is allowed:
 | `package` | `candidate`, `package` (strings) | `package` |
 | `verdict` | `role`, `candidate`, `verdict`, `report` (strings) | `verdict`, on a valid report |
 
-An entry whose fields already appear in the ledger is not added again; `at` is
-the first time. A refused command adds nothing. `ledger` prints the entries in
+An entry is not added when the latest entry for the same subject already says
+it: the subject is the `repo` of an `authority`, the `role` and `candidate` of a
+`check` or `verdict`, the `candidate` of a `package`. A result that changes and
+changes back is therefore recorded each time, and `at` is the first time of the
+latest run of identical entries. A refused command adds nothing. `ledger` prints the entries in
 the order the facts arrived, with each recorded diagnosis. The ledger is a
 last-seen snapshot of what each command answered, never proof the branch is
 still there.

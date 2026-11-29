@@ -1123,19 +1123,21 @@ class LedgerTest(Fixture):
         fake = FakeRex()
         tip = self.committed(fake)
         team = teammod.Team(fake.client(), teammod.Store(self.env["REX_TEAM_HOME"]), Path(self.tmp.name) / "wt", now=lambda: SENT)
-        real = teammod.git_bytes
-
-        def slow_git(repo, *args):
-            if args[:1] == ("diff",):
-                # Another command finishes and saves while the package is being built.
-                record = team.store.load("t1")
-                record["workers"]["dev"]["check"] = {"candidate": tip, "verdict": "pass", "checked_at": SENT.isoformat()}
-                team.store.save(record)
-            return real(repo, *args)
-        with mock.patch.object(teammod, "git_bytes", slow_git):
-            team.package("t1", tip)
+        stale = team.store.load("t1")
+        later = team.store.load("t1")
+        later["workers"]["dev"]["check"] = {"candidate": tip, "verdict": "pass", "checked_at": SENT.isoformat()}
+        team.store.save(later)
+        team._record("t1", "package", candidate=tip, package="/p.diff")
         record = self.state()
         self.assertEqual((record["workers"]["dev"]["check"]["verdict"], [e["event"] for e in record["ledger"]]), ("pass", ["package"]))
+        self.assertEqual(stale["ledger"], [])
+
+    def test_a_result_that_changes_and_changes_back_is_recorded_each_time(self):
+        fake = FakeRex()
+        self.committed(fake)
+        for command in ("true", "false", "true", "true"):
+            self.check(fake, command)
+        self.assertEqual([e["verdict"] for e in self.entries(fake)], ["pass", "fail", "pass"])
 
     def test_a_refused_verdict_records_nothing(self):
         fake = FakeRex()
