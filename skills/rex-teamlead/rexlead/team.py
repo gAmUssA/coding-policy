@@ -84,6 +84,14 @@ AGENTS = {
     "codex": lambda model, effort: ["codex"] + (["-m", model] if model else []) + (["-c", "model_reasoning_effort=" + effort] if effort else []),
     "grok": lambda model, effort: ["grok"] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else []),
 }
+#: Each agent's reasoning-effort levels, lowest first: the order a role's floor is measured on.
+EFFORT_LEVELS = {
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "codex": ("minimal", "low", "medium", "high", "xhigh"),
+    "grok": ("low", "medium", "high"),
+}
+#: A judge rules at this effort or above; no flag lowers it.
+JUDGE_EFFORT_FLOOR = "high"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
 DELIVERY = """
 
@@ -577,13 +585,23 @@ class Team:
         check_name(role, "role")
         if agent not in AGENTS:
             raise UsageError("agent must be one of " + ", ".join(sorted(AGENTS)))
+        if JUDGE_ROLE.fullmatch(role):
+            levels = EFFORT_LEVELS[agent]
+            if effort not in levels or levels.index(effort) < levels.index(JUDGE_EFFORT_FLOOR):
+                raise UsageError("a judge runs at effort {} or above on {}: pass `--effort` as one of {}".format(JUDGE_EFFORT_FLOOR, agent, ", ".join(levels[levels.index(JUDGE_EFFORT_FLOOR):])))
         record = self.store.load(task)
         held = record["workers"].get(role)
         if held is not None:
             if held["agent"] == agent and held["block"] in self.rex.live_blocks(record["session"]):
-                # Repeating a spawn reconnects to the worker it started.
+                # Repeating a spawn reconnects to the worker it started, at the tier it started with.
+                for flag, asked, had in (("--model", model, held.get("model")), ("--effort", effort, held.get("effort"))):
+                    if asked is not None and asked != had:
+                        raise TeamError("tier_mismatch", "{} was started with {} {}, not {} — `team down --task {} --role {}`, then spawn again".format(role, flag, had or "its default", asked, task, role))
+                if JUDGE_ROLE.fullmatch(role) and (held.get("effort") not in EFFORT_LEVELS[agent] or EFFORT_LEVELS[agent].index(held["effort"]) < EFFORT_LEVELS[agent].index(JUDGE_EFFORT_FLOOR)):
+                    raise TeamError("tier_mismatch", "{} was started below the judge effort floor — `team down --task {} --role {}`, then spawn again with `--effort`".format(role, task, role))
                 return {"task": task, "role": role, "block": held["block"], "worktree": held["worktree"], "branch": held.get("branch"),
-                        "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True}
+                        "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True,
+                        "launch": AGENTS[agent](held.get("model"), held.get("effort"))}
             raise TeamError("role_taken", "task {} has a {} {} worker whose tab is gone or differs — `team down --task {} --role {}`, then spawn again".format(task, held["agent"], role, task, role))
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
         if read_only and agent in writers:
@@ -616,8 +634,9 @@ class Team:
             raise TeamError("not_ready", "{} in tab {} reported no ready prompt within {}s — answer its startup dialog there (trust the repository once), then `team status --task {}` shows it idle".format(agent, label, timeout, task)) from None
         if ready.get("state") == "error":
             raise TeamError("agent_failed", "{} in tab {} failed at startup — read the error there and fix the agent (login, install, flags), then `team down --task {} --role {}` and spawn again".format(agent, label, task, role))
+        # The launch argv is the agent started with these flags: an omitted flag is the agent's own default.
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
-                "reused": False, **tab}
+                "reused": False, "launch": AGENTS[agent](model, effort), **tab}
 
     def _provision(self, repo, path, branch, commit):
         """Create the worker's worktree, or adopt the one an interrupted spawn
