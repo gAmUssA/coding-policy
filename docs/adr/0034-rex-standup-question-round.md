@@ -23,7 +23,8 @@ Options considered:
 - `standup --ask [--timeout S]` pastes the four-line question to each worker whose live state is `idle` or `done` and waits for each to finish its turn.
 - The answer is read from a file named in the question, accepted only with that question's `task-nonce` first line, parsed by label.
 - Workers that are busy are never interrupted; they, and any worker whose answer is absent or unparseable, are answered from the record.
-- All waits share one `--timeout` budget of at least 1 second, because the workers answer concurrently.
+- All waits share one `--timeout` budget, a finite number of seconds from 1 to 3600, because the workers answer concurrently.
+- Each paste happens under the task lock after a fresh live-state check, so a worker that became busy is not asked.
 - A paste or Enter whose delivery cannot be confirmed opens a `delivery_unconfirmed` obligation, as `assign` does; a question that ends the turn `blocked` or in `error` opens that obligation.
 - Otherwise nothing is written to the task record: no dispatch, ledger entry or other change.
 

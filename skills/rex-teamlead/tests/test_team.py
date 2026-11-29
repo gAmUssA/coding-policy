@@ -1766,6 +1766,60 @@ class StandupAskTest(Fixture):
         self.assertEqual(row["ask"], "rex_failed")
         self.assertIn("could not start", row["error"])
 
+    def test_an_answer_delivered_before_the_turn_ended_blocked_or_in_error_still_opens_the_obligation(self):
+        for state in ("blocked", "error"):
+            with self.subTest(state=state):
+                self.setUp()
+                fake = FakeRex()
+                block = self.spawned(fake)["block"]
+                self.answering(fake, block, state=state)
+                row = self.ask(fake)[1]["workers"][0]
+                self.assertEqual((row["ask"], row["state"]), ("answered", state))
+                self.assertEqual(row["answer"]["done"], "wrote the parser")
+                self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [(state, "dev")])
+
+    def test_a_timeout_that_is_not_a_finite_number_in_range_is_refused_before_any_question(self):
+        for value in ("nan", "inf", "-inf", "0", "0.5", "3601", "1e308"):
+            with self.subTest(value=value):
+                self.setUp()
+                fake = FakeRex()
+                self.spawned(fake)
+                code, _, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout=" + value)
+                self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+                self.assertIn("from 1 to 3600", err["error"]["message"])
+                self.assertEqual(fake.writes, [])
+
+    def test_the_counts_returned_include_the_obligations_this_command_opened(self):
+        fake = FakeRex(fail_keys=True)
+        self.spawned(fake)
+        out = self.ask(fake)[1]
+        self.assertEqual((out["open_attention"], out["workers"][0]["open_attention"]), (1, 1))
+        last = [line for line in out["markdown"].splitlines() if line.startswith("| dev")][0]
+        self.assertTrue(last.rstrip(" |").endswith("| 1"), last)
+
+    def test_the_counts_include_a_blocked_turn_the_command_saw(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.answering(fake, block, state="blocked")
+        out = self.ask(fake)[1]
+        self.assertEqual((out["open_attention"], out["workers"][0]["open_attention"]), (1, 1))
+
+    def test_a_worker_that_became_busy_since_the_rows_were_built_is_not_asked(self):
+        fake = FakeRex()
+        dev = self.spawned(fake, "dev")["block"]
+        review = self.spawned(fake, "review")["block"]
+        self.answering(fake, dev)
+        inner = fake.responders[dev]
+
+        def respond(text):
+            inner(text)
+            fake.statuses[review] = status("working")  # the lead assigned it while the question went to dev
+
+        fake.responders[dev] = respond
+        rows = {r["role"]: (r["ask"], r["state"]) for r in self.ask(fake)[1]["workers"]}
+        self.assertEqual(rows, {"dev": ("answered", "idle"), "review": ("not_asked", "working")})
+        self.assertEqual([w[1] for w in fake.writes if w[0] == "paste"], [dev])
+
     def test_a_question_that_ends_blocked_is_named_and_opens_an_obligation(self):
         fake = FakeRex()
         block = self.spawned(fake)["block"]

@@ -13,6 +13,8 @@ the notes `authority`, `package`, `verdict` and `wait` leave in the ledger and
 attention list re-read the record and save it inside a short locked section, so
 their slow work (the runs, the agent starting, the network) never holds it.
 `status`, `standup`, `ledger`, `attention`, `resume` and `retros` only read, except that
+`standup --ask` holds the lock around each worker's live check and paste, and saves an
+obligation in a short locked section as `wait` does, and except that
 any command which reads an older record migrates it under the same lock, on a fresh
 read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
@@ -222,7 +224,11 @@ terminal once, at most, when the gate itself fails.
 entry, so asking never counts toward fix rounds, transition coverage or a stall. It
 opens an obligation only for a paste whose delivery cannot be confirmed
 (`delivery_unconfirmed`) or a question that ends the worker's turn `blocked` or in
-`error`. All waits share the one `--timeout` budget, which is at least 1 second. A worker that is not asked, or whose answer is absent, carries
+`error`, including a turn that delivered an answer first. Before each paste it holds the
+task lock and re-reads the worker's live state, so a worker that started a turn since
+the rows were built is not asked. The counts it returns are read after the obligations
+are saved. All waits share the one `--timeout` budget, a finite number of seconds from 1
+to 3600. A worker that is not asked, or whose answer is absent, carries
 no nonce line or has none of the four labels, is answered from the record alone.
 
 ## Retrospective Cadence
