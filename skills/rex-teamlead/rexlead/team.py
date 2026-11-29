@@ -157,6 +157,10 @@ class UsageError(Exception):
     pass
 
 
+class Busy(Exception):
+    """A task's lock is held by another command and the caller chose not to wait for it."""
+
+
 class TeamError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
@@ -212,12 +216,13 @@ class Store:
             raise TeamError("state_corrupt", "{} is malformed: {} — restore it, or remove it and run `team up` again".format(path, problem))
         return record, version
 
-    def load(self, task):
+    def load(self, task, wait=True):
+        """The record, migrated to the current version under the task's lock; `wait=False` raises Busy rather than block for that lock."""
         record, version = self._read(task)
         if version < SCHEMA_VERSION:
             # The owner migrates under the lock and on a fresh read: another writer may have migrated and
             # added entries since this copy was read, and saving the stale copy would drop them.
-            with self.locked(task):
+            with self.locked(task, wait=wait):
                 record, version = self._read(task)
                 if version < SCHEMA_VERSION:
                     # Version 2 adds the optional worker `check`, version 3 the optional dispatch `head` and `fix`,
@@ -235,11 +240,12 @@ class Store:
         return record
 
     @contextlib.contextmanager
-    def locked(self, task):
+    def locked(self, task, wait=True):
         """Hold the task's advisory lock: one writer at a time reads, changes and saves the record.
 
         Reentrant within a thread, so a locked command may call a locked helper: a second `flock`
-        on a new file handle in the same process would wait on itself."""
+        on a new file handle in the same process would wait on itself. `wait=False` raises Busy when
+        another holder has the lock, so a caller that already holds other locks can never deadlock on it."""
         held = self._held.setdefault(threading.get_ident(), {})
         if held.get(task):
             held[task] += 1
@@ -250,7 +256,10 @@ class Store:
             return
         self.home.mkdir(parents=True, exist_ok=True)
         with open(self.home / (task + ".lock"), "a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Busy(task) from None
             held[task] = 1
             try:
                 yield
@@ -720,7 +729,20 @@ class Team:
                     if problem:
                         self.warn("team: keeping the lead marker: {} is malformed ({}) — restore it from a backup or remove it if its round is over, then run `team down` again".format(other.name, problem))
                         return
-                    if version < 7 or record["lead_session"] != self.lead_session or not record["workers"]:
+                    if version < 7:
+                        continue  # a record from before leads existed is never this terminal's round
+                    if version < SCHEMA_VERSION:
+                        # The owner migrates a record it reads (stateful-artifacts). This `down` holds its own task lock
+                        # and the marker lock, so the other task's lock is only tried: waiting on it could deadlock.
+                        try:
+                            record = self.store.load(other.stem, wait=False)
+                        except Busy:
+                            self.warn("team: keeping the lead marker: {} is held by another command and is of an older schema — run `team down` again once that command finishes".format(other.name))
+                            return
+                        except TeamError as exc:
+                            self.warn("team: keeping the lead marker: {} could not be migrated ({}) — restore it from a backup, or remove it if its round is over, then run `team down` again".format(other.name, exc.message))
+                            return
+                    if record["lead_session"] != self.lead_session or not record["workers"]:
                         continue
                     try:
                         live = self.rex.live_blocks(record["session"])
