@@ -26,7 +26,7 @@ skills/rex-teamlead/state-schema.md
 
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
-| `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate |
+| `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate; in a Rex terminal it writes the lead marker `$REX_TEAM_HOME/leads/<session id>` (the line `schema_version: 1`) once it has succeeded, and only warns if the marker cannot be written |
 | `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default), `tab_label` | Creates or adopts a worktree, opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, or a judge below the floor |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
@@ -45,7 +45,7 @@ skills/rex-teamlead/state-schema.md
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `next_diagnosis`: the `investigator` and `judge` role names to use | None |
-| `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; exit 1 `worktree_remove_failed` keeps the worker for a retry |
+| `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept` | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry |
 
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
 `agent_failed`, `not_independent`, `worker_busy`, `role_taken`,
