@@ -21,7 +21,7 @@ never reused for a later candidate: its checkout stays at the commit it started 
 1. `<cmd> spawn --task <task> --role <investigator> --agent <other-kind> --ref <candidate> --read-only`
 2. Fill `skills/rex-teamlead/templates/brief-specialist.md` with the question "why is this loop not converging, and what must change", then `<cmd> assign --task <task> --role <investigator> --brief <file>`
 3. `<cmd> wait --task <task> --role <investigator>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 7 routes the developer's
-4. `<cmd> spawn --task <task> --role <judge> --agent <other-kind> --ref <candidate> --read-only`
+4. `<cmd> spawn --task <task> --role <judge> --agent <other-kind> --ref <candidate> --read-only --effort <level>`, where `<level>` is at least `high` for the agent (`xhigh` or `max` for claude, `xhigh` for codex, `high` for grok); the spawn refuses a judge below it, and `launch` in its answer is the proof of the pair
 5. Fill `skills/rex-teamlead/templates/brief-judge.md` with the task, the candidate, the investigator report path, the open findings and the `diagnoses` from `status`; then `<cmd> assign --task <task> --role <judge> --brief <file>`
 6. `<cmd> wait --task <task> --role <judge>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 7 routes the developer's
 7. `<cmd> diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>`; a repeated call returns the recorded ruling with `replayed: true`

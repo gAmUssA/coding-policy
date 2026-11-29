@@ -788,7 +788,8 @@ class DiagnoseTest(Fixture):
 
     def report(self, role, body, agent="codex"):
         if role not in self.state()["workers"]:
-            block = self.cli(self.fake, "spawn", "--task", "t1", "--role", role, "--agent", agent, "--ref", self.tip, "--read-only")[1]["block"]
+            tier = ["--effort", "high"] if role.startswith("judge") else []
+            block = self.cli(self.fake, "spawn", "--task", "t1", "--role", role, "--agent", agent, "--ref", self.tip, "--read-only", *tier)[1]["block"]
         else:
             block = self.state()["workers"][role]["block"]
         self.fake.statuses[block] = status("done", at=BEFORE)
@@ -1052,7 +1053,7 @@ class DiagnoseTest(Fixture):
 
     def test_a_missing_assignment_names_every_role_that_lacks_one(self):
         self.exhaust()
-        self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--ref", self.tip, "--read-only")
+        self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--ref", self.tip, "--read-only", "--effort", "high")
         self.cli(self.fake, "spawn", "--task", "t1", "--role", "spec-investigator", "--agent", "codex", "--ref", self.tip, "--read-only")
         code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
         self.assertEqual((code, err["error"]["code"]), (1, "not_dispatched"))
@@ -1068,8 +1069,26 @@ class DiagnoseTest(Fixture):
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
         self.assertEqual(self.cli(self.fake, "status", "--task", "t1")[2]["error"]["code"], "state_corrupt")
 
+    def test_a_judge_below_the_effort_floor_or_without_an_effort_is_refused_before_anything_starts(self):
+        for agent, effort in (("codex", None), ("codex", "medium"), ("codex", "minimal"), ("claude", "low"), ("claude", "turbo"), ("grok", "medium")):
+            argv = ["spawn", "--task", "t1", "--role", "judge", "--agent", agent, "--ref", self.tip, "--read-only"] + (["--effort", effort] if effort else [])
+            code, _, err = self.cli(self.fake, *argv)
+            self.assertEqual((code, err["error"]["code"]), (2, "usage_error"), (agent, effort))
+        self.assertEqual([w for w in self.state()["workers"] if w.startswith("judge")], [])
+
+    def test_a_judge_at_or_above_the_floor_starts_and_the_launch_argv_proves_the_pair(self):
+        for agent, effort, flag in (("codex", "high", "model_reasoning_effort=high"), ("codex", "xhigh", "model_reasoning_effort=xhigh")):
+            self.setUp()
+            out = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", agent, "--model", "gpt-x", "--effort", effort, "--ref", self.tip, "--read-only")[1]
+            self.assertEqual(out["launch"], [agent, "-m", "gpt-x", "-c", flag], agent)
+
+    def test_the_effort_floor_binds_every_judge_role_and_no_other_role(self):
+        self.assertEqual(self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge-2", "--agent", "codex", "--ref", self.tip, "--read-only")[2]["error"]["code"], "usage_error")
+        out = self.cli(self.fake, "spawn", "--task", "t1", "--role", "spec-investigator", "--agent", "codex", "--ref", self.tip, "--read-only")[1]
+        self.assertEqual(out["launch"], ["codex"])
+
     def test_a_judge_must_be_another_agent_kind_than_the_developer(self):
-        code, _, err = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "claude", "--ref", self.tip, "--read-only")
+        code, _, err = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "claude", "--ref", self.tip, "--read-only", "--effort", "high")
         self.assertEqual((code, err["error"]["code"]), (1, "not_independent"))
 
 
