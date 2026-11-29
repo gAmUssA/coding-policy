@@ -22,10 +22,10 @@ Options considered:
 
 Everything in ADR 0031 and ADR 0030 stands except how `down` reads an older record:
 
-- A record of schema version 7 up to the current one is loaded through the owner's migration (`Store.load` with `wait=False`) before it decides the marker, then used as migrated.
+- A record of any older schema version is loaded through the owner's migration (`Store.load` with `wait=False`) before it decides the marker, then used as migrated.
 - The other task's lock is only tried. A busy lock keeps the marker with a warning telling the operator to run `team down` again once the other command finishes, and leaves the record untouched.
 - A migration that fails keeps the marker with a warning.
-- A record from before leads existed (below 7) is never this terminal's round and is skipped without migrating.
+- A record migrated from before leads existed carries no `lead_session`, so it is never this terminal's round.
 
 ## Consequences
 

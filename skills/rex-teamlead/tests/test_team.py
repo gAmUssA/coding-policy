@@ -2427,7 +2427,7 @@ class MarkerLifecycleTest(Fixture):
         self.spawn(fake, "t1")
         other = Path(self.env["REX_TEAM_HOME"]) / "t2.json"
         record = json.loads(other.read_text())
-        record["schema_version"] = teammod.SCHEMA_VERSION - 1
+        record["schema_version"] = 7
         del record["retros"]
         other.write_text(json.dumps(record))
         return other
@@ -2437,7 +2437,7 @@ class MarkerLifecycleTest(Fixture):
         other = self.older_round_with_a_live_worker(fake)
         self.cli(fake, "down", "--task", "t1")
         migrated = json.loads(other.read_text())
-        self.assertEqual((migrated["schema_version"], migrated["retros"]), (teammod.SCHEMA_VERSION, []))
+        self.assertEqual((migrated["schema_version"], migrated["retros"]), (8, []))
         self.assertTrue(self.marker.exists())  # its live worker still holds the terminal
 
     def test_a_migrated_record_whose_workers_are_gone_releases_the_marker(self):
@@ -2446,7 +2446,7 @@ class MarkerLifecycleTest(Fixture):
         for block in list(json.loads(other.read_text())["workers"].values()):
             fake.statuses.pop(block["block"])
         self.cli(fake, "down", "--task", "t1")
-        self.assertEqual(json.loads(other.read_text())["schema_version"], teammod.SCHEMA_VERSION)
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 8)
         self.assertFalse(self.marker.exists())
 
     def test_an_older_record_whose_lock_is_busy_keeps_the_marker_and_is_left_alone(self):
@@ -2473,6 +2473,7 @@ class MarkerLifecycleTest(Fixture):
                                      "diagnoses": [], "ledger": [], "attention": [], "stows": []}))
         self.cli(fake, "down", "--task", "t1")
         self.assertFalse(self.marker.exists())
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 8)  # the owner migrated it on reading
 
     def test_a_record_that_cannot_be_read_keeps_the_marker(self):
         fake = FakeRex()

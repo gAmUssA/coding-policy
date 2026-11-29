@@ -729,8 +729,6 @@ class Team:
                     if problem:
                         self.warn("team: keeping the lead marker: {} is malformed ({}) — restore it from a backup or remove it if its round is over, then run `team down` again".format(other.name, problem))
                         return
-                    if version < 7:
-                        continue  # a record from before leads existed is never this terminal's round
                     if version < SCHEMA_VERSION:
                         # The owner migrates a record it reads (stateful-artifacts). This `down` holds its own task lock
                         # and the marker lock, so the other task's lock is only tried: waiting on it could deadlock.
@@ -743,7 +741,7 @@ class Team:
                             self.warn("team: keeping the lead marker: {} could not be migrated ({}) — restore it from a backup, or remove it if its round is over, then run `team down` again".format(other.name, exc.message))
                             return
                     if record["lead_session"] != self.lead_session or not record["workers"]:
-                        continue
+                        continue  # a record migrated from before leads existed carries no lead_session
                     try:
                         live = self.rex.live_blocks(record["session"])
                     except RexError as exc:
