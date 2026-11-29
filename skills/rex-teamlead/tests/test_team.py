@@ -178,6 +178,9 @@ def git(*args, cwd):
 
 
 class Fixture(unittest.TestCase):
+    def clock(self):
+        return SENT
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -196,7 +199,7 @@ class Fixture(unittest.TestCase):
     def cli(self, fake: "FakeRex", *argv: str) -> "tuple[int, dict[str, Any], dict[str, Any]]":
         """Exit code, parsed stdout and parsed stderr; an empty stream parses as {}."""
         out, err = io.StringIO(), io.StringIO()
-        code = teammod.main(list(argv), rex=fake.client(), stdout=out, stderr=err, env=self.env, now=lambda: SENT,
+        code = teammod.main(list(argv), rex=fake.client(), stdout=out, stderr=err, env=self.env, now=self.clock,
                             nonce=lambda: "{:016x}".format(next(self.nonces)))
         return code, (json.loads(out.getvalue()) if out.getvalue() else {}), (json.loads(err.getvalue()) if err.getvalue() else {})
 
@@ -745,6 +748,11 @@ class AuthorityTest(Fixture):
 class DiagnoseTest(Fixture):
     """The judge's diagnosis of an exhausted loop, through a real developer, investigator and judge."""
 
+    def clock(self):
+        """Each command stamps a later instant: the investigator's assignment must follow the developer's."""
+        self.ticks = getattr(self, "ticks", 0) + 1
+        return SENT + dt.timedelta(milliseconds=self.ticks)
+
     def setUp(self):
         super().setUp()
         self.fake = FakeRex()
@@ -924,6 +932,29 @@ class DiagnoseTest(Fixture):
         git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "moved", cwd=judge)
         code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
         self.assertEqual((code, err["error"]["code"]), (1, "checkout_moved"))
+
+    def test_an_investigation_assigned_at_the_same_instant_is_not_after_the_developer(self):
+        self.exhaust()
+        found = self.report("spec-investigator", "assessment\n")
+        self.report("judge", "reviewed: {}\nremedy: continue\nbound: 1\nassessment: {}\n".format(self.tip, found))
+        record = self.state()
+        record["workers"]["spec-investigator"]["dispatches"][-1]["sent_at"] = record["workers"]["dev"]["dispatches"][-1]["sent_at"]
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "assessment_stale"))
+
+    def test_unknown_or_misnamed_roles_are_usage_errors_before_any_lookup(self):
+        for role, assessment in (("nobody", "spec-investigator"), ("judge", "nobody"), ("dev", "spec-investigator"), ("judge", "dev")):
+            code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", role, "--assessment", assessment, "--candidate", self.tip)
+            self.assertEqual((code, err["error"]["code"]), (2, "usage_error"), (role, assessment))
+
+    def test_a_missing_assignment_names_every_role_that_lacks_one(self):
+        self.exhaust()
+        self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--ref", self.tip, "--read-only")
+        self.cli(self.fake, "spawn", "--task", "t1", "--role", "spec-investigator", "--agent", "codex", "--ref", self.tip, "--read-only")
+        code, _, err = self.cli(self.fake, "diagnose", "--task", "t1", "--role", "judge", "--assessment", "spec-investigator", "--candidate", self.tip)
+        self.assertEqual((code, err["error"]["code"]), (1, "not_dispatched"))
+        self.assertIn("spec-investigator, judge", err["error"]["message"])
 
     def test_a_non_ascii_digit_bound_is_refused_not_a_crash(self):
         self.exhaust()

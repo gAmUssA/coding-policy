@@ -636,12 +636,16 @@ class Team:
 
     def diagnose(self, task, role, assessment_role, sha):
         """Record the judge's diagnosis of an exhausted fix loop (team-operation Judge Seat, diagnosis mode)."""
+        if not JUDGE_ROLE.fullmatch(role):
+            raise UsageError("{} is not a judge: a judge role is `judge` or `judge-<n>`".format(role))
+        if not INVESTIGATOR_ROLE.fullmatch(assessment_role):
+            raise UsageError("{} is not an investigator: its role is `spec-investigator` or `spec-investigator-<n>`".format(assessment_role))
         record = self.store.load(task)
         worker = self._worker(record, role)
-        if not JUDGE_ROLE.fullmatch(role) or worker.get("branch"):
-            raise UsageError("{} is not a judge: a judge role is `judge` or `judge-<n>` and its checkout is read-only".format(role))
+        if worker.get("branch"):
+            raise UsageError("{} is not a judge: its checkout must be read-only".format(role))
         investigator = self._worker(record, assessment_role)
-        if not INVESTIGATOR_ROLE.fullmatch(assessment_role) or investigator.get("branch"):
+        if investigator.get("branch"):
             raise UsageError("{} is not an investigator: its role is `spec-investigator` or `spec-investigator-<n>` and its checkout is read-only".format(assessment_role))
         writers = [name for name, w in record["workers"].items() if w.get("branch")]
         if len(writers) != 1:
@@ -669,8 +673,9 @@ class Team:
         # A backstop: the ladder ends the legal sequences (five diagnoses at most) before this fires.
         if len(diagnoses) >= MAX_DIAGNOSES:
             raise TeamError("diagnoses_spent", "the task has had {} diagnoses — bring the remaining findings to the operator".format(len(diagnoses)))
-        if not worker["dispatches"] or not investigator["dispatches"] or not developer["dispatches"]:
-            raise TeamError("not_dispatched", "the developer, the investigator and the judge each need a delivered assignment first")
+        unassigned = [name for name, held in ((writers[0], developer), (assessment_role, investigator), (role, worker)) if not held["dispatches"]]
+        if unassigned:
+            raise TeamError("not_dispatched", "{} has no assignment yet — `team assign` it, then `team wait`".format(", ".join(unassigned)))
         verdict, found = worker["dispatches"][-1], investigator["dispatches"][-1]
         for name, dispatch in ((role, verdict), (assessment_role, found)):
             delivered, reason = self._delivery(dispatch)
@@ -678,7 +683,7 @@ class Team:
                 raise TeamError("not_delivered", "{}'s current report is not delivered: {} — `team wait` for it first".format(name, reason))
         sent_by_developer = parse_time(developer["dispatches"][-1]["sent_at"])
         sent_to_investigator = parse_time(found["sent_at"])
-        if sent_by_developer is None or sent_to_investigator is None or sent_to_investigator < sent_by_developer:
+        if sent_by_developer is None or sent_to_investigator is None or sent_to_investigator <= sent_by_developer:
             raise TeamError("assessment_stale", "{}'s assignment predates the developer's latest attempt — assign a fresh investigation, then diagnose".format(assessment_role))
         lines = [line.strip() for line in Path(verdict["report"]).read_text().splitlines()]
 

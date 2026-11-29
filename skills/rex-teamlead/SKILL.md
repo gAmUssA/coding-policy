@@ -290,7 +290,9 @@ The reviewer's `verdict:` binds the round. Only the operator overrides it:
 - Brief the developer with the findings verbatim through Step 6 with `--fix`
 - Confirm, check and review the new candidate under the next `<review-role>` from Step 8
 - When `assign --fix` answers `fix_exhausted`, run Step 20
-- When it answers `fix_stopped`, tell the operator the remaining findings, run the Step 21 closure command and finish here without proceeding to Step 22
+- When it answers `fix_stopped`, tell the operator the remaining findings
+- Then run the Step 21 closure command
+- Then finish here without proceeding to Step 22
 
 The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
 
@@ -390,9 +392,10 @@ Its last command records the judge's ruling:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagnose --task <task> --role judge-<n> --assessment spec-investigator-<n> --candidate <candidate>
 ```
 
-- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`
+- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`; never close the round
 - `remedy: stop` — tell the operator the remaining blocking findings
-- Then run the Step 21 closure command and finish here without proceeding to Step 22
+- For `stop` only, run the Step 21 closure command
+- For `stop` only, finish here without proceeding to Step 22
 - Any error — route it by the error table in the reference
 
 ## Step 21 — Close the Round

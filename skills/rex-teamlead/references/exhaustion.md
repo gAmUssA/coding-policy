@@ -39,6 +39,7 @@ Fill `skills/rex-teamlead/templates/brief-remedy.md` with the open findings, the
 - `replay_mismatch` — the ruling is already recorded: act on `status`'s `diagnoses` instead of running `diagnose` again
 - `not_delivered` — `wait` for the named role, then `diagnose`
 - `assessment_stale` — assign `spec-investigator-<n>` a fresh assessment through `assign` and `wait`, read it, send `judge-<n>` a correction brief citing it through `assign` and `wait`, then `diagnose`
-- `not_dispatched` — assign the role the error names through `assign` and `wait`, then `diagnose`
+- `not_dispatched` — assign each role the error names through `assign` and `wait`, then `diagnose`
 - `not_exhausted` — send the developer its next fix round through SKILL.md Step 6 with `--fix`
-- `fix_stopped` or `diagnoses_spent` — SKILL.md Step 20's closing route
+- `fix_stopped` or `diagnoses_spent` — tell the operator the remaining blocking findings
+- For those two codes, run the SKILL.md Step 21 closure command and finish without proceeding to Step 22
