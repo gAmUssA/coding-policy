@@ -196,6 +196,14 @@ def git(*args, cwd):
     subprocess.run(["git"] + list(args), cwd=cwd, check=True, capture_output=True, text=True)
 
 
+def git_out(*args, cwd):
+    return subprocess.run(["git"] + list(args), cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def head(cwd):
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
 class Fixture(unittest.TestCase):
     offset = dt.timedelta(0)
     #: A test that expects `down` to be refused for want of a retrospective sets this; any other refusal is a test that never checked its `down`.
@@ -422,6 +430,72 @@ class SpawnTest(Fixture):
         code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude")
         self.assertEqual((code, out["block"], out["reused"], len(fake.launched)), (0, first["block"], True, 1))
 
+    def kept_after_down(self, fake):
+        first = self.spawned(fake)
+        self.cli(fake, "down", "--task", "t1", "--role", "dev")
+        return first
+
+    def test_spawn_ref_fast_forwards_a_clean_kept_worktree_and_reports_where_it_is(self):
+        fake = FakeRex()
+        first = self.kept_after_down(fake)
+        (self.repo / "next.txt").write_text("next\n")
+        git("add", "next.txt", cwd=self.repo)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "next", cwd=self.repo)
+        tip = head(self.repo)
+        self.assertNotEqual(tip, first["commit"])
+        code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude", "--ref", tip)
+        self.assertEqual((code, out["commit"]), (0, tip))
+        self.assertEqual(head(Path(out["worktree"])), tip)
+
+    def test_spawn_ref_never_moves_a_kept_worktree_that_has_its_own_work(self):
+        fake = FakeRex()
+        first = self.kept_after_down(fake)
+        worktree = Path(first["worktree"])
+        (worktree / "mine.txt").write_text("mine\n")
+        git("add", "mine.txt", cwd=worktree)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "mine", cwd=worktree)
+        mine = head(worktree)
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude", "--ref", first["commit"])
+        self.assertEqual((code, err["error"]["code"]), (1, "worktree_conflict"))
+        self.assertEqual(head(worktree), mine)
+        code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude")
+        self.assertEqual((code, out["commit"]), (0, mine))
+
+    def test_spawn_ref_covers_a_kept_branch_whose_worktree_was_removed(self):
+        fake = FakeRex()
+        first = self.kept_after_down(fake)
+        worktree = Path(first["worktree"])
+        (worktree / "mine.txt").write_text("mine\n")
+        git("add", "mine.txt", cwd=worktree)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "mine", cwd=worktree)
+        mine = head(worktree)
+        git("worktree", "remove", str(worktree), cwd=self.repo)
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude", "--ref", first["commit"])
+        self.assertEqual((code, err["error"]["code"]), (1, "worktree_conflict"))
+        self.assertFalse(worktree.exists())  # the refused spawn removed the worktree it re-added
+        self.assertEqual(git_out("rev-parse", "team/t1-dev", cwd=self.repo), mine)  # the kept branch is untouched
+        code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude")
+        self.assertEqual((code, out["commit"]), (0, mine))
+
+    def test_an_ancestry_check_that_fails_is_a_git_failure_not_a_conflict(self):
+        fake = FakeRex()
+        first = self.kept_after_down(fake)
+        worktree = Path(first["worktree"])
+        (worktree / "mine.txt").write_text("mine\n")
+        git("add", "mine.txt", cwd=worktree)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "mine", cwd=worktree)
+        real_run = subprocess.run
+
+        def runner(argv, **kwargs):
+            if "merge-base" in argv:
+                return subprocess.CompletedProcess(argv, 128, b"", b"fatal: secret-bearing detail")
+            return real_run(argv, **kwargs)
+
+        with mock.patch("subprocess.run", side_effect=runner):
+            code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude", "--ref", first["commit"])
+        self.assertEqual((code, err["error"]["code"]), (1, "git_failed"))
+        self.assertNotIn("secret-bearing", json.dumps(err))
+
     def test_role_held_by_another_agent_is_refused(self):
         fake = FakeRex()
         self.spawned(fake)
@@ -498,6 +572,25 @@ class AssignTest(Fixture):
         fake = FakeRex()
         block = self.spawned(fake)["block"]
         fake.statuses[block] = status("working")
+        with mock.patch.object(teammod, "ASSIGN_SETTLE_SEC", 0):
+            code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+        self.assertEqual((code, err["error"]["code"], fake.writes), (1, "worker_busy", []))
+
+    def test_a_fresh_workers_startup_working_blip_settles_before_the_first_assign(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        fake.statuses[block] = status("working")
+        fake.queued = [event(block, status("idle"))]
+        code, out, _ = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+        self.assertEqual((code, bool(out["nonce"]), len(fake.writes)), (0, True, 2))
+
+    def test_a_worker_that_already_has_a_dispatch_is_refused_without_waiting(self):
+        fake = FakeRex()
+        block = self.spawned(fake)["block"]
+        self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
+        fake.statuses[block] = status("working")
+        fake.queued = [event(block, status("idle"))]
+        fake.writes.clear()
         code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(self.brief))
         self.assertEqual((code, err["error"]["code"], fake.writes), (1, "worker_busy", []))
 

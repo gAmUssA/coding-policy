@@ -44,6 +44,7 @@ SCHEMA_VERSION = 8
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
+ASSIGN_SETTLE_SEC = 15  # a fresh worker's startup `working` blip (codex) settles within this
 # Below the shell-tool limit of an agent lead (Claude Code's Bash caps at 600 s),
 # so a long turn ends as `state: timeout`, never as a killed command.
 DEFAULT_WAIT_TIMEOUT_SEC = 300
@@ -832,6 +833,15 @@ class Team:
         commit = git(repo, "rev-parse", ref or record["base"])
         branch = None if read_only else "team/{}-{}".format(task, role)
         created = self._provision(repo, path, branch, commit)  # (worktree, branch) this call created
+        if branch and not created[1]:  # the branch pre-dates this call: kept work, whether or not its worktree survived
+            try:
+                commit = self._align_kept(path, commit, ref is not None)
+            except TeamError as exc:
+                try:
+                    self._unprovision(repo, path, branch, created[0], False)  # only a worktree this call re-added
+                except TeamError as undo:
+                    raise TeamError(exc.code, "{} (cleanup also failed: {})".format(exc.message, undo.message)) from None
+                raise
         label = "{}-{}".format(task, role)
         # REX_TEAM_TASK/REX_TEAM_ROLE mark a Rex team worker (rules/agent-team-operation.md).
         argv = ["env", "REX_TEAM_TASK=" + task, "REX_TEAM_ROLE=" + role] + AGENTS[agent](model, effort)
@@ -865,6 +875,23 @@ class Team:
         # The launch argv is the agent started with these flags: an omitted flag is the agent's own default.
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
                 "reused": False, "launch": AGENTS[agent](model, effort), **tab}
+
+    @staticmethod
+    def _align_kept(path, commit, asked):
+        """A kept writer worktree keeps its work. Returns the commit it is really at;
+        a requested `--ref` ahead of it moves it only by a fast-forward of a clean tree."""
+        head = git(path, "rev-parse", "HEAD")
+        if not asked or head == commit:
+            return head
+        clean = not git(path, "status", "--porcelain")
+        verdict = subprocess.run(["git", "-C", str(path), "merge-base", "--is-ancestor", head, commit], capture_output=True, check=False).returncode
+        if verdict not in (0, 1):  # 1: not an ancestor, an expected answer
+            raise TeamError("git_failed", "`git merge-base --is-ancestor` failed in {} — check the repository path, permissions and Git configuration, then retry".format(path))
+        if not (clean and verdict == 0):
+            raise TeamError("worktree_conflict", "{} is a kept worktree at {} with its own work, not at the requested ref {} — "
+                            "spawn without `--ref` to keep working on it, or merge the ref into the branch yourself first".format(path, head[:12], commit[:12]))
+        git(path, "merge", "--ff-only", commit)
+        return commit
 
     def _provision(self, repo, path, branch, commit):
         """Create the worker's worktree, or adopt the one an interrupted spawn
@@ -918,6 +945,12 @@ class Team:
         report = self.store.reports(task) / "{}-{}-{}.md".format(role, len(worker["dispatches"]) + 1, nonce[-8:])
         text = Path(brief).read_text() + DELIVERY.format(report=report, nonce=nonce)
         state = (self.rex.status(record["session"], worker["block"]) or {}).get("state")
+        if state not in READY and not worker["dispatches"]:
+            # Nothing was ever sent, so the work is startup noise: give it a bounded moment to settle.
+            try:
+                state = self.rex.wait_status(record["session"], worker["block"], lambda r: bool(r) and r.get("state") in READY, ASSIGN_SETTLE_SEC).get("state")
+            except Timeout:
+                pass
         if state not in READY:
             raise TeamError("worker_busy", "{} reports {!r}, not a ready prompt — `team wait` for it, or answer its dialog in tab {}-{}".format(role, state, task, role))
         dispatch = {"nonce": nonce, "report": str(report), "sent_at": self.now().isoformat(),
