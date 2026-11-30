@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 1.15.5 — 2026-11-30
+
+### Fixed
+
+- **Keep Rex stderr out of Rex team error messages.** `Rex.run` no longer echoes the first 300 characters of the `rex` binary's stderr into `RexError`; the message names the command and exit code with fixed recovery guidance, the same fix #97 applied to git stderr. The now-unused `quiet_payload` flag is removed. Closes #96.
+
 ## 1.15.4 — 2026-11-29
 
 ### Fixed
