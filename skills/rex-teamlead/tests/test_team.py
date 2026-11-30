@@ -341,6 +341,20 @@ class UpTest(Fixture):
         self.assertIn("check the repository path, permissions and Git configuration, then retry", err["error"]["message"])
 
 
+class RexStderrTest(unittest.TestCase):
+    def test_a_failing_rex_command_withholds_its_stderr(self):
+        token = "ghp_" + "0" * 36  # Synthetic token; never a credential.
+        client = Rex(runner=lambda argv: Done(1, "", "Error: {}".format(token)))
+        with self.assertRaises(RexError) as caught:
+            client.run(["ls"])
+        self.assertNotIn(token, str(caught.exception))
+        self.assertIn("`rex ls` exited 1", str(caught.exception))
+        self.assertIn("check the server with `rex whoami`", str(caught.exception))
+
+    def test_a_succeeding_rex_command_still_returns_its_output(self):
+        self.assertEqual(Rex(runner=lambda argv: Done(0, "ok", "noise")).run(["ls"]), "ok")
+
+
 class SpawnTest(Fixture):
     def test_writer_gets_its_own_branch_worktree_and_a_marked_agent(self):
         fake = FakeRex()
@@ -447,7 +461,8 @@ class SpawnTest(Fixture):
         self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
         code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude")
         self.assertEqual((code, err["error"]["code"]), (1, "rex_failed"))
-        self.assertIn("launch failed", err["error"]["message"])
+        self.assertNotIn("launch failed", err["error"]["message"])
+        self.assertIn("`rex run` exited 1", err["error"]["message"])
         branches = subprocess.run(["git", "branch", "--list", "team/t1-dev"], cwd=self.repo, capture_output=True, text=True, check=True).stdout
         self.assertIn("team/t1-dev", branches)
 
@@ -2641,7 +2656,8 @@ class TabLabelTest(Fixture):
         code, out, _ = self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))
         code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "claude")
         self.assertEqual((code, out["tab_label"]), (0, None), err)
-        self.assertIn("window not found", out["tab_label_error"])
+        self.assertNotIn("window not found", out["tab_label_error"])
+        self.assertIn("`rex do` exited 1", out["tab_label_error"])
 
 
 class GateTest(Fixture):
@@ -3877,11 +3893,11 @@ class RexClientTest(unittest.TestCase):
             rex.paste(SESSION, LEAD, "hunter2")
         self.assertNotIn("hunter2", caught.exception.message)
 
-    def test_read_failure_keeps_rex_stderr(self):
+    def test_read_failure_withholds_rex_stderr(self):
         rex = Rex(runner=lambda argv: Done(1, "", "session not found"))
         with self.assertRaises(RexError) as caught:
             rex.sessions()
-        self.assertIn("session not found", caught.exception.message)
+        self.assertNotIn("session not found", caught.exception.message)
 
     def test_missing_binary(self):
         def missing(argv):

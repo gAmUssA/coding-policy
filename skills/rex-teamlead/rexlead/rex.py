@@ -59,7 +59,7 @@ class Rex:
         self.events = events
         self.clock = clock
 
-    def run(self, args, quiet_payload=False):
+    def run(self, args):
         argv = [self.binary] + args
         try:
             done = self.runner(argv)
@@ -68,12 +68,12 @@ class Rex:
         except subprocess.TimeoutExpired:
             raise RexError("`rex {}` did not answer within {}s — check the server with `rex whoami`".format(args[0], CALL_TIMEOUT_SEC), timed_out=True) from None
         if done.returncode != 0:
-            detail = "(Rex's message withheld: the command carried text)" if quiet_payload else (done.stderr or "").strip()[:300]
-            raise RexError("`rex {}` exited {}: {} — check the server with `rex whoami` and the session with `rex ls`".format(args[0], done.returncode, detail))
+            # Rex's stderr is never echoed: it can carry tokens or pasted text (the same leak class as git stderr).
+            raise RexError("`rex {}` exited {} — check the server with `rex whoami` and the session with `rex ls`".format(args[0], done.returncode))
         return done.stdout
 
-    def json(self, args, quiet_payload=False):
-        out = self.run(args, quiet_payload=quiet_payload)
+    def json(self, args):
+        out = self.run(args)
         try:
             return json.loads(out)
         except json.JSONDecodeError:
@@ -130,7 +130,7 @@ class Rex:
 
     def paste(self, session, block, text):
         payload = {"session_id": session, "block_id": block, "event": {"type": "paste", "payload": {"text": text}}}
-        self.run(["api", "call", "block.event", json.dumps(payload)], quiet_payload=True)
+        self.run(["api", "call", "block.event", json.dumps(payload)])
 
     def keys(self, session, block, *keys):
         self.run(["send-key", "-s", session, "-b", block] + list(keys))
