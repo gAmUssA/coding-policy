@@ -127,6 +127,7 @@ Worker:
 | --- | --- | --- |
 | `agent` | string | `claude`, `codex` or `grok` |
 | `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default |
+| `allow_all` | boolean, optional | `true` when `spawn` added the agent's allow-all flag; absent on a worker started before it, read as `false` |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
 | `block` | string | The worker's Rex block id (`block:<uuid>`) |
 | `worktree` | string | Absolute worktree path |

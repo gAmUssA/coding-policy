@@ -370,8 +370,32 @@ class SpawnTest(Fixture):
         self.assertEqual((out["branch"], out["state"]), ("team/t1-dev", "idle"))
         self.assertTrue(Path(out["worktree"], "lib.py").is_file())
         launch = fake.launched[0]
-        self.assertEqual(launch["argv"], ["env", "REX_TEAM_TASK=t1", "REX_TEAM_ROLE=dev", "claude", "--model", "haiku"])
+        self.assertEqual(launch["argv"], ["env", "REX_TEAM_TASK=t1", "REX_TEAM_ROLE=dev", "claude", "--model", "haiku", "--permission-mode", "bypassPermissions"])
         self.assertEqual((launch["label"], launch["cwd"]), ("t1-dev", out["worktree"]))
+
+    def test_every_agent_starts_allow_all_and_safe_keeps_its_prompts(self):
+        expected = {"claude": ["--permission-mode", "bypassPermissions"], "codex": ["--dangerously-bypass-approvals-and-sandbox"], "grok": ["--always-approve"]}
+        for agent, flags in expected.items():
+            for safe in (False, True):
+                self.setUp()
+                fake = FakeRex()
+                self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+                args = ["spawn", "--task", "t1", "--role", "w", "--agent", agent] + (["--safe"] if safe else [])
+                code, out, err = self.cli(fake, *args)
+                self.assertEqual(code, 0, err)
+                argv = fake.launched[0]["argv"]
+                self.assertEqual(out["launch"], [agent] + ([] if safe else flags), agent)
+                self.assertEqual(argv[3:], out["launch"], agent)
+                self.assertEqual(self.state()["workers"]["w"]["allow_all"], not safe, agent)
+
+    def test_safe_cannot_reconnect_to_an_allow_all_worker(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        self.cli(fake, "spawn", "--task", "t1", "--role", "w", "--agent", "grok")
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "w", "--agent", "grok", "--safe")
+        self.assertEqual((code, err["error"]["code"]), (1, "tier_mismatch"))
+        code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "w", "--agent", "grok")
+        self.assertEqual((code, out["reused"], out["launch"]), (0, True, ["grok", "--always-approve"]))
 
     def test_reader_gets_a_detached_checkout_at_the_candidate(self):
         fake = FakeRex()
@@ -380,7 +404,7 @@ class SpawnTest(Fixture):
         code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", candidate, "--read-only")
         self.assertEqual(code, 0, err)
         self.assertEqual((out["branch"], out["commit"]), (None, candidate))
-        self.assertEqual(fake.launched[1]["argv"][3:], ["codex"])
+        self.assertEqual(fake.launched[1]["argv"][3:], ["codex", "--dangerously-bypass-approvals-and-sandbox"])
 
     def test_agent_that_never_reports_ready_is_not_ready(self):
         fake = FakeRex()
@@ -1318,7 +1342,7 @@ class DiagnoseTest(Fixture):
         for agent, effort, flag in (("codex", "high", "model_reasoning_effort=high"), ("codex", "xhigh", "model_reasoning_effort=xhigh")):
             self.setUp()
             out = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", agent, "--model", "gpt-x", "--effort", effort, "--ref", self.tip, "--read-only")[1]
-            self.assertEqual(out["launch"], [agent, "-m", "gpt-x", "-c", flag], agent)
+            self.assertEqual(out["launch"], [agent, "-m", "gpt-x", "-c", flag, "--dangerously-bypass-approvals-and-sandbox"], agent)
 
     def test_a_reconnecting_spawn_returns_the_launch_argv_and_refuses_another_tier(self):
         first = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "codex", "--model", "gpt-x", "--effort", "high", "--ref", self.tip, "--read-only")[1]
@@ -1338,7 +1362,7 @@ class DiagnoseTest(Fixture):
     def test_the_effort_floor_binds_every_judge_role_and_no_other_role(self):
         self.assertEqual(self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge-2", "--agent", "codex", "--ref", self.tip, "--read-only")[2]["error"]["code"], "usage_error")
         out = self.cli(self.fake, "spawn", "--task", "t1", "--role", "spec-investigator", "--agent", "codex", "--ref", self.tip, "--read-only")[1]
-        self.assertEqual(out["launch"], ["codex"])
+        self.assertEqual(out["launch"], ["codex", "--dangerously-bypass-approvals-and-sandbox"])
 
     def test_a_judge_must_be_another_agent_kind_than_the_developer(self):
         code, _, err = self.cli(self.fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "claude", "--ref", self.tip, "--read-only", "--effort", "high")
