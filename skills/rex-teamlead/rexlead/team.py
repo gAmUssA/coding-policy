@@ -40,7 +40,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -244,6 +244,7 @@ class Store:
                     record["schema_version"] = SCHEMA_VERSION
                     for worker in record["workers"].values():
                         worker.setdefault("check", None)
+                        worker.setdefault("allow_all", False)  # a worker started before version 9 ran with its agent's prompts
                     record.setdefault("diagnoses", [])
                     record.setdefault("ledger", [])
                     record.setdefault("attention", [])
@@ -412,6 +413,10 @@ def invalid(record, version=SCHEMA_VERSION):
         for field in ("branch", "model", "effort"):
             if worker.get(field) is not None and not isinstance(worker[field], str):
                 return "worker {} field {} is not a string or null".format(role, field)
+        if "allow_all" in worker and version < 9:
+            return "worker {} field allow_all predates schema_version 9".format(role)
+        if version >= 9 and type(worker.get("allow_all")) is not bool:
+            return "worker {} field allow_all is missing or not a boolean".format(role)
         for dispatch in worker["dispatches"]:
             if not isinstance(dispatch, dict) or any(not isinstance(dispatch.get(f), k) for f, k in DISPATCH_FIELDS.items()):
                 return "worker {} has a dispatch without nonce, report and sent_at".format(role)
@@ -831,14 +836,14 @@ class Team:
                 for flag, asked, had in (("--model", model, held.get("model")), ("--effort", effort, held.get("effort"))):
                     if asked is not None and asked != had:
                         raise TeamError("tier_mismatch", "{} was started with {} {}, not {} — `team down --task {} --role {}`, then spawn again".format(role, flag, had or "its default", asked, task, role))
-                if safe and held.get("allow_all", False):
+                if safe and held["allow_all"]:
                     raise TeamError("tier_mismatch", "{} was started in allow-all mode — `team down --task {} --role {}`, then spawn again with `--safe`".format(role, task, role))
                 if JUDGE_ROLE.fullmatch(role) and (held.get("effort") not in EFFORT_LEVELS[agent] or EFFORT_LEVELS[agent].index(held["effort"]) < EFFORT_LEVELS[agent].index(JUDGE_EFFORT_FLOOR)):
                     raise TeamError("tier_mismatch", "{} was started below the judge effort floor — `team down --task {} --role {}`, then spawn again with `--effort`".format(role, task, role))
                 self._mark_lead()
                 return {"task": task, "role": role, "block": held["block"], "worktree": held["worktree"], "branch": held.get("branch"),
                         "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True,
-                        "launch": launch_argv(agent, held.get("model"), held.get("effort"), held.get("allow_all", False))}
+                        "launch": launch_argv(agent, held.get("model"), held.get("effort"), held["allow_all"])}
             raise TeamError("role_taken", "task {} has a {} {} worker whose tab is gone or differs — `team down --task {} --role {}`, then spawn again".format(task, held["agent"], role, task, role))
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
         if read_only and agent in writers:

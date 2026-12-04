@@ -158,7 +158,10 @@ Provisions a writer worktree on branch `team/<task>-dev` under
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role dev --agent <claude|codex|grok> [--model <id>] [--effort <level>]
 ```
 
-Workers start in the agent's allow-all mode so a round does not stall on permission prompts; `--safe` keeps the prompts, and the operator then answers them in the tab. Allow-all widens no authority: a reviewer's brief still forbids writes and subagents.
+Allow-all mode (`rules/agent-team-operation.md` Workers):
+
+- `spawn` starts each worker in its agent's allow-all mode
+- `--safe` keeps the agent's prompts; the operator answers them in the tab
 
 `not_ready` means a startup dialog the agent does not report. Tell the
 operator which tab (`dev · <agent>`) waits on them, then run this step again:

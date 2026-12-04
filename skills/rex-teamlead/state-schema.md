@@ -19,7 +19,7 @@ any command which reads an older record migrates it under the same lock, on a fr
 read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
-## Record, `schema_version` 8
+## Record, `schema_version` 9
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
@@ -127,7 +127,7 @@ Worker:
 | --- | --- | --- |
 | `agent` | string | `claude`, `codex` or `grok` |
 | `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default |
-| `allow_all` | boolean, optional | `true` when `spawn` added the agent's allow-all flag; absent on a worker started before it, read as `false` |
+| `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. Added in `schema_version` 9 |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
 | `block` | string | The worker's Rex block id (`block:<uuid>`) |
 | `worktree` | string | Absolute worktree path |
@@ -178,7 +178,7 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `8`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `9`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it ran with its agent's prompts), and a dispatch made before version 3 keeps no `head` or `fix`.
 - `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list; each is additive.
 - A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8) was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.

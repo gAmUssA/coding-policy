@@ -36,7 +36,9 @@ description: Team rounds (Rex-native or Herdr) — the mode switch, the worker e
 
 - A worker follows its brief; the brief carries the role, authority, paths and limits
 - A Rex worker starts in its agent's allow-all mode unless the lead spawned it with `--safe`
-- Allow-all removes prompts, never limits: the brief's role, paths and no-subagent rule still bind
+- Allow-all skips the agent's approval prompts
+- A brief's role, paths and no-subagent rule bind under allow-all
+- Codex allow-all also disables codex's sandbox
 - One writer per worktree
 - A worker never creates, moves, or removes a worktree
 - A worker runs no git command against the shared checkout, mutating or otherwise
