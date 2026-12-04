@@ -192,7 +192,7 @@ Steps 14 and 19 add `--fix`; a stall resend or a check or candidate correction
 never does.
 `fix_exhausted` — tell the operator the open findings, then run Step 20.
 `fix_stopped` — run Step 21, then Step 22, then finish without proceeding to Step 23.
-A failed `assign` is routed by its error code; never run `down` for it:
+A failed `assign` is routed by its error code; run `down` only for `model_mismatch`:
 
 - `rex_failed` — Rex refused the paste; nothing was sent or counted
 - Fix what the message names
@@ -202,6 +202,9 @@ A failed `assign` is routed by its error code; never run `down` for it:
 - Operator reports the worker running: run Step 7
 - Operator reports the brief visible and unsubmitted: they press Enter, then run Step 7
 - Operator reports the prompt empty or cleared: run this step again, and that round counts again
+- `model_mismatch` — the pi worker is on another model and nothing was sent
+- Tell the operator to start the model's server
+- Run `down --task <task> --role dev`, then Step 4 again
 - `fix_exhausted` and `fix_stopped` — handled above
 Steps 12 and 17 handle a failed `assign` the same way.
 Otherwise proceed immediately to Step 7.

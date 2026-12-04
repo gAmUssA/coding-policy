@@ -531,6 +531,23 @@ class SpawnTest(Fixture):
         self.assertIn("cleanup also failed", err["error"]["message"])
         self.assertFalse((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
 
+    def test_a_failed_pi_check_never_removes_a_worker_that_replaced_it(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        real = teammod.Team._confirm_model
+
+        def replaced(team, session, block, *rest):
+            record = team.store.load("t1")  # a `down` and a new spawn seat another block on the role while this check runs
+            record["workers"]["dev"] = {"agent": "pi", "model": "rec/flint", "effort": None, "allow_all": True, "window": "window:x", "block": "block:other",
+                                        "worktree": "/w", "branch": "team/t1-dev", "commit": "c", "dispatches": [], "check": None}
+            team.store.save(record)
+            return real(team, session, block, *rest)
+
+        with mock.patch.object(teammod.Team, "_confirm_model", replaced), mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+            code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
+        self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["block"]), (1, "model_mismatch", "block:other"))
+        self.assertTrue((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
+
     def test_a_malformed_pi_record_is_state_corrupt(self):
         for field, value in (("model", None), ("model", "flint"), ("model", "rec/"), ("model", "/flint"), ("model", "rec/a b"), ("branch", None)):
             self.setUp()

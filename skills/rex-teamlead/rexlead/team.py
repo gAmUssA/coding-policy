@@ -926,15 +926,19 @@ class Team:
                     self.rex.close(record["session"], block)
                 except RexError as undo:
                     failures.append(undo.message)
+                seated = True  # whether the recorded worker is still this call's: a `down` and a new `spawn` may have replaced it
                 try:
                     with self.store.locked(task):
                         record = self.store.load(task)
-                        record["workers"].pop(role, None)
-                        self.store.save(record)
-                except TeamError as undo:
-                    failures.append(undo.message)
+                        seated = (record["workers"].get(role) or {}).get("block") == block
+                        if seated:
+                            del record["workers"][role]
+                            self.store.save(record)
+                except (TeamError, OSError) as undo:
+                    failures.append(getattr(undo, "message", None) or str(undo))
                 try:
-                    self._unprovision(repo, path, branch, *created)
+                    if seated:
+                        self._unprovision(repo, path, branch, *created)
                 except TeamError as undo:
                     failures.append(undo.message)
                 if failures:
