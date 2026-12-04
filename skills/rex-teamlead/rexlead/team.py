@@ -1234,6 +1234,8 @@ class Team:
                     self.rex.keys(record["session"], worker["block"], "enter")
                 except RexError as exc:
                     self._unconfirmed(task, role, "the brief is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused"))
+            except RexError:
+                self._unconfirmed(task, role, "`rex` could not confirm that {} reacted to the brief".format(worker["agent"]))
         self._unconfirmed(task, role, "{} did not react to the brief after {} Enter presses".format(worker["agent"], SUBMIT_RETRIES + 1))
 
     def _unconfirmed(self, task, role, what) -> NoReturn:

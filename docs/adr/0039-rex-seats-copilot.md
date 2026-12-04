@@ -27,6 +27,7 @@ Options considered for the trust dialog:
 
 ## Consequences
 
+- A round can seat Copilot as a developer or as an independent reviewer of another kind, unattended.
 - Trusting the worktree loads its skills, plugins, MCP servers and hooks, including hooks that run shell commands. The worktree is a checkout of the repository the operator started the round in.
 - Allow-all copilot is not sandboxed by Rex; the brief's limits are the only restriction.
 - An extra Enter can reach a worker that was slow to react; the worker sees an empty submit.

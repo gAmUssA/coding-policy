@@ -638,7 +638,19 @@ class SpawnTest(Fixture):
         fake = FakeRex()
         (code, _, err), block = self.copilot_assigned(fake, react_on=0)
         self.assertEqual((code, err["error"]["code"]), (1, "delivery_unconfirmed"))
-        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 1 + teammod.SUBMIT_RETRIES)
+        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 4)
+        self.assertEqual(len(self.state()["workers"]["dev"]["dispatches"]), 1)
+
+    def test_copilot_assign_whose_status_cannot_be_read_is_delivery_unconfirmed(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[0], 0)
+        fake.fail_events = True  # `rex events` cannot start once the brief is pasted
+        brief = Path(self.env["REX_TEAM_HOME"]) / "brief.md"
+        brief.write_text("do it")
+        code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))
+        self.assertEqual((code, err["error"]["code"]), (1, "delivery_unconfirmed"))
+        self.assertEqual([a["kind"] for a in self.state()["attention"]], ["delivery_unconfirmed"])
         self.assertEqual(len(self.state()["workers"]["dev"]["dispatches"]), 1)
 
     def test_pi_needs_a_model_and_seats_a_developer_only(self):

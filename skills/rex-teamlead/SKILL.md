@@ -169,7 +169,7 @@ a repeated `spawn` reconnects to the same worker and reports its `state`.
 `agent_failed` means the agent itself errored at startup; relay its tab to the
 operator, and once they fix the agent, run `down --task <task> --role dev` and
 this step again.
-Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. Without it (`--safe`) the dialog surfaces as `not_ready`. Copilot can drop its first Enter while it loads startup state, so `assign` presses Enter again, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/team.py`, until its status moves; a worker that never reacts is `delivery_unconfirmed`.
+Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. Without it (`--safe`) the dialog surfaces as `not_ready`. `assign` to a copilot worker presses Enter again until its status moves, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/team.py`; a worker that never reacts, or whose status cannot be read, is `delivery_unconfirmed`.
 Pi seats a developer only and needs `--model <provider>/<id>`; `--effort` is its
 thinking level. `model_mismatch` means pi's footer did not name that model
 within the confirm budget, `MODEL_CONFIRM_SEC` in `skills/rex-teamlead/rexlead/team.py`:
