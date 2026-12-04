@@ -406,7 +406,7 @@ class SpawnTest(Fixture):
             record = self.state()
             record["schema_version"] = version
             record["workers"]["dev"]["allow_all"] = value
-            if version < 9:
+            if version < 8:
                 del record["retros"]
             (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
             code, _, err = self.cli(fake, "status", "--task", "t1")
