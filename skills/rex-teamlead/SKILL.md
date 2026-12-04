@@ -2,7 +2,7 @@
 name: rex-teamlead
 description: >
   Run a Rex-native team round: a developer and an independent reviewer as
-  interactive agent tabs (Claude Code, Codex, Grok) in one Rex session, each in
+  interactive agent tabs (Claude Code, Codex, Grok, Pi) in one Rex session, each in
   its own worktree, dispatched with a brief and awaited on the agent's own Rex
   program status plus a nonce-bound report file. Use when the operator asks to
   run the team, dispatch workers, or have a change built and reviewed by
@@ -27,7 +27,7 @@ skills/rex-teamlead/state-schema.md
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate; in a Rex terminal it writes the lead marker `$REX_TEAM_HOME/leads/<session id>` (the line `schema_version: 1`) once it has succeeded, and only warns if the marker cannot be written |
-| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag unless `--safe`, which keeps its approval prompts), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, or `--safe` on a live allow-all worker |
+| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag unless `--safe`, which keeps its approval prompts), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, or `--safe` on a live allow-all worker; exit 2 for `pi` without `--model` or with `--read-only`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
@@ -49,7 +49,7 @@ skills/rex-teamlead/state-schema.md
 
 Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are.
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
-`agent_failed`, `not_independent`, `worker_busy`, `role_taken`,
+`agent_failed`, `not_independent`, `model_mismatch`, `worker_busy`, `role_taken`,
 `worktree_conflict`, `check_mismatch`, `check_unsupported`, `check_dirty`, `check_interrupted`, `rex_failed`, `git_failed` or `state_corrupt`, with the fix in its `message`; exit 2 is `usage_error`.
 Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
 
@@ -155,7 +155,7 @@ Provisions a writer worktree on branch `team/<task>-dev` under
 `~/.worktrees/` and starts the agent in its own tab:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role dev --agent <claude|codex|grok> [--model <id>] [--effort <level>]
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role dev --agent <claude|codex|grok|pi> [--model <id>] [--effort <level>]
 ```
 
 Allow-all mode (`rules/agent-team-operation.md` Workers):
@@ -169,6 +169,11 @@ a repeated `spawn` reconnects to the same worker and reports its `state`.
 `agent_failed` means the agent itself errored at startup; relay its tab to the
 operator, and once they fix the agent, run `down --task <task> --role dev` and
 this step again.
+Pi seats a developer only and needs `--model <provider>/<id>`; `--effort` is its
+thinking level. `model_mismatch` means pi's footer did not name that model
+within the confirm budget, `MODEL_CONFIRM_SEC` in `skills/rex-teamlead/rexlead/team.py`:
+the tab and what that `spawn` created are already removed (an adopted worktree and branch stay): tell the operator to start the model's
+server, then run this step again. The first `assign` to a pi worker repeats the model check and exits 1 `model_mismatch` on a worker that fails it.
 Once `state` is `idle` or `done`, proceed immediately to Step 5.
 
 ## Step 5 — Write the Developer Brief
@@ -187,7 +192,7 @@ Steps 14 and 19 add `--fix`; a stall resend or a check or candidate correction
 never does.
 `fix_exhausted` — tell the operator the open findings, then run Step 20.
 `fix_stopped` — run Step 21, then Step 22, then finish without proceeding to Step 23.
-A failed `assign` is routed by its error code; never run `down` for it:
+A failed `assign` is routed by its error code; run `down` only for `model_mismatch`:
 
 - `rex_failed` — Rex refused the paste; nothing was sent or counted
 - Fix what the message names
@@ -197,6 +202,9 @@ A failed `assign` is routed by its error code; never run `down` for it:
 - Operator reports the worker running: run Step 7
 - Operator reports the brief visible and unsubmitted: they press Enter, then run Step 7
 - Operator reports the prompt empty or cleared: run this step again, and that round counts again
+- `model_mismatch` — the pi worker is on another model and nothing was sent
+- Tell the operator to start the model's server
+- Run `down --task <task> --role dev`, then Step 4 again
 - `fix_exhausted` and `fix_stopped` — handled above
 Steps 12 and 17 handle a failed `assign` the same way.
 Otherwise proceed immediately to Step 7.

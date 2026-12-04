@@ -119,9 +119,16 @@ class FakeRex:
         self.on_events: "Callable[[], None] | None" = None  # runs each time a `rex events` stream is opened
         self.fail_events = False
         self.next_block = 1
+        self.fail_capture = False
+        self.fail_close = False
+        self.footers: "dict[str, str]" = {}  # block -> the last screen line `rex capture` returns; absent means the pane shows no footer
 
     def runner(self, argv):
         verb = argv[1]
+        if verb == "capture" and self.fail_capture:
+            return Done(1, "", "Error: block gone")
+        if verb == "capture":
+            return Done(0, "welcome\n\n{}\n".format(self.footers.get(argv[argv.index("-b") + 1], "")))
         if verb == "ls" and self.bad_ls:
             return Done(0, json.dumps({"error": "shape changed"}))
         if verb == "ls":
@@ -172,6 +179,8 @@ class FakeRex:
         if verb == "send-key":
             self.writes.append(("keys", argv[5], argv[6:]))
             return Done(0, "")
+        if verb == "block" and self.fail_close:
+            return Done(1, "", "Error: block not found")
         if verb == "block":
             self.closed.append(argv[-1])
             self.statuses.pop(argv[-1], None)
@@ -317,13 +326,13 @@ class UpTest(Fixture):
         del old["lead_session"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["lead_session"]), (9, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["lead_session"]), (10, None))
 
     def test_up_opens_one_session_and_records_the_base(self):
         code, out, _ = self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual((code, out["session"], out["reused"]), (0, SESSION, False))
         record = self.state()
-        self.assertEqual((record["schema_version"], record["base"]), (9, out["base"]))
+        self.assertEqual((record["schema_version"], record["base"]), (10, out["base"]))
 
     def test_up_reuses_a_live_session_and_names_its_workers(self):
         fake = FakeRex()
@@ -396,7 +405,7 @@ class SpawnTest(Fixture):
         del old["workers"]["dev"]["allow_all"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["allow_all"]), (9, False))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["allow_all"]), (10, False))
 
     def test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9(self):
         for version, value, ok in ((8, True, False), (9, "false", False), (9, 0, False), (9, None, False), (9, False, True), (9, True, True)):
@@ -429,6 +438,155 @@ class SpawnTest(Fixture):
         self.assertEqual((code, err["error"]["code"]), (1, "tier_mismatch"))
         code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "w", "--agent", "grok")
         self.assertEqual((code, out["reused"], out["launch"]), (0, True, ["grok", "--always-approve"]))
+
+    def pi_spawn(self, fake, model, *extra, role="dev"):
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        return self.cli(fake, "spawn", "--task", "t1", "--role", role, "--agent", "pi", "--model", model, *extra)
+
+    def test_pi_launches_with_its_model_thinking_level_and_trust_flag(self):
+        fake = FakeRex()
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev │ 0%/65k"}
+        code, out, err = self.pi_spawn(fake, "rec/flint", "--effort", "high")
+        self.assertEqual((code, out["launch"]), (0, ["pi", "--model", "rec/flint", "--thinking", "high", "--approve"]), err)
+        self.assertEqual(fake.launched[0]["argv"][3:], out["launch"])
+
+    def test_pi_safe_drops_the_trust_flag(self):
+        fake = FakeRex()
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+        self.assertEqual(self.pi_spawn(fake, "rec/flint", "--safe")[1]["launch"], ["pi", "--model", "rec/flint"])
+
+    def test_pi_refuses_a_footer_that_shows_another_model_or_none(self):
+        for footer in ("Qwen3.8-27B-oQ4e-mtp │ t1-dev │ 0%/65k", None):
+            self.setUp()
+            fake = FakeRex()
+            if footer:
+                fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": footer}
+            with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+                code, _, err = self.pi_spawn(fake, "rec/flint")
+            self.assertEqual((code, err["error"]["code"]), (1, "model_mismatch"), footer)
+            self.assertEqual(self.state()["workers"], {}, footer)
+
+    def test_pi_accepts_a_display_name_an_ollama_tag_and_a_thinking_suffix(self):
+        for model, footer in (("anthropic/claude-haiku-4-5", "Claude Haiku 4.5 (latest) │ t1-dev"),
+                              ("ollama/qwen3.8:27b-mlx-ctx64k", "qwen3.8:27b-mlx-ctx64k │ t1-dev"),
+                              ("rec/flint:high", "Flint (rec) │ t1-dev")):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": footer}
+            code, _, err = self.pi_spawn(fake, model)
+            self.assertEqual(code, 0, (model, err))
+
+    def test_pi_refuses_a_footer_that_names_the_model_only_outside_its_model_field(self):
+        for model, footer in (("rec/dev", "Other Model │ t1-dev │ 0%/65k"), ("ollama/llama3", "llama3.1 │ t1-dev"), ("ollama/qwen3", "Qwen3.8-27B-oQ4e-mtp │ t1-dev"),
+                              ("openai/gpt-5", "gpt-5-mini │ t1-dev"), ("ollama/qwen3", "Qwen3 Coder 30B │ t1-dev"), ("rec/flint", "Flint Mini (rec) │ t1-dev")):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": footer}
+            with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+                code, _, err = self.pi_spawn(fake, model)
+            self.assertEqual((code, err["error"]["code"]), (1, "model_mismatch"), (model, footer))
+
+    def test_a_pi_spawn_that_fails_the_model_check_leaves_no_worker_tab_or_worktree(self):
+        fake = FakeRex()
+        with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+            code, _, err = self.pi_spawn(fake, "rec/flint")
+        self.assertEqual((code, err["error"]["code"]), (1, "model_mismatch"))
+        self.assertEqual((self.state()["workers"], fake.closed), ({}, ["block:01a1b969-0000-7000-8000-000000000001"]))
+        self.assertFalse((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
+        self.assertEqual(git_out("branch", "--list", "team/t1-dev", cwd=self.repo), "")
+        brief = Path(self.env["REX_TEAM_HOME"]) / "brief.md"
+        brief.write_text("do it")
+        self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))[0], 1)
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000002": "Flint (rec) │ t1-dev"}
+        code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
+        self.assertEqual((code, out["reused"]), (0, False), err)
+
+    def test_the_first_assign_to_a_pi_worker_confirms_its_model(self):
+        for broken in ("footer", "capture"):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+            self.assertEqual(self.pi_spawn(fake, "rec/flint")[0], 0)
+            brief = Path(self.env["REX_TEAM_HOME"]) / "brief.md"
+            brief.write_text("do it")
+            if broken == "footer":
+                fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Qwen3.8 │ t1-dev"}
+            else:
+                fake.fail_capture = True
+            with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+                code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))
+            self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["dispatches"]), (1, "model_mismatch", []), broken)
+            self.assertIn("team down --task t1 --role dev", err["error"]["message"])
+        fake.fail_capture = False
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+        self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))[0], 0)
+
+    def test_a_capture_failure_during_the_spawn_check_removes_the_worker(self):
+        fake = FakeRex()
+        fake.fail_capture = True
+        fake.fail_close = True  # the tab is gone: closing it fails too, and the record and worktree still go
+        with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+            code, _, err = self.pi_spawn(fake, "rec/flint")
+        self.assertEqual((code, err["error"]["code"], self.state()["workers"]), (1, "model_mismatch", {}))
+        self.assertIn("cleanup also failed", err["error"]["message"])
+        self.assertFalse((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
+
+    def test_a_failed_pi_check_never_removes_a_worker_that_replaced_it(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        real = teammod.Team._confirm_model
+
+        def replaced(team, session, block, *rest):
+            record = team.store.load("t1")  # a `down` and a new spawn seat another block on the role while this check runs
+            record["workers"]["dev"] = {"agent": "pi", "model": "rec/flint", "effort": None, "allow_all": True, "window": "window:x", "block": "block:other",
+                                        "worktree": "/w", "branch": "team/t1-dev", "commit": "c", "dispatches": [], "check": None}
+            team.store.save(record)
+            return real(team, session, block, *rest)
+
+        with mock.patch.object(teammod.Team, "_confirm_model", replaced), mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+            code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
+        self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["block"]), (1, "model_mismatch", "block:other"))
+        self.assertTrue((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
+
+    def test_a_malformed_pi_record_is_state_corrupt(self):
+        for field, value in (("model", None), ("model", "flint"), ("model", "rec/"), ("model", "/flint"), ("model", "rec/a b"), ("branch", None)):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+            self.assertEqual(self.pi_spawn(fake, "rec/flint")[0], 0)
+            record = self.state()
+            record["workers"]["dev"][field] = value
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+            code, _, err = self.cli(fake, "status", "--task", "t1")
+            self.assertEqual((code, err["error"]["code"]), (1, "state_corrupt"), (field, value))
+
+    def test_pi_refuses_a_malformed_model(self):
+        for model in ("flint", "/", "rec/", "/flint", "rec flint/x", ""):
+            self.setUp()
+            fake = FakeRex()
+            code, _, err = self.pi_spawn(fake, model)
+            self.assertEqual((code, err["error"]["code"], fake.launched), (2, "usage_error", []), model)
+
+    def test_a_pi_worker_is_refused_below_version_10_and_accepted_at_it(self):
+        for version, ok in ((9, False), (10, True)):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+            self.assertEqual(self.pi_spawn(fake, "rec/flint")[0], 0)
+            record = self.state()
+            record["schema_version"] = version
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+            code, _, err = self.cli(fake, "status", "--task", "t1")
+            self.assertEqual((code, None if ok else err["error"]["code"]), (0, None) if ok else (1, "state_corrupt"), version)
+
+    def test_pi_needs_a_model_and_seats_a_developer_only(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "pi", "--model", "rec/flint", "--read-only")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+        self.assertEqual(fake.launched, [])
 
     def test_reader_gets_a_detached_checkout_at_the_candidate(self):
         fake = FakeRex()
@@ -2343,7 +2501,7 @@ class ConcurrencyTest(Fixture):
             del old[field]
         (home / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(FakeRex(), "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], sorted(p.name for p in home.glob("*.lock"))), (9, ["t1.lock"]))
+        self.assertEqual((self.state()["schema_version"], sorted(p.name for p in home.glob("*.lock"))), (10, ["t1.lock"]))
 
     def test_readers_migrating_an_old_record_in_separate_processes_never_drop_a_writers_entries(self):
         import multiprocessing
@@ -2367,7 +2525,7 @@ class ConcurrencyTest(Fixture):
                 process.join()
             self.assertEqual([process.exitcode for process in workers], [0] * len(jobs), round_number)
             record = self.state()
-            self.assertEqual((record["schema_version"], len(record["stows"]) - before), (9, 1), round_number)
+            self.assertEqual((record["schema_version"], len(record["stows"]) - before), (10, 1), round_number)
 
     def test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file(self):
         self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
@@ -2604,7 +2762,7 @@ class MarkerLifecycleTest(Fixture):
         other = self.older_round_with_a_live_worker(fake)
         self.cli(fake, "down", "--task", "t1")
         migrated = json.loads(other.read_text())
-        self.assertEqual((migrated["schema_version"], migrated["retros"]), (9, []))
+        self.assertEqual((migrated["schema_version"], migrated["retros"]), (10, []))
         self.assertTrue(self.marker.exists())  # its live worker still holds the terminal
 
     def test_a_migrated_record_whose_workers_are_gone_releases_the_marker(self):
@@ -2613,7 +2771,7 @@ class MarkerLifecycleTest(Fixture):
         for block in list(json.loads(other.read_text())["workers"].values()):
             fake.statuses.pop(block["block"])
         self.cli(fake, "down", "--task", "t1")
-        self.assertEqual(json.loads(other.read_text())["schema_version"], 9)
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 10)
         self.assertFalse(self.marker.exists())
 
     def test_an_older_record_whose_lock_is_busy_keeps_the_marker_and_is_left_alone(self):
@@ -2670,7 +2828,7 @@ class MarkerLifecycleTest(Fixture):
                                      "diagnoses": [], "ledger": [], "attention": [], "stows": []}))
         self.cli(fake, "down", "--task", "t1")
         self.assertFalse(self.marker.exists())
-        self.assertEqual(json.loads(other.read_text())["schema_version"], 9)  # the owner migrated it on reading
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 10)  # the owner migrated it on reading
 
     def test_a_record_that_cannot_be_read_keeps_the_marker(self):
         fake = FakeRex()
@@ -3649,7 +3807,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         good = self.state()
         worker = {"agent": "claude", "window": "window:a", "block": "block:a", "worktree": "/w", "commit": "c", "dispatches": []}
-        cases = [({**good, "schema_version": 10}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
+        cases = [({**good, "schema_version": 11}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
                  ({**good, "schema_version": True}, "state_corrupt"), ({**good, "task": "t2"}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "model": 5}}}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "dispatches": [{"nonce": "n", "report": "/r", "sent_at": "yesterday"}]}}}, "state_corrupt"),
@@ -3681,7 +3839,7 @@ class StateTest(Fixture):
         path.write_text(json.dumps(old))
         code, out, err = self.cli(fake, "status", "--task", "t1")
         self.assertEqual((code, out["workers"]["dev"]["check"]), (0, None), err)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (9, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (10, None))
 
     def test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head(self):
         fake = FakeRex()
@@ -3699,7 +3857,7 @@ class StateTest(Fixture):
         old["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat()}]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (9, False))
+        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (10, False))
 
     def test_a_head_on_a_version_2_dispatch_is_corrupt(self):
         fake = FakeRex()
@@ -3732,7 +3890,7 @@ class StateTest(Fixture):
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (9, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (10, [], []))
 
     def test_diagnoses_on_a_version_3_record_are_corrupt(self):
         fake = FakeRex()
@@ -3757,7 +3915,7 @@ class StateTest(Fixture):
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (9, [], [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (10, [], [], []))
 
     def test_a_ledger_on_a_version_4_record_or_missing_on_a_version_5_one_is_corrupt(self):
         fake = FakeRex()
@@ -3799,7 +3957,7 @@ class StateTest(Fixture):
         del old["stows"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (9, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (10, [], []))
 
     def test_attention_and_stows_are_refused_before_version_6_and_required_from_it(self):
         fake = FakeRex()
@@ -3851,7 +4009,7 @@ class StateTest(Fixture):
         del old["workers"]["dev"]["allow_all"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["retros"]), (9, []))
+        self.assertEqual((self.state()["schema_version"], self.state()["retros"]), (10, []))
 
     def test_retros_are_refused_before_version_8_and_required_from_it(self):
         fake = FakeRex()
