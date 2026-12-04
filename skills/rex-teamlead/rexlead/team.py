@@ -918,7 +918,7 @@ class Team:
             raise TeamError("agent_failed", "{} in tab {} failed at startup — read the error there and fix the agent (login, install, flags), then `team down --task {} --role {}` and spawn again".format(agent, label, task, role))
         if agent in MODEL_REQUIRED_AGENTS:
             try:
-                self._confirm_model(record["session"], block, agent, model, label)
+                self._confirm_model(record["session"], block, agent, model, label, "spawn again (this spawn closed the tab and removed what it created)")
             except TeamError as exc:
                 # A worker on the wrong model must not stay seated: each undo step runs whether or not the one before it failed.
                 failures = []
@@ -944,7 +944,7 @@ class Team:
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
                 "reused": False, "launch": launch_argv(agent, model, effort, not safe), **tab}
 
-    def _confirm_model(self, session, block, agent, model, label):
+    def _confirm_model(self, session, block, agent, model, label, remedy):
         """Fail closed unless the tab's footer names the requested model: an agent that cannot start it falls back to its settings default."""
         wanted = model.split("/", 1)[1]
         head, _, level = wanted.rpartition(":")
@@ -958,7 +958,7 @@ class Team:
             try:
                 screen = self.rex.capture(session, block)
             except RexError as exc:  # no verdict is a refusal, never a pass
-                raise TeamError("model_mismatch", "{} in tab {} could not be read to confirm {}: {}".format(agent, label, model, exc.message)) from None
+                raise TeamError("model_mismatch", "{} in tab {} could not be read to confirm {}: {} — {}".format(agent, label, model, exc.message, remedy)) from None
             lines = [line for line in screen.splitlines() if line.strip()]
             field = lines[-1].split("│", 1)[0].lower() if lines else ""  # the model field, before the tab label and the stats
             if words and re.findall(r"[a-z0-9]+", re.sub(r"\s*\([^)]*\)\s*$", "", field.strip())) == words:
@@ -966,7 +966,7 @@ class Team:
             if time.monotonic() >= deadline:
                 break
             time.sleep(MODEL_CONFIRM_POLL_SEC)
-        raise TeamError("model_mismatch", "{} in tab {} is not running {} (its footer shows another model or none) — start the model's server and spawn again (the tab and what this spawn created are removed)".format(agent, label, model))
+        raise TeamError("model_mismatch", "{} in tab {} is not running {} (its footer shows another model or none) — start the model's server, then {}".format(agent, label, model, remedy))
 
     @staticmethod
     def _align_kept(path, commit, asked):
@@ -1047,7 +1047,8 @@ class Team:
             raise TeamError("worker_busy", "{} reports {!r}, not a ready prompt — `team wait` for it, or answer its dialog in tab {}-{}".format(role, state, task, role))
         if worker["agent"] in MODEL_REQUIRED_AGENTS and not worker["dispatches"]:
             # The first brief confirms the model, whatever path seated the worker (a `not_ready` spawn, a reconnect).
-            self._confirm_model(record["session"], worker["block"], worker["agent"], worker["model"], "{}-{}".format(task, role))
+            self._confirm_model(record["session"], worker["block"], worker["agent"], worker["model"], "{}-{}".format(task, role),
+                                "`team down --task {} --role {}`, then spawn again (nothing was removed)".format(task, role))
         dispatch = {"nonce": nonce, "report": str(report), "sent_at": self.now().isoformat(),
                     "head": git(Path(worker["worktree"]), "rev-parse", "HEAD")}
         if fix:

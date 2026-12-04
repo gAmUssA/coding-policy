@@ -516,6 +516,7 @@ class SpawnTest(Fixture):
             with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
                 code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))
             self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["dispatches"]), (1, "model_mismatch", []), broken)
+            self.assertIn("team down --task t1 --role dev", err["error"]["message"])
         fake.fail_capture = False
         fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
         self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))[0], 0)
