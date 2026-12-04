@@ -119,9 +119,12 @@ class FakeRex:
         self.on_events: "Callable[[], None] | None" = None  # runs each time a `rex events` stream is opened
         self.fail_events = False
         self.next_block = 1
+        self.footers: "dict[str, str]" = {}  # block -> the last screen line `rex capture` returns; absent means the pane shows no footer
 
     def runner(self, argv):
         verb = argv[1]
+        if verb == "capture":
+            return Done(0, "welcome\n\n{}\n".format(self.footers.get(argv[argv.index("-b") + 1], "")))
         if verb == "ls" and self.bad_ls:
             return Done(0, json.dumps({"error": "shape changed"}))
         if verb == "ls":
@@ -429,6 +432,52 @@ class SpawnTest(Fixture):
         self.assertEqual((code, err["error"]["code"]), (1, "tier_mismatch"))
         code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "w", "--agent", "grok")
         self.assertEqual((code, out["reused"], out["launch"]), (0, True, ["grok", "--always-approve"]))
+
+    def pi_spawn(self, fake, model, *extra, role="dev"):
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        return self.cli(fake, "spawn", "--task", "t1", "--role", role, "--agent", "pi", "--model", model, *extra)
+
+    def test_pi_launches_with_its_model_thinking_level_and_trust_flag(self):
+        fake = FakeRex()
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev │ 0%/65k"}
+        code, out, err = self.pi_spawn(fake, "rec/flint", "--effort", "high")
+        self.assertEqual((code, out["launch"]), (0, ["pi", "--model", "rec/flint", "--thinking", "high", "--approve"]), err)
+        self.assertEqual(fake.launched[0]["argv"][3:], out["launch"])
+
+    def test_pi_safe_drops_the_trust_flag(self):
+        fake = FakeRex()
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+        self.assertEqual(self.pi_spawn(fake, "rec/flint", "--safe")[1]["launch"], ["pi", "--model", "rec/flint"])
+
+    def test_pi_refuses_a_footer_that_shows_another_model_or_none(self):
+        for footer in ("Qwen3.8-27B-oQ4e-mtp │ t1-dev │ 0%/65k", None):
+            self.setUp()
+            fake = FakeRex()
+            if footer:
+                fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": footer}
+            with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+                code, _, err = self.pi_spawn(fake, "rec/flint")
+            self.assertEqual((code, err["error"]["code"]), (1, "model_mismatch"), footer)
+            self.assertIn("team down --task t1 --role dev", err["error"]["message"])
+
+    def test_pi_accepts_a_display_name_an_ollama_tag_and_a_thinking_suffix(self):
+        for model, footer in (("anthropic/claude-haiku-4-5", "Claude Haiku 4.5 (latest) │ t1-dev"),
+                              ("ollama/qwen3.8:27b-mlx-ctx64k", "qwen3.8:27b-mlx-ctx64k │ t1-dev"),
+                              ("rec/flint:high", "Flint (rec) │ t1-dev")):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": footer}
+            code, _, err = self.pi_spawn(fake, model)
+            self.assertEqual(code, 0, (model, err))
+
+    def test_pi_needs_a_model_and_seats_a_developer_only(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "pi", "--model", "rec/flint", "--read-only")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+        self.assertEqual(fake.launched, [])
 
     def test_reader_gets_a_detached_checkout_at_the_candidate(self):
         fake = FakeRex()

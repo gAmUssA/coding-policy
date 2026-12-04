@@ -126,12 +126,21 @@ AGENTS = {
     "claude": lambda model, effort: ["claude"] + (["--model", model] if model else []) + (["--effort", effort] if effort else []),
     "codex": lambda model, effort: ["codex"] + (["-m", model] if model else []) + (["-c", "model_reasoning_effort=" + effort] if effort else []),
     "grok": lambda model, effort: ["grok"] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else []),
+    "pi": lambda model, effort: ["pi"] + (["--model", model] if model else []) + (["--thinking", effort] if effort else []),
 }
+#: Agent kinds that may seat a read-only role (reviewer, tester, judge); pi is developer-only until it has a track record (#93).
+READ_ONLY_AGENTS = ("claude", "codex", "grok")
+#: How long `spawn` waits for a model-required agent's footer to name the model: the footer draws a moment after the first idle status.
+MODEL_CONFIRM_SEC = 15
+MODEL_CONFIRM_POLL_SEC = 0.5
+#: Agent kinds with no default model: `--model` names one, `provider/id` or a bare id, and the launched footer must show it.
+MODEL_REQUIRED_AGENTS = ("pi",)
 #: Per-agent flag that turns off approval prompts; `spawn` adds it unless `--safe` (SKILL.md, spawn row).
 ALLOW_ALL_FLAGS = {
     "claude": ["--permission-mode", "bypassPermissions"],
     "codex": ["--dangerously-bypass-approvals-and-sandbox"],
     "grok": ["--always-approve"],
+    "pi": ["--approve"],  # pi has no approval prompts; --approve skips its project-local trust dialog
 }
 
 
@@ -145,6 +154,7 @@ EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
     "codex": ("minimal", "low", "medium", "high", "xhigh"),
     "grok": ("low", "medium", "high"),
+    "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
 #: A judge rules at this effort or above; no flag lowers it.
 JUDGE_EFFORT_FLOOR = "high"
@@ -824,6 +834,10 @@ class Team:
         check_name(role, "role")
         if agent not in AGENTS:
             raise UsageError("agent must be one of " + ", ".join(sorted(AGENTS)))
+        if agent in MODEL_REQUIRED_AGENTS and not model:
+            raise UsageError("{} has no default model: pass `--model` as `<provider>/<id>`".format(agent))
+        if read_only and agent not in READ_ONLY_AGENTS:
+            raise UsageError("{} seats a developer only: spawn a read-only role with one of {}".format(agent, ", ".join(READ_ONLY_AGENTS)))
         if JUDGE_ROLE.fullmatch(role):
             levels = EFFORT_LEVELS[agent]
             if effort not in levels or levels.index(effort) < levels.index(JUDGE_EFFORT_FLOOR):
@@ -847,7 +861,7 @@ class Team:
             raise TeamError("role_taken", "task {} has a {} {} worker whose tab is gone or differs — `team down --task {} --role {}`, then spawn again".format(task, held["agent"], role, task, role))
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
         if read_only and agent in writers:
-            raise TeamError("not_independent", "the developer is a {} agent; spawn the reviewer with a different `--agent` ({})".format(agent, ", ".join(sorted(set(AGENTS) - writers))))
+            raise TeamError("not_independent", "the developer is a {} agent; spawn the reviewer with a different `--agent` ({})".format(agent, ", ".join(sorted(set(READ_ONLY_AGENTS) - writers))))
         repo = Path(record["repo"])
         path = self.worktrees / repo.name / "{}-{}".format(task, role)
         commit = git(repo, "rev-parse", ref or record["base"])
@@ -892,9 +906,30 @@ class Team:
             raise TeamError("not_ready", "{} in tab {} reported no ready prompt within {}s — answer its startup dialog there (trust the repository once), then `team status --task {}` shows it idle".format(agent, label, timeout, task)) from None
         if ready.get("state") == "error":
             raise TeamError("agent_failed", "{} in tab {} failed at startup — read the error there and fix the agent (login, install, flags), then `team down --task {} --role {}` and spawn again".format(agent, label, task, role))
+        if agent in MODEL_REQUIRED_AGENTS:
+            self._confirm_model(record["session"], block, agent, model, label, task, role)
         # The launch argv is the agent started with these flags: an omitted flag is the agent's own default.
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
                 "reused": False, "launch": launch_argv(agent, model, effort, not safe), **tab}
+
+    def _confirm_model(self, session, block, agent, model, label, task, role):
+        """Fail closed unless the tab's footer names the requested model: an agent that cannot start it falls back to its settings default."""
+        wanted = model.rsplit("/", 1)[-1]
+        head, _, level = wanted.rpartition(":")
+        if head and level in EFFORT_LEVELS[agent]:  # `<id>:<thinking>`; an Ollama tag such as `:27b` is part of the id
+            wanted = head
+        # The footer shows a display name (`Claude Haiku 4.5 (latest)`, `Flint (rec)`), so compare letters and digits only.
+        wanted = re.sub(r"[^a-z0-9]", "", wanted.lower())
+        deadline = time.monotonic() + MODEL_CONFIRM_SEC
+        while True:
+            lines = [line for line in self.rex.capture(session, block).splitlines() if line.strip()]
+            footer = re.sub(r"[^a-z0-9]", "", lines[-1].lower()) if lines else ""
+            if wanted in footer:
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(MODEL_CONFIRM_POLL_SEC)
+        raise TeamError("model_mismatch", "{} in tab {} is not running {} (its footer shows another model or none) — start the model's server, then `team down --task {} --role {}` and spawn again".format(agent, label, model, task, role))
 
     @staticmethod
     def _align_kept(path, commit, asked):

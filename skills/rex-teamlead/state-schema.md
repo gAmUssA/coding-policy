@@ -125,7 +125,7 @@ Worker:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `agent` | string | `claude`, `codex` or `grok` |
+| `agent` | string | `claude`, `codex`, `grok` or `pi` |
 | `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default |
 | `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. Added in `schema_version` 9 |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
