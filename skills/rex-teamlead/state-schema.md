@@ -126,12 +126,12 @@ Worker:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `agent` | string | `claude`, `codex` or `grok`; `pi` from `schema_version` 10 |
-| `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default |
+| `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default. A `pi` worker requires `model` as `<provider>/<id>` |
 | `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. Added in `schema_version` 9 |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
 | `block` | string | The worker's Rex block id (`block:<uuid>`) |
 | `worktree` | string | Absolute worktree path |
-| `branch` | string or null, optional | `team/<task>-<role>` for a writer; absent or null for a read-only checkout |
+| `branch` | string or null, optional | `team/<task>-<role>` for a writer; absent or null for a read-only checkout. A `pi` worker requires it: pi is a writer only |
 | `commit` | string | Commit the worktree started at |
 | `dispatches` | array | Each `assign`: `{nonce, report, sent_at, head, fix}`; the last is current. `head` is the worktree's `HEAD` at `assign` and `fix` is `true` on a counted fix round (absent otherwise); both added in `schema_version` 3, absent on a dispatch made before it |
 | `check` | object or null, optional | The latest `check` of a writer: `{candidate, verdict, checked_at}`; absent or null means none ran. Added in `schema_version` 2 |

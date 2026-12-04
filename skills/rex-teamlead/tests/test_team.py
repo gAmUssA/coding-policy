@@ -119,10 +119,13 @@ class FakeRex:
         self.on_events: "Callable[[], None] | None" = None  # runs each time a `rex events` stream is opened
         self.fail_events = False
         self.next_block = 1
+        self.fail_capture = False
         self.footers: "dict[str, str]" = {}  # block -> the last screen line `rex capture` returns; absent means the pane shows no footer
 
     def runner(self, argv):
         verb = argv[1]
+        if verb == "capture" and self.fail_capture:
+            return Done(1, "", "Error: block gone")
         if verb == "capture":
             return Done(0, "welcome\n\n{}\n".format(self.footers.get(argv[argv.index("-b") + 1], "")))
         if verb == "ls" and self.bad_ls:
@@ -493,6 +496,32 @@ class SpawnTest(Fixture):
         fake.footers = {"block:01a1b969-0000-7000-8000-000000000002": "Flint (rec) │ t1-dev"}
         code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
         self.assertEqual((code, out["reused"]), (0, False), err)
+
+    def test_the_first_assign_to_a_pi_worker_confirms_its_model(self):
+        for broken in ("footer", "capture"):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+            self.assertEqual(self.pi_spawn(fake, "rec/flint")[0], 0)
+            brief = Path(self.env["REX_TEAM_HOME"]) / "brief.md"
+            brief.write_text("do it")
+            if broken == "footer":
+                fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Qwen3.8 │ t1-dev"}
+            else:
+                fake.fail_capture = True
+            with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+                code, _, err = self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))
+            self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["dispatches"]), (1, "model_mismatch", []), broken)
+        fake.fail_capture = False
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+        self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))[0], 0)
+
+    def test_a_capture_failure_during_the_spawn_check_removes_the_worker(self):
+        fake = FakeRex()
+        fake.fail_capture = True
+        with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+            code, _, err = self.pi_spawn(fake, "rec/flint")
+        self.assertEqual((code, err["error"]["code"], self.state()["workers"]), (1, "model_mismatch", {}))
 
     def test_a_malformed_pi_record_is_state_corrupt(self):
         for field, value in (("model", None), ("model", "flint"), ("branch", None)):

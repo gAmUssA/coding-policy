@@ -173,7 +173,7 @@ Pi seats a developer only and needs `--model <provider>/<id>`; `--effort` is its
 thinking level. `model_mismatch` means pi's footer did not name that model
 within the confirm budget, `MODEL_CONFIRM_SEC` in `skills/rex-teamlead/rexlead/team.py`:
 the tab and worktree are already removed: tell the operator to start the model's
-server, then run this step again.
+server, then run this step again. The first `assign` to a pi worker repeats the model check and exits 1 `model_mismatch` on a worker that fails it.
 Once `state` is `idle` or `done`, proceed immediately to Step 5.
 
 ## Step 5 — Write the Developer Brief

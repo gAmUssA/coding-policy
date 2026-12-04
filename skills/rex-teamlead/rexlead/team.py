@@ -941,7 +941,11 @@ class Team:
         pattern = re.compile(r"(?<![a-z0-9])" + r"[^a-z0-9]*".join(map(re.escape, words)) + r"(?![a-z0-9])(?![^a-z0-9]*[0-9])")
         deadline = time.monotonic() + MODEL_CONFIRM_SEC
         while True:
-            lines = [line for line in self.rex.capture(session, block).splitlines() if line.strip()]
+            try:
+                screen = self.rex.capture(session, block)
+            except RexError as exc:  # no verdict is a refusal, never a pass
+                raise TeamError("model_mismatch", "{} in tab {} could not be read to confirm {}: {}".format(agent, label, model, exc.message)) from None
+            lines = [line for line in screen.splitlines() if line.strip()]
             field = lines[-1].split("│", 1)[0].lower() if lines else ""  # the model field, before the tab label and the stats
             if words and pattern.search(field):
                 return
@@ -1027,6 +1031,9 @@ class Team:
                 pass
         if state not in READY:
             raise TeamError("worker_busy", "{} reports {!r}, not a ready prompt — `team wait` for it, or answer its dialog in tab {}-{}".format(role, state, task, role))
+        if worker["agent"] in MODEL_REQUIRED_AGENTS and not worker["dispatches"]:
+            # The first brief confirms the model, whatever path seated the worker (a `not_ready` spawn, a reconnect).
+            self._confirm_model(record["session"], worker["block"], worker["agent"], worker["model"], "{}-{}".format(task, role))
         dispatch = {"nonce": nonce, "report": str(report), "sent_at": self.now().isoformat(),
                     "head": git(Path(worker["worktree"]), "rev-parse", "HEAD")}
         if fix:
