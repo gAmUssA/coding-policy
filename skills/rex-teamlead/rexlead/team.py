@@ -144,6 +144,12 @@ ALLOW_ALL_FLAGS = {
 }
 
 
+def model_ok(agent, model):
+    """Whether `model` is a `<provider>/<id>` with a non-empty provider and id, an optional `:<thinking>` suffix aside."""
+    head, _, level = model.rpartition(":")
+    return bool(re.fullmatch(r"[^/\s]+/\S+", head if head and level in EFFORT_LEVELS[agent] else model))
+
+
 def launch_argv(agent, model, effort, allow_all):
     """The agent's argv: its model and effort flags, then its allow-all flag unless the worker was started safe."""
     return AGENTS[agent](model, effort) + (ALLOW_ALL_FLAGS[agent] if allow_all else [])
@@ -425,7 +431,7 @@ def invalid(record, version=SCHEMA_VERSION):
                 return "worker {} field {} is not a string or null".format(role, field)
         if worker.get("agent") == "pi" and version < 10:
             return "worker {} agent pi predates schema_version 10".format(role)
-        if worker.get("agent") == "pi" and (not isinstance(worker.get("model"), str) or "/" not in worker["model"] or not isinstance(worker.get("branch"), str)):
+        if worker.get("agent") == "pi" and (not isinstance(worker.get("model"), str) or not model_ok("pi", worker["model"]) or not isinstance(worker.get("branch"), str)):
             return "worker {} is a pi worker without a <provider>/<id> model or a writer branch".format(role)
         if "allow_all" in worker and version < 9:
             return "worker {} field allow_all predates schema_version 9".format(role)
@@ -838,7 +844,7 @@ class Team:
         check_name(role, "role")
         if agent not in AGENTS:
             raise UsageError("agent must be one of " + ", ".join(sorted(AGENTS)))
-        if agent in MODEL_REQUIRED_AGENTS and not (model and re.fullmatch(r"[^/\s]+/\S+", model.rsplit(":", 1)[0] if model.rsplit(":", 1)[-1] in EFFORT_LEVELS[agent] else model)):
+        if agent in MODEL_REQUIRED_AGENTS and not (model and model_ok(agent, model)):
             raise UsageError("{} has no default model: pass `--model` as `<provider>/<id>`".format(agent))
         if read_only and agent not in READ_ONLY_AGENTS:
             raise UsageError("{} seats a developer only: spawn a read-only role with one of {}".format(agent, ", ".join(READ_ONLY_AGENTS)))
@@ -914,16 +920,25 @@ class Team:
             try:
                 self._confirm_model(record["session"], block, agent, model, label)
             except TeamError as exc:
-                # A worker on the wrong model must not stay seated: close its tab, forget it and undo what this call created.
+                # A worker on the wrong model must not stay seated: each undo step runs whether or not the one before it failed.
+                failures = []
                 try:
                     self.rex.close(record["session"], block)
+                except RexError as undo:
+                    failures.append(undo.message)
+                try:
                     with self.store.locked(task):
                         record = self.store.load(task)
                         record["workers"].pop(role, None)
                         self.store.save(record)
+                except TeamError as undo:
+                    failures.append(undo.message)
+                try:
                     self._unprovision(repo, path, branch, *created)
-                except (RexError, TeamError) as undo:
-                    raise TeamError(exc.code, "{} (cleanup also failed: {})".format(exc.message, undo.message)) from None
+                except TeamError as undo:
+                    failures.append(undo.message)
+                if failures:
+                    raise TeamError(exc.code, "{} (cleanup also failed: {})".format(exc.message, "; ".join(failures))) from None
                 raise
         # The launch argv is the agent started with these flags: an omitted flag is the agent's own default.
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
@@ -935,10 +950,9 @@ class Team:
         head, _, level = wanted.rpartition(":")
         if head and level in EFFORT_LEVELS[agent]:  # `<id>:<thinking>`; an Ollama tag such as `:27b` is part of the id
             wanted = head
-        # The footer shows a display name (`Claude Haiku 4.5 (latest)`, `Flint (rec)`): match the id's words in order, whatever
-        # separates them, and refuse a longer version of the same name (`llama3` against `llama3.1`).
+        # The footer shows a display name (`Claude Haiku 4.5 (latest)`, `Flint (rec)`): its words, less a trailing parenthetical,
+        # must be the id's words, whatever separates them. A longer name (`gpt-5-mini`, `llama3.1`) is another model.
         words = re.findall(r"[a-z0-9]+", wanted.rsplit("/", 1)[-1].lower())
-        pattern = re.compile(r"(?<![a-z0-9])" + r"[^a-z0-9]*".join(map(re.escape, words)) + r"(?![a-z0-9])(?![^a-z0-9]*[0-9])")
         deadline = time.monotonic() + MODEL_CONFIRM_SEC
         while True:
             try:
@@ -947,12 +961,12 @@ class Team:
                 raise TeamError("model_mismatch", "{} in tab {} could not be read to confirm {}: {}".format(agent, label, model, exc.message)) from None
             lines = [line for line in screen.splitlines() if line.strip()]
             field = lines[-1].split("│", 1)[0].lower() if lines else ""  # the model field, before the tab label and the stats
-            if words and pattern.search(field):
+            if words and re.findall(r"[a-z0-9]+", re.sub(r"\s*\([^)]*\)\s*$", "", field.strip())) == words:
                 return
             if time.monotonic() >= deadline:
                 break
             time.sleep(MODEL_CONFIRM_POLL_SEC)
-        raise TeamError("model_mismatch", "{} in tab {} is not running {} (its footer shows another model or none) — start the model's server and spawn again (the tab and worktree are removed)".format(agent, label, model))
+        raise TeamError("model_mismatch", "{} in tab {} is not running {} (its footer shows another model or none) — start the model's server and spawn again (the tab and what this spawn created are removed)".format(agent, label, model))
 
     @staticmethod
     def _align_kept(path, commit, asked):

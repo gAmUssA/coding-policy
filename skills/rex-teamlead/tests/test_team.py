@@ -120,6 +120,7 @@ class FakeRex:
         self.fail_events = False
         self.next_block = 1
         self.fail_capture = False
+        self.fail_close = False
         self.footers: "dict[str, str]" = {}  # block -> the last screen line `rex capture` returns; absent means the pane shows no footer
 
     def runner(self, argv):
@@ -178,6 +179,8 @@ class FakeRex:
         if verb == "send-key":
             self.writes.append(("keys", argv[5], argv[6:]))
             return Done(0, "")
+        if verb == "block" and self.fail_close:
+            return Done(1, "", "Error: block not found")
         if verb == "block":
             self.closed.append(argv[-1])
             self.statuses.pop(argv[-1], None)
@@ -474,7 +477,8 @@ class SpawnTest(Fixture):
             self.assertEqual(code, 0, (model, err))
 
     def test_pi_refuses_a_footer_that_names_the_model_only_outside_its_model_field(self):
-        for model, footer in (("rec/dev", "Other Model │ t1-dev │ 0%/65k"), ("ollama/llama3", "llama3.1 │ t1-dev"), ("ollama/qwen3", "Qwen3.8-27B-oQ4e-mtp │ t1-dev")):
+        for model, footer in (("rec/dev", "Other Model │ t1-dev │ 0%/65k"), ("ollama/llama3", "llama3.1 │ t1-dev"), ("ollama/qwen3", "Qwen3.8-27B-oQ4e-mtp │ t1-dev"),
+                              ("openai/gpt-5", "gpt-5-mini │ t1-dev"), ("ollama/qwen3", "Qwen3 Coder 30B │ t1-dev"), ("rec/flint", "Flint Mini (rec) │ t1-dev")):
             self.setUp()
             fake = FakeRex()
             fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": footer}
@@ -519,12 +523,15 @@ class SpawnTest(Fixture):
     def test_a_capture_failure_during_the_spawn_check_removes_the_worker(self):
         fake = FakeRex()
         fake.fail_capture = True
+        fake.fail_close = True  # the tab is gone: closing it fails too, and the record and worktree still go
         with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
             code, _, err = self.pi_spawn(fake, "rec/flint")
         self.assertEqual((code, err["error"]["code"], self.state()["workers"]), (1, "model_mismatch", {}))
+        self.assertIn("cleanup also failed", err["error"]["message"])
+        self.assertFalse((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
 
     def test_a_malformed_pi_record_is_state_corrupt(self):
-        for field, value in (("model", None), ("model", "flint"), ("branch", None)):
+        for field, value in (("model", None), ("model", "flint"), ("model", "rec/"), ("model", "/flint"), ("model", "rec/a b"), ("branch", None)):
             self.setUp()
             fake = FakeRex()
             fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
