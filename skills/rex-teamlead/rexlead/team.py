@@ -133,7 +133,7 @@ READ_ONLY_AGENTS = ("claude", "codex", "grok")
 #: How long `spawn` waits for a model-required agent's footer to name the model: the footer draws a moment after the first idle status.
 MODEL_CONFIRM_SEC = 15
 MODEL_CONFIRM_POLL_SEC = 0.5
-#: Agent kinds with no default model: `--model` names one, `provider/id` or a bare id, and the launched footer must show it.
+#: Agent kinds with no default model: `--model <provider>/<id>` names one, and the launched footer must show it.
 MODEL_REQUIRED_AGENTS = ("pi",)
 #: Per-agent flag that turns off approval prompts; `spawn` adds it unless `--safe` (SKILL.md, spawn row).
 ALLOW_ALL_FLAGS = {
@@ -425,6 +425,8 @@ def invalid(record, version=SCHEMA_VERSION):
                 return "worker {} field {} is not a string or null".format(role, field)
         if worker.get("agent") == "pi" and version < 10:
             return "worker {} agent pi predates schema_version 10".format(role)
+        if worker.get("agent") == "pi" and (not isinstance(worker.get("model"), str) or "/" not in worker["model"] or not isinstance(worker.get("branch"), str)):
+            return "worker {} is a pi worker without a <provider>/<id> model or a writer branch".format(role)
         if "allow_all" in worker and version < 9:
             return "worker {} field allow_all predates schema_version 9".format(role)
         if version >= 9 and type(worker.get("allow_all")) is not bool:
@@ -857,8 +859,6 @@ class Team:
                 if JUDGE_ROLE.fullmatch(role) and (held.get("effort") not in EFFORT_LEVELS[agent] or EFFORT_LEVELS[agent].index(held["effort"]) < EFFORT_LEVELS[agent].index(JUDGE_EFFORT_FLOOR)):
                     raise TeamError("tier_mismatch", "{} was started below the judge effort floor — `team down --task {} --role {}`, then spawn again with `--effort`".format(role, task, role))
                 self._mark_lead()
-                if agent in MODEL_REQUIRED_AGENTS:  # a worker whose first confirmation failed stays unusable until `down`
-                    self._confirm_model(record["session"], held["block"], agent, held["model"], "{}-{}".format(task, role), task, role)
                 return {"task": task, "role": role, "block": held["block"], "worktree": held["worktree"], "branch": held.get("branch"),
                         "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True,
                         "launch": launch_argv(agent, held.get("model"), held.get("effort"), held["allow_all"])}
@@ -911,12 +911,25 @@ class Team:
         if ready.get("state") == "error":
             raise TeamError("agent_failed", "{} in tab {} failed at startup — read the error there and fix the agent (login, install, flags), then `team down --task {} --role {}` and spawn again".format(agent, label, task, role))
         if agent in MODEL_REQUIRED_AGENTS:
-            self._confirm_model(record["session"], block, agent, model, label, task, role)
+            try:
+                self._confirm_model(record["session"], block, agent, model, label)
+            except TeamError as exc:
+                # A worker on the wrong model must not stay seated: close its tab, forget it and undo what this call created.
+                try:
+                    self.rex.close(record["session"], block)
+                    with self.store.locked(task):
+                        record = self.store.load(task)
+                        record["workers"].pop(role, None)
+                        self.store.save(record)
+                    self._unprovision(repo, path, branch, *created)
+                except (RexError, TeamError) as undo:
+                    raise TeamError(exc.code, "{} (cleanup also failed: {})".format(exc.message, undo.message)) from None
+                raise
         # The launch argv is the agent started with these flags: an omitted flag is the agent's own default.
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
                 "reused": False, "launch": launch_argv(agent, model, effort, not safe), **tab}
 
-    def _confirm_model(self, session, block, agent, model, label, task, role):
+    def _confirm_model(self, session, block, agent, model, label):
         """Fail closed unless the tab's footer names the requested model: an agent that cannot start it falls back to its settings default."""
         wanted = model.split("/", 1)[1]
         head, _, level = wanted.rpartition(":")
@@ -935,7 +948,7 @@ class Team:
             if time.monotonic() >= deadline:
                 break
             time.sleep(MODEL_CONFIRM_POLL_SEC)
-        raise TeamError("model_mismatch", "{} in tab {} is not running {} (its footer shows another model or none) — start the model's server, then `team down --task {} --role {}` and spawn again".format(agent, label, model, task, role))
+        raise TeamError("model_mismatch", "{} in tab {} is not running {} (its footer shows another model or none) — start the model's server and spawn again (the tab and worktree are removed)".format(agent, label, model))
 
     @staticmethod
     def _align_kept(path, commit, asked):

@@ -169,11 +169,11 @@ a repeated `spawn` reconnects to the same worker and reports its `state`.
 `agent_failed` means the agent itself errored at startup; relay its tab to the
 operator, and once they fix the agent, run `down --task <task> --role dev` and
 this step again.
-Pi seats a developer only and needs `--model <provider>/<id>` (a repeated `spawn` checks the model again); `--effort` is its
+Pi seats a developer only and needs `--model <provider>/<id>`; `--effort` is its
 thinking level. `model_mismatch` means pi's footer did not name that model
 within the confirm budget, `MODEL_CONFIRM_SEC` in `skills/rex-teamlead/rexlead/team.py`:
-tell the operator to start the model's server, then run `down --task <task> --role dev`
-and this step again.
+the tab and worktree are already removed: tell the operator to start the model's
+server, then run this step again.
 Once `state` is `idle` or `done`, proceed immediately to Step 5.
 
 ## Step 5 — Write the Developer Brief

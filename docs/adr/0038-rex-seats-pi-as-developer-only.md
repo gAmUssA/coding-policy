@@ -23,8 +23,8 @@ Options considered:
 - `pi` joins the launch table. `--model <provider>/<id>` is required and `--effort` maps to `--thinking`.
 - `--model` must be `<provider>/<id>`, both non-empty; a malformed value is a `usage_error`.
 - `spawn` captures the tab's footer and refuses with `model_mismatch` unless the footer's model field, the text before the first `│`, names the requested id: its words in order, whatever separates them, and not a longer version of the same name (`llama3` does not match `llama3.1`). A `:<thinking>` suffix is stripped; an Ollama tag such as `:27b` is part of the id.
-- A reconnecting `spawn` of a pi worker runs the same check, so a worker whose first check failed stays unusable until `down`.
-- The worker record moves to `schema_version` 10, which admits the agent `pi`; an older record naming it is `state_corrupt`.
+- A failed check closes the tab, forgets the worker and removes the worktree and branch the call created, so no worker on the wrong model stays seated and a retry is a fresh spawn.
+- The worker record moves to `schema_version` 10, which admits the agent `pi`; an older record naming it is `state_corrupt`, as is a pi worker without a `<provider>/<id>` model or a writer branch.
 - Pi is developer-only: a read-only role (reviewer, tester, judge) with `--agent pi` is a `usage_error`, and the independence error lists only claude, codex and grok.
 - The allow-all flag for pi is `--approve`, which skips pi's project-local trust dialog (ADR 0037).
 

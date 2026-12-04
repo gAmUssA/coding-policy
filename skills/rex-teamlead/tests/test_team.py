@@ -458,7 +458,7 @@ class SpawnTest(Fixture):
             with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
                 code, _, err = self.pi_spawn(fake, "rec/flint")
             self.assertEqual((code, err["error"]["code"]), (1, "model_mismatch"), footer)
-            self.assertIn("team down --task t1 --role dev", err["error"]["message"])
+            self.assertEqual(self.state()["workers"], {}, footer)
 
     def test_pi_accepts_a_display_name_an_ollama_tag_and_a_thinking_suffix(self):
         for model, footer in (("anthropic/claude-haiku-4-5", "Claude Haiku 4.5 (latest) │ t1-dev"),
@@ -479,15 +479,32 @@ class SpawnTest(Fixture):
                 code, _, err = self.pi_spawn(fake, model)
             self.assertEqual((code, err["error"]["code"]), (1, "model_mismatch"), (model, footer))
 
-    def test_a_retried_pi_spawn_after_a_mismatch_is_refused_again_until_down(self):
+    def test_a_pi_spawn_that_fails_the_model_check_leaves_no_worker_tab_or_worktree(self):
         fake = FakeRex()
         with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
-            self.assertEqual(self.pi_spawn(fake, "rec/flint")[2]["error"]["code"], "model_mismatch")
-            code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
+            code, _, err = self.pi_spawn(fake, "rec/flint")
         self.assertEqual((code, err["error"]["code"]), (1, "model_mismatch"))
-        fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
-        code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
-        self.assertEqual((code, out["reused"]), (0, True))
+        self.assertEqual((self.state()["workers"], fake.closed), ({}, ["block:01a1b969-0000-7000-8000-000000000001"]))
+        self.assertFalse((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
+        self.assertEqual(git_out("branch", "--list", "team/t1-dev", cwd=self.repo), "")
+        brief = Path(self.env["REX_TEAM_HOME"]) / "brief.md"
+        brief.write_text("do it")
+        self.assertEqual(self.cli(fake, "assign", "--task", "t1", "--role", "dev", "--brief", str(brief))[0], 1)
+        fake.footers = {"block:01a1b969-0000-7000-8000-000000000002": "Flint (rec) │ t1-dev"}
+        code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
+        self.assertEqual((code, out["reused"]), (0, False), err)
+
+    def test_a_malformed_pi_record_is_state_corrupt(self):
+        for field, value in (("model", None), ("model", "flint"), ("branch", None)):
+            self.setUp()
+            fake = FakeRex()
+            fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+            self.assertEqual(self.pi_spawn(fake, "rec/flint")[0], 0)
+            record = self.state()
+            record["workers"]["dev"][field] = value
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+            code, _, err = self.cli(fake, "status", "--task", "t1")
+            self.assertEqual((code, err["error"]["code"]), (1, "state_corrupt"), (field, value))
 
     def test_pi_refuses_a_malformed_model(self):
         for model in ("flint", "/", "rec/", "/flint", "rec flint/x", ""):
