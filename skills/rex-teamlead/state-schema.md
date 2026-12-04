@@ -19,14 +19,14 @@ any command which reads an older record migrates it under the same lock, on a fr
 read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
-## Record, `schema_version` 10
+## Record, `schema_version` 11
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `10` |
+| `schema_version` | integer | `11` |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
@@ -125,7 +125,7 @@ Worker:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `agent` | string | `claude`, `codex` or `grok`; `pi` from `schema_version` 10 |
+| `agent` | string | `claude`, `codex` or `grok`; `pi` from `schema_version` 10; `copilot` from `schema_version` 11 |
 | `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default. A `pi` worker requires `model` as `<provider>/<id>` |
 | `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. Added in `schema_version` 9 |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
@@ -178,9 +178,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `10`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it ran with its agent's prompts), and a dispatch made before version 3 keeps no `head` or `fix`.
-- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`; each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10) was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `11`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it ran with its agent's prompts), and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`; each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11) was written by no plugin and is refused with `state_corrupt`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.

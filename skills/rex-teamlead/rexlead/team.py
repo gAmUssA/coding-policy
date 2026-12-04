@@ -40,10 +40,15 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
+#: Agents whose first Enter can be dropped while they still load startup state (copilot's managed policy): `assign` waits for
+#: their status to change after the brief and presses Enter again, up to SUBMIT_RETRIES times, SUBMIT_CONFIRM_SEC apart.
+SUBMIT_VERIFIED_AGENTS = ("copilot",)
+SUBMIT_CONFIRM_SEC = 20
+SUBMIT_RETRIES = 3
 ASSIGN_SETTLE_SEC = 15  # a fresh worker's startup `working` blip (codex) settles within this
 # Below the shell-tool limit of an agent lead (Claude Code's Bash caps at 600 s),
 # so a long turn ends as `state: timeout`, never as a killed command.
@@ -126,10 +131,13 @@ AGENTS = {
     "claude": lambda model, effort: ["claude"] + (["--model", model] if model else []) + (["--effort", effort] if effort else []),
     "codex": lambda model, effort: ["codex"] + (["-m", model] if model else []) + (["-c", "model_reasoning_effort=" + effort] if effort else []),
     "grok": lambda model, effort: ["grok"] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else []),
+    "copilot": lambda model, effort: ["copilot"] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else []),
     "pi": lambda model, effort: ["pi"] + (["--model", model] if model else []) + (["--thinking", effort] if effort else []),
 }
 #: Agent kinds that may seat a read-only role (reviewer, tester, judge); pi is developer-only until it has a track record (#93).
-READ_ONLY_AGENTS = ("claude", "codex", "grok")
+READ_ONLY_AGENTS = ("claude", "codex", "copilot", "grok")
+#: The schema_version that first admits an agent kind; the original three are absent.
+AGENT_SINCE = {"pi": 10, "copilot": 11}
 #: How long `spawn` waits for a model-required agent's footer to name the model: the footer draws a moment after the first idle status.
 MODEL_CONFIRM_SEC = 15
 MODEL_CONFIRM_POLL_SEC = 0.5
@@ -140,6 +148,7 @@ ALLOW_ALL_FLAGS = {
     "claude": ["--permission-mode", "bypassPermissions"],
     "codex": ["--dangerously-bypass-approvals-and-sandbox"],
     "grok": ["--always-approve"],
+    "copilot": ["--allow-all-tools", "--allow-all-paths", "--no-ask-user"],  # no tool or path prompts, and no ask_user question that would block the worker
     "pi": ["--approve"],  # pi has no approval prompts; --approve skips its project-local trust dialog
 }
 
@@ -148,6 +157,15 @@ def model_ok(agent, model):
     """Whether `model` is a `<provider>/<id>` with a non-empty provider and id, an optional `:<thinking>` suffix aside."""
     head, _, level = model.rpartition(":")
     return bool(re.fullmatch(r"[^/\s]+/\S+", head if head and level in EFFORT_LEVELS[agent] else model))
+
+
+#: Per-agent environment that turns on allow-all and, for copilot, trusts the worktree so its folder-trust dialog never opens.
+ALLOW_ALL_ENV = {"copilot": ["COPILOT_ALLOW_ALL=true"]}
+
+
+def launch_env(agent, allow_all):
+    """The `NAME=value` assignments `spawn` puts before the agent's argv, beyond the team markers."""
+    return ALLOW_ALL_ENV.get(agent, []) if allow_all else []
 
 
 def launch_argv(agent, model, effort, allow_all):
@@ -160,6 +178,7 @@ EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
     "codex": ("minimal", "low", "medium", "high", "xhigh"),
     "grok": ("low", "medium", "high"),
+    "copilot": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
     "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
 #: A judge rules at this effort or above; no flag lowers it.
@@ -429,8 +448,10 @@ def invalid(record, version=SCHEMA_VERSION):
         for field in ("branch", "model", "effort"):
             if worker.get(field) is not None and not isinstance(worker[field], str):
                 return "worker {} field {} is not a string or null".format(role, field)
-        if worker.get("agent") == "pi" and version < 10:
-            return "worker {} agent pi predates schema_version 10".format(role)
+        kind = worker.get("agent")
+        since = AGENT_SINCE.get(kind) if isinstance(kind, str) else None
+        if since and version < since:
+            return "worker {} agent {} predates schema_version {}".format(role, kind, since)
         if worker.get("agent") == "pi" and (not isinstance(worker.get("model"), str) or not model_ok("pi", worker["model"]) or not isinstance(worker.get("branch"), str)):
             return "worker {} is a pi worker without a <provider>/<id> model or a writer branch".format(role)
         if "allow_all" in worker and version < 9:
@@ -888,7 +909,7 @@ class Team:
                 raise
         label = "{}-{}".format(task, role)
         # REX_TEAM_TASK/REX_TEAM_ROLE mark a Rex team worker (rules/agent-team-operation.md).
-        argv = ["env", "REX_TEAM_TASK=" + task, "REX_TEAM_ROLE=" + role] + launch_argv(agent, model, effort, not safe)
+        argv = ["env", "REX_TEAM_TASK=" + task, "REX_TEAM_ROLE=" + role] + launch_env(agent, not safe) + launch_argv(agent, model, effort, not safe)
         try:
             window, block = self.rex.launch(record["session"], label, str(path), argv)
         except RexError as exc:
@@ -1072,6 +1093,8 @@ class Team:
             self.rex.keys(record["session"], worker["block"], "enter")
         except RexError as exc:
             self._unconfirmed(task, role, "the brief is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused"))
+        if worker["agent"] in SUBMIT_VERIFIED_AGENTS:
+            self._confirm_submit(record, task, role, worker, dispatch)
         tab = self._label(record, role, "#{}".format(len(worker["dispatches"])))
         return {"task": task, "role": role, "report": str(report), "nonce": nonce, **tab}
 
@@ -1191,6 +1214,29 @@ class Team:
             self._open(record, "stopped", writers[0], "the judge ruled stop on {}: implementation has ended with blocking work open".format(candidate))
         self.store.save(record)
         return {"task": task, "role": role, "remedy": remedy, "bound": number, "allowance": self._allowance(record), "diagnoses": len(diagnoses), "report": verdict["report"]}
+
+    def _confirm_submit(self, record, task, role, worker, dispatch):
+        """Wait for the worker's status to move after the brief; a dropped Enter is pressed again, a worker that never reacts is unconfirmed."""
+        sent = parse_time(dispatch["sent_at"])
+
+        def reacted(status):
+            changed = parse_time((status or {}).get("updated_at"))
+            return sent is not None and changed is not None and changed >= sent
+
+        for attempt in range(SUBMIT_RETRIES + 1):
+            try:
+                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC)
+                return
+            except Timeout:
+                if attempt == SUBMIT_RETRIES:
+                    break
+                try:
+                    self.rex.keys(record["session"], worker["block"], "enter")
+                except RexError as exc:
+                    self._unconfirmed(task, role, "the brief is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused"))
+            except RexError:
+                self._unconfirmed(task, role, "`rex` could not confirm that {} reacted to the brief".format(worker["agent"]))
+        self._unconfirmed(task, role, "{} did not react to the brief after {} Enter presses".format(worker["agent"], SUBMIT_RETRIES + 1))
 
     def _unconfirmed(self, task, role, what) -> NoReturn:
         """The dispatch stays recorded and counted: the brief may be in the worker's prompt."""
