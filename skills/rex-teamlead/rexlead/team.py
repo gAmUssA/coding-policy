@@ -40,7 +40,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -423,6 +423,8 @@ def invalid(record, version=SCHEMA_VERSION):
         for field in ("branch", "model", "effort"):
             if worker.get(field) is not None and not isinstance(worker[field], str):
                 return "worker {} field {} is not a string or null".format(role, field)
+        if worker.get("agent") == "pi" and version < 10:
+            return "worker {} agent pi predates schema_version 10".format(role)
         if "allow_all" in worker and version < 9:
             return "worker {} field allow_all predates schema_version 9".format(role)
         if version >= 9 and type(worker.get("allow_all")) is not bool:
@@ -834,7 +836,7 @@ class Team:
         check_name(role, "role")
         if agent not in AGENTS:
             raise UsageError("agent must be one of " + ", ".join(sorted(AGENTS)))
-        if agent in MODEL_REQUIRED_AGENTS and not model:
+        if agent in MODEL_REQUIRED_AGENTS and not (model and re.fullmatch(r"[^/\s]+/\S+", model.rsplit(":", 1)[0] if model.rsplit(":", 1)[-1] in EFFORT_LEVELS[agent] else model)):
             raise UsageError("{} has no default model: pass `--model` as `<provider>/<id>`".format(agent))
         if read_only and agent not in READ_ONLY_AGENTS:
             raise UsageError("{} seats a developer only: spawn a read-only role with one of {}".format(agent, ", ".join(READ_ONLY_AGENTS)))
@@ -855,6 +857,8 @@ class Team:
                 if JUDGE_ROLE.fullmatch(role) and (held.get("effort") not in EFFORT_LEVELS[agent] or EFFORT_LEVELS[agent].index(held["effort"]) < EFFORT_LEVELS[agent].index(JUDGE_EFFORT_FLOOR)):
                     raise TeamError("tier_mismatch", "{} was started below the judge effort floor — `team down --task {} --role {}`, then spawn again with `--effort`".format(role, task, role))
                 self._mark_lead()
+                if agent in MODEL_REQUIRED_AGENTS:  # a worker whose first confirmation failed stays unusable until `down`
+                    self._confirm_model(record["session"], held["block"], agent, held["model"], "{}-{}".format(task, role), task, role)
                 return {"task": task, "role": role, "block": held["block"], "worktree": held["worktree"], "branch": held.get("branch"),
                         "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True,
                         "launch": launch_argv(agent, held.get("model"), held.get("effort"), held["allow_all"])}
@@ -914,17 +918,19 @@ class Team:
 
     def _confirm_model(self, session, block, agent, model, label, task, role):
         """Fail closed unless the tab's footer names the requested model: an agent that cannot start it falls back to its settings default."""
-        wanted = model.rsplit("/", 1)[-1]
+        wanted = model.split("/", 1)[1]
         head, _, level = wanted.rpartition(":")
         if head and level in EFFORT_LEVELS[agent]:  # `<id>:<thinking>`; an Ollama tag such as `:27b` is part of the id
             wanted = head
-        # The footer shows a display name (`Claude Haiku 4.5 (latest)`, `Flint (rec)`), so compare letters and digits only.
-        wanted = re.sub(r"[^a-z0-9]", "", wanted.lower())
+        # The footer shows a display name (`Claude Haiku 4.5 (latest)`, `Flint (rec)`): match the id's words in order, whatever
+        # separates them, and refuse a longer version of the same name (`llama3` against `llama3.1`).
+        words = re.findall(r"[a-z0-9]+", wanted.rsplit("/", 1)[-1].lower())
+        pattern = re.compile(r"(?<![a-z0-9])" + r"[^a-z0-9]*".join(map(re.escape, words)) + r"(?![a-z0-9])(?![^a-z0-9]*[0-9])")
         deadline = time.monotonic() + MODEL_CONFIRM_SEC
         while True:
             lines = [line for line in self.rex.capture(session, block).splitlines() if line.strip()]
-            footer = re.sub(r"[^a-z0-9]", "", lines[-1].lower()) if lines else ""
-            if wanted in footer:
+            field = lines[-1].split("│", 1)[0].lower() if lines else ""  # the model field, before the tab label and the stats
+            if words and pattern.search(field):
                 return
             if time.monotonic() >= deadline:
                 break
