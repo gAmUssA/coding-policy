@@ -40,7 +40,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -127,6 +127,19 @@ AGENTS = {
     "codex": lambda model, effort: ["codex"] + (["-m", model] if model else []) + (["-c", "model_reasoning_effort=" + effort] if effort else []),
     "grok": lambda model, effort: ["grok"] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else []),
 }
+#: Per-agent flag that turns off approval prompts; `spawn` adds it unless `--safe` (SKILL.md, spawn row).
+ALLOW_ALL_FLAGS = {
+    "claude": ["--permission-mode", "bypassPermissions"],
+    "codex": ["--dangerously-bypass-approvals-and-sandbox"],
+    "grok": ["--always-approve"],
+}
+
+
+def launch_argv(agent, model, effort, allow_all):
+    """The agent's argv: its model and effort flags, then its allow-all flag unless the worker was started safe."""
+    return AGENTS[agent](model, effort) + (ALLOW_ALL_FLAGS[agent] if allow_all else [])
+
+
 #: Each agent's reasoning-effort levels, lowest first: the order a role's floor is measured on.
 EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
@@ -231,6 +244,7 @@ class Store:
                     record["schema_version"] = SCHEMA_VERSION
                     for worker in record["workers"].values():
                         worker.setdefault("check", None)
+                        worker.setdefault("allow_all", False)  # a worker started before version 9 ran with its agent's prompts
                     record.setdefault("diagnoses", [])
                     record.setdefault("ledger", [])
                     record.setdefault("attention", [])
@@ -399,6 +413,10 @@ def invalid(record, version=SCHEMA_VERSION):
         for field in ("branch", "model", "effort"):
             if worker.get(field) is not None and not isinstance(worker[field], str):
                 return "worker {} field {} is not a string or null".format(role, field)
+        if "allow_all" in worker and version < 9:
+            return "worker {} field allow_all predates schema_version 9".format(role)
+        if version >= 9 and type(worker.get("allow_all")) is not bool:
+            return "worker {} field allow_all is missing or not a boolean".format(role)
         for dispatch in worker["dispatches"]:
             if not isinstance(dispatch, dict) or any(not isinstance(dispatch.get(f), k) for f, k in DISPATCH_FIELDS.items()):
                 return "worker {} has a dispatch without nonce, report and sent_at".format(role)
@@ -802,7 +820,7 @@ class Team:
         self._mark_lead()
         return {"task": task, "session": session, "base": record["base"], "reused": False, "workers": sorted(record["workers"]), **self._kept(record), **tab}
 
-    def spawn(self, task, role, agent, model=None, effort=None, ref=None, read_only=False, timeout=READY_TIMEOUT_SEC):
+    def spawn(self, task, role, agent, model=None, effort=None, ref=None, read_only=False, timeout=READY_TIMEOUT_SEC, safe=False):
         check_name(role, "role")
         if agent not in AGENTS:
             raise UsageError("agent must be one of " + ", ".join(sorted(AGENTS)))
@@ -818,12 +836,14 @@ class Team:
                 for flag, asked, had in (("--model", model, held.get("model")), ("--effort", effort, held.get("effort"))):
                     if asked is not None and asked != had:
                         raise TeamError("tier_mismatch", "{} was started with {} {}, not {} — `team down --task {} --role {}`, then spawn again".format(role, flag, had or "its default", asked, task, role))
+                if safe and held["allow_all"]:
+                    raise TeamError("tier_mismatch", "{} was started in allow-all mode — `team down --task {} --role {}`, then spawn again with `--safe`".format(role, task, role))
                 if JUDGE_ROLE.fullmatch(role) and (held.get("effort") not in EFFORT_LEVELS[agent] or EFFORT_LEVELS[agent].index(held["effort"]) < EFFORT_LEVELS[agent].index(JUDGE_EFFORT_FLOOR)):
                     raise TeamError("tier_mismatch", "{} was started below the judge effort floor — `team down --task {} --role {}`, then spawn again with `--effort`".format(role, task, role))
                 self._mark_lead()
                 return {"task": task, "role": role, "block": held["block"], "worktree": held["worktree"], "branch": held.get("branch"),
                         "commit": held["commit"], "state": (self.rex.status(record["session"], held["block"]) or {}).get("state"), "reused": True,
-                        "launch": AGENTS[agent](held.get("model"), held.get("effort"))}
+                        "launch": launch_argv(agent, held.get("model"), held.get("effort"), held["allow_all"])}
             raise TeamError("role_taken", "task {} has a {} {} worker whose tab is gone or differs — `team down --task {} --role {}`, then spawn again".format(task, held["agent"], role, task, role))
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
         if read_only and agent in writers:
@@ -844,7 +864,7 @@ class Team:
                 raise
         label = "{}-{}".format(task, role)
         # REX_TEAM_TASK/REX_TEAM_ROLE mark a Rex team worker (rules/agent-team-operation.md).
-        argv = ["env", "REX_TEAM_TASK=" + task, "REX_TEAM_ROLE=" + role] + AGENTS[agent](model, effort)
+        argv = ["env", "REX_TEAM_TASK=" + task, "REX_TEAM_ROLE=" + role] + launch_argv(agent, model, effort, not safe)
         try:
             window, block = self.rex.launch(record["session"], label, str(path), argv)
         except RexError as exc:
@@ -854,7 +874,7 @@ class Team:
                 # Keep the launch failure as the cause; name what is left behind.
                 raise RexError("{} (cleanup also failed: {})".format(exc.message, undo.message)) from None
             raise
-        worker = {"agent": agent, "model": model, "effort": effort, "window": window, "block": block, "worktree": str(path),
+        worker = {"agent": agent, "model": model, "effort": effort, "allow_all": not safe, "window": window, "block": block, "worktree": str(path),
                   "branch": branch, "commit": commit, "dispatches": [], "check": None}
         with self.store.locked(task):
             record = self.store.load(task)
@@ -874,7 +894,7 @@ class Team:
             raise TeamError("agent_failed", "{} in tab {} failed at startup — read the error there and fix the agent (login, install, flags), then `team down --task {} --role {}` and spawn again".format(agent, label, task, role))
         # The launch argv is the agent started with these flags: an omitted flag is the agent's own default.
         return {"task": task, "role": role, "block": block, "worktree": str(path), "branch": branch, "commit": commit, "state": ready.get("state"),
-                "reused": False, "launch": AGENTS[agent](model, effort), **tab}
+                "reused": False, "launch": launch_argv(agent, model, effort, not safe), **tab}
 
     @staticmethod
     def _align_kept(path, commit, asked):
@@ -1784,6 +1804,7 @@ def parser():
     sp.add_argument("--ref", help="commit the worktree starts from (default: the task base)")
     sp.add_argument("--read-only", action="store_true", help="detached worktree, no branch (reviewers)")
     sp.add_argument("--timeout", type=int, default=READY_TIMEOUT_SEC)
+    sp.add_argument("--safe", action="store_true", help="keep the agent's approval prompts (default: allow-all)")
     asg = sub.add_parser("assign")
     asg.add_argument("--task", required=True)
     asg.add_argument("--role", required=True)
@@ -1883,7 +1904,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
         if args.command == "up":
             result = team.up(args.task, args.repo)
         elif args.command == "spawn":
-            result = team.spawn(args.task, args.role, args.agent, args.model, args.effort, args.ref, args.read_only, args.timeout)
+            result = team.spawn(args.task, args.role, args.agent, args.model, args.effort, args.ref, args.read_only, args.timeout, args.safe)
         elif args.command == "assign":
             result = team.assign(args.task, args.role, args.brief, args.fix)
         elif args.command == "wait":
