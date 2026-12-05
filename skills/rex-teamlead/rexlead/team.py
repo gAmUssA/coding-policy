@@ -40,7 +40,7 @@ from typing import NoReturn
 
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 #: Fix rounds after the first developer dispatch before `assign` refuses another.
 FIX_ALLOWANCE = 5
 READY_TIMEOUT_SEC = 90
@@ -132,12 +132,13 @@ AGENTS = {
     "codex": lambda model, effort: ["codex"] + (["-m", model] if model else []) + (["-c", "model_reasoning_effort=" + effort] if effort else []),
     "grok": lambda model, effort: ["grok"] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else []),
     "copilot": lambda model, effort: ["copilot"] + (["--model", model] if model else []) + (["--reasoning-effort", effort] if effort else []),
+    "agy": lambda model, effort: ["agy"] + (["--model", model] if model else []) + (["--effort", effort] if effort else []),
     "pi": lambda model, effort: ["pi"] + (["--model", model] if model else []) + (["--thinking", effort] if effort else []),
 }
 #: Agent kinds that may seat a read-only role (reviewer, tester, judge); pi is developer-only until it has a track record (#93).
-READ_ONLY_AGENTS = ("claude", "codex", "copilot", "grok")
+READ_ONLY_AGENTS = ("agy", "claude", "codex", "copilot", "grok")
 #: The schema_version that first admits an agent kind; the original three are absent.
-AGENT_SINCE = {"pi": 10, "copilot": 11}
+AGENT_SINCE = {"pi": 10, "copilot": 11, "agy": 12}
 #: How long `spawn` waits for a model-required agent's footer to name the model: the footer draws a moment after the first idle status.
 MODEL_CONFIRM_SEC = 15
 MODEL_CONFIRM_POLL_SEC = 0.5
@@ -148,6 +149,7 @@ ALLOW_ALL_FLAGS = {
     "claude": ["--permission-mode", "bypassPermissions"],
     "codex": ["--dangerously-bypass-approvals-and-sandbox"],
     "grok": ["--always-approve"],
+    "agy": ["--dangerously-skip-permissions"],
     "copilot": ["--allow-all-tools", "--allow-all-paths", "--no-ask-user"],  # no tool or path prompts, and no ask_user question that would block the worker
     "pi": ["--approve"],  # pi has no approval prompts; --approve skips its project-local trust dialog
 }
@@ -178,6 +180,7 @@ EFFORT_LEVELS = {
     "claude": ("low", "medium", "high", "xhigh", "max"),
     "codex": ("minimal", "low", "medium", "high", "xhigh"),
     "grok": ("low", "medium", "high"),
+    "agy": ("low", "medium", "high", "xhigh", "max"),
     "copilot": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
     "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
