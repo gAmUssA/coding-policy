@@ -1245,8 +1245,8 @@ class Team:
                     self.rex.keys(record["session"], worker["block"], "enter")
                 except RexError as exc:
                     return "{} is pasted but Enter ".format(what) + ("got no answer" if exc.timed_out else "was refused")
-            except RexError:
-                return "`rex` could not confirm that {} reacted to {}".format(worker["agent"], what)
+            except RexError as exc:
+                return "`rex` could not confirm that {} reacted to {} ({}); check that Rex is running and look at the worker's tab".format(worker["agent"], what, exc.message)
         return "{} did not react to {} after {} Enter presses".format(worker["agent"], what, SUBMIT_RETRIES + 1)
 
     def _unconfirmed(self, task, role, what) -> NoReturn:
@@ -1627,7 +1627,7 @@ class Team:
         return {"done": "{} assignment(s); {}".format(len(worker["dispatches"]), delivered), "plan": None,
                 "blocked": "{} open obligation(s)".format(open_items) if open_items else "none", "report": last["report"] if last else "none"}
 
-    def _ask(self, task, record, role, worker, left):
+    def _ask(self, task, record, role, worker):
         """Paste the four-line question to one ready worker; return what it needs to be awaited, or why it was refused."""
         nonce = self.nonce()
         report = self.store.reports(task) / "standup-{}-{}.md".format(role, nonce[-8:])
@@ -1643,10 +1643,6 @@ class Team:
             self.rex.keys(record["session"], worker["block"], "enter")
         except RexError as exc:
             return {"unconfirmed": "the question is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused")}
-        if worker["agent"] in SUBMIT_VERIFIED_AGENTS:
-            failure = self._press_until_reacted(record, worker, sent, "the question", left)
-            if failure:
-                return {"unconfirmed": failure}
         return {"nonce": nonce, "report": str(report), "sent": sent}
 
     def _collect(self, record, role, worker, pending, remaining):
@@ -1709,7 +1705,7 @@ class Team:
                     live = (self.rex.status(record["session"], worker["block"]) or {}).get("state", "unknown")
                     # An open unconfirmed delivery means a prompt may sit unsubmitted in the tab: never paste on top of it.
                     unsubmitted = any(e["role"] == row["role"] and e["kind"] == "delivery_unconfirmed" and e["resolved_at"] is None for e in self.store.load(task)["attention"])
-                    held = self._ask(task, record, row["role"], worker, lambda: budget_left(deadline, self.now())) if live in READY and not unsubmitted else None
+                    held = self._ask(task, record, row["role"], worker) if live in READY and not unsubmitted else None
                     if unsubmitted:
                         row["error"] = "an unconfirmed delivery is open for this worker: the tab may hold an unsubmitted prompt, so it was not asked"
                     if held is None:
@@ -1726,6 +1722,18 @@ class Team:
                     row["ask"], row["error"] = "unconfirmed", held["unconfirmed"]
                 else:
                     row["ask"] = "pending"
+            # Every question is sent before any confirmation waits, so a slow worker cannot spend the budget of one asked after it.
+            confirming = [row for row in rows if row["ask"] == "pending" and record["workers"][row["role"]]["agent"] in SUBMIT_VERIFIED_AGENTS]
+            for index, row in enumerate(confirming):
+                worker = record["workers"][row["role"]]
+                # Each worker's confirmation gets an equal share of what is left, so a slow one cannot spend the budget of those after it.
+                share = self.now() + dt.timedelta(seconds=budget_left(deadline, self.now()) / (len(confirming) - index))
+                with self.store.locked(task):
+                    failure = self._press_until_reacted(record, worker, asked[row["role"]]["sent"], "the question", functools.partial(lambda end: budget_left(end, self.now()), share))
+                    if failure:
+                        self._attend(task, "delivery_unconfirmed", row["role"], "{} may have an unsubmitted standup question in tab {}-{}".format(row["role"], task, row["role"]))
+                if failure:
+                    row["ask"], row["error"] = "unconfirmed", failure
             for row in rows:
                 if row["ask"] == "pending":
                     remaining = budget_left(deadline, self.now())

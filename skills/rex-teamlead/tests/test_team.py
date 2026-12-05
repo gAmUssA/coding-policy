@@ -2255,6 +2255,33 @@ class StandupAskTest(Fixture):
         self.assertIn("--timeout budget ran out", row["error"])
         self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 1)  # the first Enter only: the budget was spent before any retry, never the full four
 
+    def test_a_slow_copilot_worker_does_not_fail_a_healthy_one_asked_after_it(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        slow = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[1]["block"]
+        healthy = self.cli(fake, "spawn", "--task", "t1", "--role", "dev2", "--agent", "copilot")[1]["block"]
+        pasted = []
+        fake.responders[healthy] = pasted.append
+        # Each Enter to the slow worker costs ten seconds of the lead's clock and never takes effect.
+        fake.key_hooks[slow] = lambda presses: setattr(self, "offset", self.offset + dt.timedelta(seconds=10))
+
+        def react(presses):  # the healthy worker drops its first Enter and takes the second
+            if presses == 2:
+                match = re.search(r"^    (/\S+)$", pasted[-1], re.M)
+                found = re.search(r"task-nonce: (\S+)", pasted[-1])
+                assert match and found, "the question names its answer file and nonce"
+                Path(match.group(1)).write_text("task-nonce: {}\n".format(found.group(1)) + self.ANSWER)
+                done = status("done", at=(self.clock() + dt.timedelta(seconds=1)).isoformat())
+                fake.statuses[healthy] = done
+                fake.queued = [event(healthy, done)]
+
+        fake.key_hooks[healthy] = react
+        with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
+            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
+        rows = {r["role"]: r["ask"] for r in out["workers"]}
+        self.assertEqual((code, rows), (0, {"dev": "unconfirmed", "dev2": "answered"}), err)
+        self.assertEqual([e["role"] for e in self.state()["attention"]], ["dev"])
+
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")
