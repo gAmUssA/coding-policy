@@ -1227,14 +1227,14 @@ class Team:
     def _press_until_reacted(self, record, worker, sent, what, left=None):
         """None once the worker's status moved at or after `sent`, pressing Enter again up to SUBMIT_RETRIES times; else why it could not be confirmed.
 
-        `left`, when given, returns the seconds a shared budget still has: no wait outlasts it, and none starts once it is spent."""
+        `left`, when given, returns the seconds a shared budget still has: each attempt waits an equal part of it, so every Enter gets pressed, and none starts once it is spent."""
         def reacted(status):
             changed = parse_time((status or {}).get("updated_at"))
             return sent is not None and changed is not None and changed >= sent
 
         for attempt in range(SUBMIT_RETRIES + 1):
             try:
-                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, left()))
+                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, left() / (SUBMIT_RETRIES + 1 - attempt)))
                 return None
             except Timeout:
                 if attempt == SUBMIT_RETRIES:

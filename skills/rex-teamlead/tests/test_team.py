@@ -2282,6 +2282,36 @@ class StandupAskTest(Fixture):
         self.assertEqual((code, rows), (0, {"dev": "unconfirmed", "dev2": "answered"}), err)
         self.assertEqual([e["role"] for e in self.state()["attention"]], ["dev"])
 
+    def test_a_short_timeout_still_presses_the_dropped_enter_again(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        block = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[1]["block"]
+        pasted = []
+        fake.responders[block] = pasted.append
+
+        def pressed(presses):
+            if presses == 2:  # the first Enter was dropped
+                match = re.search(r"^    (/\S+)$", pasted[-1], re.M)
+                found = re.search(r"task-nonce: (\S+)", pasted[-1])
+                assert match and found, "the question names its answer file and nonce"
+                Path(match.group(1)).write_text("task-nonce: {}\n".format(found.group(1)) + self.ANSWER)
+                done = status("done", at=(self.clock() + dt.timedelta(seconds=1)).isoformat())
+                fake.statuses[block] = done
+                fake.queued = [event(block, done)]
+
+        fake.key_hooks[block] = pressed
+        waits = []
+        real_wait = teammod.Rex.wait_status
+
+        def spy(rex, session, block_id, accept, timeout_sec):  # observes the deadline handed to Rex, then runs the real wait
+            waits.append(timeout_sec)
+            return real_wait(rex, session, block_id, accept, timeout_sec)
+
+        with mock.patch.object(teammod.Rex, "wait_status", spy):
+            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "10")  # SUBMIT_CONFIRM_SEC stays at its real 20
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
+        self.assertLessEqual(waits[0], 10 / (teammod.SUBMIT_RETRIES + 1) + 0.01, waits)  # no single wait may take the worker's whole share
+
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")
