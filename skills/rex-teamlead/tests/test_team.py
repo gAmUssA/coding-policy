@@ -2253,7 +2253,7 @@ class StandupAskTest(Fixture):
         row = out["workers"][0]
         self.assertEqual((code, row["ask"]), (0, "no_answer"), err)
         self.assertIn("--timeout budget ran out", row["error"])
-        self.assertEqual(self.state()["attention"], [])  # only the budget ran out: nothing shows the Enter was dropped
+        self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [("delivery_unconfirmed", "dev")])  # the question may still sit unsubmitted: a later ask must not paste over it
         self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 1)  # the first Enter only: the budget was spent before any retry, never the full four
 
     def test_a_slow_copilot_worker_does_not_fail_a_healthy_one_asked_after_it(self):
@@ -2281,7 +2281,7 @@ class StandupAskTest(Fixture):
             code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
         rows = {r["role"]: r["ask"] for r in out["workers"]}
         self.assertEqual((code, rows), (0, {"dev": "no_answer", "dev2": "answered"}), err)
-        self.assertEqual(self.state()["attention"], [])  # the slow worker's budget ran out; the healthy one was not starved
+        self.assertEqual([e["role"] for e in self.state()["attention"]], ["dev"])  # the slow worker keeps its obligation; the healthy one was not starved
 
     def test_a_short_timeout_still_presses_the_dropped_enter_again(self):
         fake = FakeRex()

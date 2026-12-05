@@ -1740,12 +1740,12 @@ class Team:
                         failure = self._press_until_reacted(record, worker, asked[row["role"]]["sent"], "the question", functools.partial(lambda end: budget_left(end, self.now()), share))
                     except BudgetSpent as exc:
                         failure, spent = None, str(exc)
-                    if failure:
+                    if failure or spent:
+                        # A spent budget still leaves the question possibly unsubmitted: the obligation keeps a later ask from pasting over it.
                         self._attend(task, "delivery_unconfirmed", row["role"], "{} may have an unsubmitted standup question in tab {}-{}".format(row["role"], task, row["role"]))
                 if failure:
                     row["ask"], row["error"] = "unconfirmed", failure
                 elif spent:
-                    # Only the budget ran out: no evidence the Enter was dropped, so no obligation, only the note.
                     row["ask"], row["error"] = "no_answer", spent
             for row in rows:
                 if row["ask"] == "pending":
