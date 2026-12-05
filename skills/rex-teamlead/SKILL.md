@@ -2,7 +2,7 @@
 name: rex-teamlead
 description: >
   Run a Rex-native team round: a developer and an independent reviewer as
-  interactive agent tabs (Claude Code, Codex, Grok, Pi, Copilot) in one Rex session, each in
+  interactive agent tabs (Claude Code, Codex, Grok, Pi, Copilot, Antigravity) in one Rex session, each in
   its own worktree, dispatched with a brief and awaited on the agent's own Rex
   program status plus a nonce-bound report file. Use when the operator asks to
   run the team, dispatch workers, or have a change built and reviewed by
