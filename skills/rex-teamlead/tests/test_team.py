@@ -2300,8 +2300,8 @@ class StandupAskTest(Fixture):
                 fake.queued = [event(block, done)]
 
         fake.key_hooks[block] = pressed
-        ticks = iter(range(10**6))
-        # Rex's own clock jumps a second per reading, so every wait reaches its deadline at once: the real wait_status runs, with no real waiting.
+        ticks = iter(range(0, 10**8, 100))
+        # Rex's own clock jumps 100s per reading, more than any confirmation wait, so every wait reaches its deadline at once: the real wait_status runs, with no real waiting.
         fake.client = lambda: Rex(binary="rex", runner=fake.runner, events=fake.events, clock=lambda: float(next(ticks)))
         code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "4")  # a 1s share per Enter, SUBMIT_CONFIRM_SEC at its real 20
         self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
