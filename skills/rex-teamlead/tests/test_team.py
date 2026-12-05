@@ -2202,6 +2202,116 @@ class StandupAskTest(Fixture):
                 self.assertIn(reason, row["error"])
                 self.assertEqual([e["kind"] for e in self.state()["attention"]], ["delivery_unconfirmed"])
 
+    def copilot_asked(self, react_on):
+        """A copilot worker whose Enter takes effect only on the `react_on`th press (0: never); the answer is written when it does."""
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[0], 0)
+        block = "block:01a1b969-0000-7000-8000-000000000001"
+        pasted = []
+        fake.responders[block] = pasted.append
+
+        def pressed(presses):
+            if presses == react_on:
+                match = re.search(r"^    (/\S+)$", pasted[-1], re.M)
+                found = re.search(r"task-nonce: (\S+)", pasted[-1])
+                assert match and found, "the question names its answer file and nonce"
+                Path(match.group(1)).write_text("task-nonce: {}\n".format(found.group(1)) + self.ANSWER)
+                fake.statuses[block] = status("done")
+                fake.queued = [event(block, status("done"))]
+
+        if react_on:
+            fake.key_hooks[block] = pressed
+        with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
+            result = self.ask(fake)
+            self.assertEqual(result[0], 0, result[2])
+            return fake, result[1]["workers"][0]
+
+    def test_a_copilot_question_whose_enter_was_dropped_is_pressed_again_and_answered(self):
+        fake, row = self.copilot_asked(react_on=3)
+        self.assertEqual((row["ask"], row.get("error")), ("answered", None))
+        self.assertEqual(self.state()["attention"], [])
+
+    def test_a_copilot_question_that_never_reacts_is_unconfirmed_and_opens_an_obligation(self):
+        fake, row = self.copilot_asked(react_on=0)
+        self.assertEqual(row["ask"], "unconfirmed")
+        self.assertIn("did not react to the question after 4 Enter presses", row["error"])
+        self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [("delivery_unconfirmed", "dev")])
+
+    def test_copilot_enter_retries_stop_once_the_shared_timeout_is_spent(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[0], 0)
+        block = "block:01a1b969-0000-7000-8000-000000000001"
+
+        def pressed(presses):  # each Enter takes a minute of the lead's clock and the worker never reacts
+            self.offset += dt.timedelta(seconds=60)
+
+        fake.key_hooks[block] = pressed
+        with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
+            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
+        row = out["workers"][0]
+        self.assertEqual((code, row["ask"]), (0, "unconfirmed"), err)
+        self.assertIn("--timeout budget ran out", row["error"])
+        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 1)  # the first Enter only: the budget was spent before any retry, never the full four
+
+    def test_a_slow_copilot_worker_does_not_fail_a_healthy_one_asked_after_it(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        slow = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[1]["block"]
+        healthy = self.cli(fake, "spawn", "--task", "t1", "--role", "dev2", "--agent", "copilot")[1]["block"]
+        pasted = []
+        fake.responders[healthy] = pasted.append
+        # Each Enter to the slow worker costs ten seconds of the lead's clock and never takes effect.
+        fake.key_hooks[slow] = lambda presses: setattr(self, "offset", self.offset + dt.timedelta(seconds=10))
+
+        def react(presses):  # the healthy worker drops its first Enter and takes the second
+            if presses == 2:
+                match = re.search(r"^    (/\S+)$", pasted[-1], re.M)
+                found = re.search(r"task-nonce: (\S+)", pasted[-1])
+                assert match and found, "the question names its answer file and nonce"
+                Path(match.group(1)).write_text("task-nonce: {}\n".format(found.group(1)) + self.ANSWER)
+                done = status("done", at=(self.clock() + dt.timedelta(seconds=1)).isoformat())
+                fake.statuses[healthy] = done
+                fake.queued = [event(healthy, done)]
+
+        fake.key_hooks[healthy] = react
+        with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
+            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
+        rows = {r["role"]: r["ask"] for r in out["workers"]}
+        self.assertEqual((code, rows), (0, {"dev": "unconfirmed", "dev2": "answered"}), err)
+        self.assertEqual([e["role"] for e in self.state()["attention"]], ["dev"])
+
+    def test_a_short_timeout_still_presses_the_dropped_enter_again(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        block = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[1]["block"]
+        pasted = []
+        fake.responders[block] = pasted.append
+
+        def pressed(presses):
+            if presses == 2:  # the first Enter was dropped
+                match = re.search(r"^    (/\S+)$", pasted[-1], re.M)
+                found = re.search(r"task-nonce: (\S+)", pasted[-1])
+                assert match and found, "the question names its answer file and nonce"
+                Path(match.group(1)).write_text("task-nonce: {}\n".format(found.group(1)) + self.ANSWER)
+                done = status("done", at=(self.clock() + dt.timedelta(seconds=1)).isoformat())
+                fake.statuses[block] = done
+                fake.queued = [event(block, done)]
+
+        fake.key_hooks[block] = pressed
+        waits = []
+        real_wait = teammod.Rex.wait_status
+
+        def spy(rex, session, block_id, accept, timeout_sec):  # observes the deadline handed to Rex, then runs the real wait
+            waits.append(timeout_sec)
+            return real_wait(rex, session, block_id, accept, timeout_sec)
+
+        with mock.patch.object(teammod.Rex, "wait_status", spy):
+            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "10")  # SUBMIT_CONFIRM_SEC stays at its real 20
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
+        self.assertLessEqual(waits[0], 10 / (teammod.SUBMIT_RETRIES + 1) + 0.01, waits)  # no single wait may take the worker's whole share
+
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")

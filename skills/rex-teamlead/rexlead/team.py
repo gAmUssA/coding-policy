@@ -1220,26 +1220,34 @@ class Team:
 
     def _confirm_submit(self, record, task, role, worker, dispatch):
         """Wait for the worker's status to move after the brief; a dropped Enter is pressed again, a worker that never reacts is unconfirmed."""
-        sent = parse_time(dispatch["sent_at"])
+        failure = self._press_until_reacted(record, worker, parse_time(dispatch["sent_at"]), "the brief")
+        if failure:
+            self._unconfirmed(task, role, failure)
 
+    def _press_until_reacted(self, record, worker, sent, what, left=None):
+        """None once the worker's status moved at or after `sent`, pressing Enter again up to SUBMIT_RETRIES times; else why it could not be confirmed.
+
+        `left`, when given, returns the seconds a shared budget still has: each attempt waits an equal part of it, so every Enter gets pressed, and none starts once it is spent."""
         def reacted(status):
             changed = parse_time((status or {}).get("updated_at"))
             return sent is not None and changed is not None and changed >= sent
 
         for attempt in range(SUBMIT_RETRIES + 1):
             try:
-                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC)
-                return
+                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, left() / (SUBMIT_RETRIES + 1 - attempt)))
+                return None
             except Timeout:
                 if attempt == SUBMIT_RETRIES:
                     break
+                if left is not None and left() <= 0:
+                    return "the --timeout budget ran out before {} reacted to {}".format(worker["agent"], what)
                 try:
                     self.rex.keys(record["session"], worker["block"], "enter")
                 except RexError as exc:
-                    self._unconfirmed(task, role, "the brief is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused"))
-            except RexError:
-                self._unconfirmed(task, role, "`rex` could not confirm that {} reacted to the brief".format(worker["agent"]))
-        self._unconfirmed(task, role, "{} did not react to the brief after {} Enter presses".format(worker["agent"], SUBMIT_RETRIES + 1))
+                    return "{} is pasted but Enter ".format(what) + ("got no answer" if exc.timed_out else "was refused")
+            except RexError as exc:
+                return "`rex` could not confirm that {} reacted to {} ({}); check that Rex is running and look at the worker's tab".format(worker["agent"], what, exc.message)
+        return "{} did not react to {} after {} Enter presses".format(worker["agent"], what, SUBMIT_RETRIES + 1)
 
     def _unconfirmed(self, task, role, what) -> NoReturn:
         """The dispatch stays recorded and counted: the brief may be in the worker's prompt."""
@@ -1687,6 +1695,8 @@ class Team:
         if ask:
             if not math.isfinite(timeout) or not 1 <= timeout <= ASK_TIMEOUT_MAX_SEC:
                 raise UsageError("--timeout is a number of seconds from 1 to {}".format(ASK_TIMEOUT_MAX_SEC))
+            # One budget for the whole round: the confirmation of each question and the waits for the answers share it rather than add up.
+            deadline = self.now() + dt.timedelta(seconds=timeout)
             for row in rows:
                 worker = record["workers"][row["role"]]
                 row["answer"] = self._from_record(record, row["role"], worker)
@@ -1712,8 +1722,18 @@ class Team:
                     row["ask"], row["error"] = "unconfirmed", held["unconfirmed"]
                 else:
                     row["ask"] = "pending"
-            # One budget for the whole round: workers answer concurrently, so the waits share it rather than add up.
-            deadline = self.now() + dt.timedelta(seconds=timeout)
+            # Every question is sent before any confirmation waits, so a slow worker cannot spend the budget of one asked after it.
+            confirming = [row for row in rows if row["ask"] == "pending" and record["workers"][row["role"]]["agent"] in SUBMIT_VERIFIED_AGENTS]
+            for index, row in enumerate(confirming):
+                worker = record["workers"][row["role"]]
+                # Each worker's confirmation gets an equal share of what is left, so a slow one cannot spend the budget of those after it.
+                share = self.now() + dt.timedelta(seconds=budget_left(deadline, self.now()) / (len(confirming) - index))
+                with self.store.locked(task):
+                    failure = self._press_until_reacted(record, worker, asked[row["role"]]["sent"], "the question", functools.partial(lambda end: budget_left(end, self.now()), share))
+                    if failure:
+                        self._attend(task, "delivery_unconfirmed", row["role"], "{} may have an unsubmitted standup question in tab {}-{}".format(row["role"], task, row["role"]))
+                if failure:
+                    row["ask"], row["error"] = "unconfirmed", failure
             for row in rows:
                 if row["ask"] == "pending":
                     remaining = budget_left(deadline, self.now())
