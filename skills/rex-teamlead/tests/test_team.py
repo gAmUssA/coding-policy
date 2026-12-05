@@ -2256,22 +2256,6 @@ class StandupAskTest(Fixture):
         self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [("delivery_unconfirmed", "dev")])  # the question may still sit unsubmitted: a later ask must not paste over it
         self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 1)  # the first Enter only: the budget was spent before any retry, never the full four
 
-    def test_no_confirmation_wait_starts_once_the_shared_timeout_is_spent(self):
-        fake = FakeRex()
-        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
-        block = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[1]["block"]
-        fake.key_hooks[block] = lambda presses: setattr(self, "offset", self.offset + dt.timedelta(seconds=60))  # the Enter spends the whole budget
-        waits = []
-
-        def spy(rex, session, block_id, accept, timeout_sec):  # never reacts; no real waiting
-            waits.append(timeout_sec)
-            raise teammod.Timeout("no reaction")
-
-        with mock.patch.object(teammod.Rex, "wait_status", spy):
-            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
-        self.assertEqual((code, out["workers"][0]["ask"]), (0, "no_answer"), err)
-        self.assertEqual(waits, [0])  # the paste's Enter spent the budget: one zero-length status check, the floor never reopens it
-
     def test_a_slow_copilot_worker_does_not_fail_a_healthy_one_asked_after_it(self):
         fake = FakeRex()
         self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
@@ -2317,19 +2301,12 @@ class StandupAskTest(Fixture):
                 fake.queued = [event(block, done)]
 
         fake.key_hooks[block] = pressed
-        waits = []
-        real_wait = teammod.Rex.wait_status
-
-        def spy(rex, session, block_id, accept, timeout_sec):  # the first confirmation wait times out at once, with no real waiting; later waits run for real on an already-moved status
-            waits.append(timeout_sec)
-            if len(waits) == 1:
-                raise teammod.Timeout("no reaction")
-            return real_wait(rex, session, block_id, accept, timeout_sec)
-
-        with mock.patch.object(teammod.Rex, "wait_status", spy):
-            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "4")  # a 1s share per Enter, SUBMIT_CONFIRM_SEC at its real 20
+        ticks = iter(range(10**6))
+        # Rex's own clock jumps a second per reading, so every wait reaches its deadline at once: the real wait_status runs, with no real waiting.
+        fake.client = lambda: Rex(binary="rex", runner=fake.runner, events=fake.events, clock=lambda: float(next(ticks)))
+        code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "4")  # a 1s share per Enter, SUBMIT_CONFIRM_SEC at its real 20
         self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
-        self.assertEqual(waits[0], 5, waits)  # the share is 1s but the wait is floored to the promised 5s
+        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 2)  # the dropped Enter was pressed again within the short budget
 
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()

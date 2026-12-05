@@ -49,8 +49,6 @@ READY_TIMEOUT_SEC = 90
 SUBMIT_VERIFIED_AGENTS = ("copilot",)
 SUBMIT_CONFIRM_SEC = 20
 SUBMIT_RETRIES = 3
-#: A confirmation wait under a shared budget that still has time never shrinks below this, so a slow status update is not mistaken for a dropped Enter.
-SUBMIT_MIN_WAIT_SEC = 5
 ASSIGN_SETTLE_SEC = 15  # a fresh worker's startup `working` blip (codex) settles within this
 # Below the shell-tool limit of an agent lead (Claude Code's Bash caps at 600 s),
 # so a long turn ends as `state: timeout`, never as a killed command.
@@ -1240,7 +1238,7 @@ class Team:
 
         for attempt in range(SUBMIT_RETRIES + 1):
             try:
-                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, max(SUBMIT_MIN_WAIT_SEC, left() / (SUBMIT_RETRIES + 1 - attempt)) if left() > 0 else 0))
+                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, left() / (SUBMIT_RETRIES + 1 - attempt)))
                 return None
             except Timeout:
                 if attempt == SUBMIT_RETRIES:
