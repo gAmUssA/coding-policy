@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 1.19.1 — 2026-12-05
+
+### Fixed
+
+- **`standup --ask` now confirms the question reached a copilot worker**. Copilot can drop the first Enter while it loads startup state, so the question could sit unsubmitted and the row read `no_answer` with no obligation opened. The question now presses Enter again until the worker's status moves, up to `SUBMIT_RETRIES` and never past the `--timeout` budget the whole round shares; a worker that never reacts is `unconfirmed` and opens a `delivery_unconfirmed` obligation (#139)
+
 ## 1.19.0 — 2026-12-05
 
 ### Added
