@@ -122,10 +122,13 @@ class FakeRex:
         self.fail_capture = False
         self.key_hooks: "dict[str, Callable[[int], None]]" = {}  # block -> runs on each Enter with the count so far
         self.fail_close = False
+        self.on_capture: "Callable[[], None] | None" = None  # runs each time `rex capture` is called, before it answers
         self.footers: "dict[str, str]" = {}  # block -> the last screen line `rex capture` returns; absent means the pane shows no footer
 
     def runner(self, argv):
         verb = argv[1]
+        if verb == "capture" and self.on_capture is not None:
+            self.on_capture()
         if verb == "capture" and self.fail_capture:
             return Done(1, "", "Error: block gone")
         if verb == "capture":
@@ -540,16 +543,14 @@ class SpawnTest(Fixture):
     def test_a_failed_pi_check_never_removes_a_worker_that_replaced_it(self):
         fake = FakeRex()
         self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
-        real = teammod.Team._confirm_model
-
-        def replaced(team, session, block, *rest):
-            record = team.store.load("t1")  # a `down` and a new spawn seat another block on the role while this check runs
+        def replaced():  # a `down` and a new spawn seat another block on the role while the model check reads the pane
+            record = self.state()
             record["workers"]["dev"] = {"agent": "pi", "model": "rec/flint", "effort": None, "allow_all": True, "window": "window:x", "block": "block:other",
                                         "worktree": "/w", "branch": "team/t1-dev", "commit": "c", "dispatches": [], "check": None}
-            team.store.save(record)
-            return real(team, session, block, *rest)
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
 
-        with mock.patch.object(teammod.Team, "_confirm_model", replaced), mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
+        fake.on_capture = replaced
+        with mock.patch.object(teammod, "MODEL_CONFIRM_SEC", 0):
             code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "pi", "--model", "rec/flint")
         self.assertEqual((code, err["error"]["code"], self.state()["workers"]["dev"]["block"]), (1, "model_mismatch", "block:other"))
         self.assertTrue((Path(self.env["HOME"]) / ".worktrees" / "repo" / "t1-dev").exists())
