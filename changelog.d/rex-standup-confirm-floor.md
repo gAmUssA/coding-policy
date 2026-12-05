@@ -4,4 +4,4 @@ bump: patch
 
 ### Fixed
 
-- `standup --ask` reports `no_answer` (with the budget note) instead of `unconfirmed` when only the shared `--timeout` ran out before a copilot worker's status moved. The `delivery_unconfirmed` obligation stays open, so a later ask never pastes over the unsubmitted question.
+- The Rex standup short-timeout test runs the real `Rex.wait_status` under an injected Rex clock instead of wall-clock time. The floor on confirmation waits and a distinct label for a spent budget were considered and dropped: a floor runs confirmations past `--timeout` and starves the retries, and a new label hides the open `delivery_unconfirmed` obligation from the lead's `unconfirmed` handling.

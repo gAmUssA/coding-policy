@@ -224,10 +224,6 @@ def utcnow():
     return dt.datetime.now(dt.timezone.utc)
 
 
-class BudgetSpent(Exception):
-    """The shared --timeout ran out while confirming; the worker was neither seen reacting nor seen ignoring Enter."""
-
-
 def budget_left(deadline, now):
     """Seconds of a shared wait budget still unspent: never negative, so a spent budget still allows one status check."""
     return max((deadline - now).total_seconds(), 0.0)
@@ -1244,7 +1240,7 @@ class Team:
                 if attempt == SUBMIT_RETRIES:
                     break
                 if left is not None and left() <= 0:
-                    raise BudgetSpent("the --timeout budget ran out before {} reacted to {}".format(worker["agent"], what))
+                    return "the --timeout budget ran out before {} reacted to {}".format(worker["agent"], what)
                 try:
                     self.rex.keys(record["session"], worker["block"], "enter")
                 except RexError as exc:
@@ -1732,19 +1728,12 @@ class Team:
                 worker = record["workers"][row["role"]]
                 # Each worker's confirmation gets an equal share of what is left, so a slow one cannot spend the budget of those after it.
                 share = self.now() + dt.timedelta(seconds=budget_left(deadline, self.now()) / (len(confirming) - index))
-                spent = None
                 with self.store.locked(task):
-                    try:
-                        failure = self._press_until_reacted(record, worker, asked[row["role"]]["sent"], "the question", functools.partial(lambda end: budget_left(end, self.now()), share))
-                    except BudgetSpent as exc:
-                        failure, spent = None, str(exc)
-                    if failure or spent:
-                        # A spent budget still leaves the question possibly unsubmitted: the obligation keeps a later ask from pasting over it.
+                    failure = self._press_until_reacted(record, worker, asked[row["role"]]["sent"], "the question", functools.partial(lambda end: budget_left(end, self.now()), share))
+                    if failure:
                         self._attend(task, "delivery_unconfirmed", row["role"], "{} may have an unsubmitted standup question in tab {}-{}".format(row["role"], task, row["role"]))
                 if failure:
                     row["ask"], row["error"] = "unconfirmed", failure
-                elif spent:
-                    row["ask"], row["error"] = "no_answer", spent
             for row in rows:
                 if row["ask"] == "pending":
                     remaining = budget_left(deadline, self.now())
