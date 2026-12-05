@@ -2251,8 +2251,9 @@ class StandupAskTest(Fixture):
         with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
             code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
         row = out["workers"][0]
-        self.assertEqual((code, row["ask"]), (0, "unconfirmed"), err)
+        self.assertEqual((code, row["ask"]), (0, "no_answer"), err)
         self.assertIn("--timeout budget ran out", row["error"])
+        self.assertEqual(self.state()["attention"], [])  # only the budget ran out: nothing shows the Enter was dropped
         self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 1)  # the first Enter only: the budget was spent before any retry, never the full four
 
     def test_a_slow_copilot_worker_does_not_fail_a_healthy_one_asked_after_it(self):
@@ -2279,8 +2280,8 @@ class StandupAskTest(Fixture):
         with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
             code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
         rows = {r["role"]: r["ask"] for r in out["workers"]}
-        self.assertEqual((code, rows), (0, {"dev": "unconfirmed", "dev2": "answered"}), err)
-        self.assertEqual([e["role"] for e in self.state()["attention"]], ["dev"])
+        self.assertEqual((code, rows), (0, {"dev": "no_answer", "dev2": "answered"}), err)
+        self.assertEqual(self.state()["attention"], [])  # the slow worker's budget ran out; the healthy one was not starved
 
     def test_a_short_timeout_still_presses_the_dropped_enter_again(self):
         fake = FakeRex()
@@ -2303,14 +2304,16 @@ class StandupAskTest(Fixture):
         waits = []
         real_wait = teammod.Rex.wait_status
 
-        def spy(rex, session, block_id, accept, timeout_sec):  # observes the deadline handed to Rex, then runs the real wait
+        def spy(rex, session, block_id, accept, timeout_sec):  # the first confirmation wait times out at once, with no real waiting; later waits run for real on an already-moved status
             waits.append(timeout_sec)
+            if len(waits) == 1:
+                raise teammod.Timeout("no reaction")
             return real_wait(rex, session, block_id, accept, timeout_sec)
 
         with mock.patch.object(teammod.Rex, "wait_status", spy):
-            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "10")  # SUBMIT_CONFIRM_SEC stays at its real 20
+            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "4")  # a 1s share per Enter, SUBMIT_CONFIRM_SEC at its real 20
         self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
-        self.assertLessEqual(waits[0], 10 / (teammod.SUBMIT_RETRIES + 1) + 0.01, waits)  # no single wait may take the worker's whole share
+        self.assertEqual(waits[0], teammod.SUBMIT_MIN_WAIT_SEC, waits)  # the share is 1s but the wait is floored
 
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()

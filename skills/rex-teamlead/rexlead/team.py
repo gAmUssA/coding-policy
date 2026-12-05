@@ -49,6 +49,8 @@ READY_TIMEOUT_SEC = 90
 SUBMIT_VERIFIED_AGENTS = ("copilot",)
 SUBMIT_CONFIRM_SEC = 20
 SUBMIT_RETRIES = 3
+#: A confirmation wait under a shared budget never shrinks below this, so a slow status update is not mistaken for a dropped Enter.
+SUBMIT_MIN_WAIT_SEC = 5
 ASSIGN_SETTLE_SEC = 15  # a fresh worker's startup `working` blip (codex) settles within this
 # Below the shell-tool limit of an agent lead (Claude Code's Bash caps at 600 s),
 # so a long turn ends as `state: timeout`, never as a killed command.
@@ -222,6 +224,10 @@ class TeamError(Exception):
 
 def utcnow():
     return dt.datetime.now(dt.timezone.utc)
+
+
+class BudgetSpent(Exception):
+    """The shared --timeout ran out while confirming; the worker was neither seen reacting nor seen ignoring Enter."""
 
 
 def budget_left(deadline, now):
@@ -1234,13 +1240,13 @@ class Team:
 
         for attempt in range(SUBMIT_RETRIES + 1):
             try:
-                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, left() / (SUBMIT_RETRIES + 1 - attempt)))
+                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, max(SUBMIT_MIN_WAIT_SEC, left() / (SUBMIT_RETRIES + 1 - attempt))))
                 return None
             except Timeout:
                 if attempt == SUBMIT_RETRIES:
                     break
                 if left is not None and left() <= 0:
-                    return "the --timeout budget ran out before {} reacted to {}".format(worker["agent"], what)
+                    raise BudgetSpent("the --timeout budget ran out before {} reacted to {}".format(worker["agent"], what))
                 try:
                     self.rex.keys(record["session"], worker["block"], "enter")
                 except RexError as exc:
@@ -1728,12 +1734,19 @@ class Team:
                 worker = record["workers"][row["role"]]
                 # Each worker's confirmation gets an equal share of what is left, so a slow one cannot spend the budget of those after it.
                 share = self.now() + dt.timedelta(seconds=budget_left(deadline, self.now()) / (len(confirming) - index))
+                spent = None
                 with self.store.locked(task):
-                    failure = self._press_until_reacted(record, worker, asked[row["role"]]["sent"], "the question", functools.partial(lambda end: budget_left(end, self.now()), share))
+                    try:
+                        failure = self._press_until_reacted(record, worker, asked[row["role"]]["sent"], "the question", functools.partial(lambda end: budget_left(end, self.now()), share))
+                    except BudgetSpent as exc:
+                        failure, spent = None, str(exc)
                     if failure:
                         self._attend(task, "delivery_unconfirmed", row["role"], "{} may have an unsubmitted standup question in tab {}-{}".format(row["role"], task, row["role"]))
                 if failure:
                     row["ask"], row["error"] = "unconfirmed", failure
+                elif spent:
+                    # Only the budget ran out: no evidence the Enter was dropped, so no obligation, only the note.
+                    row["ask"], row["error"] = "no_answer", spent
             for row in rows:
                 if row["ask"] == "pending":
                     remaining = budget_left(deadline, self.now())
