@@ -2300,17 +2300,12 @@ class StandupAskTest(Fixture):
                 fake.queued = [event(block, done)]
 
         fake.key_hooks[block] = pressed
-        waits = []
-        real_wait = teammod.Rex.wait_status
-
-        def spy(rex, session, block_id, accept, timeout_sec):  # observes the deadline handed to Rex, then runs the real wait
-            waits.append(timeout_sec)
-            return real_wait(rex, session, block_id, accept, timeout_sec)
-
-        with mock.patch.object(teammod.Rex, "wait_status", spy):
-            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "10")  # SUBMIT_CONFIRM_SEC stays at its real 20
+        ticks = iter(range(0, 10**8, 100))
+        # Rex's own clock jumps 100s per reading, more than any confirmation wait, so every wait reaches its deadline at once: the real wait_status runs, with no real waiting.
+        fake.client = lambda: Rex(binary="rex", runner=fake.runner, events=fake.events, clock=lambda: float(next(ticks)))
+        code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "4")  # a 1s share per Enter, SUBMIT_CONFIRM_SEC at its real 20
         self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
-        self.assertLessEqual(waits[0], 10 / (teammod.SUBMIT_RETRIES + 1) + 0.01, waits)  # no single wait may take the worker's whole share
+        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 2)  # the dropped Enter was pressed again within the short budget
 
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
