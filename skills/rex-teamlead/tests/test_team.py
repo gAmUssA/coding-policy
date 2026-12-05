@@ -625,6 +625,13 @@ class SpawnTest(Fixture):
         code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "agy", "--effort", "medium")
         self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
 
+    def test_an_agy_judge_at_high_effort_is_accepted(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        ref = git_out("rev-parse", "HEAD", cwd=self.repo)
+        code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "agy", "--effort", "high", "--ref", ref, "--read-only")
+        self.assertEqual((code, out["launch"][:3] if out else None), (0, ["agy", "--effort", "high"]), err)
+
     def test_agy_can_review_a_developer_of_another_kind_and_not_its_own(self):
         fake = FakeRex()
         self.spawned(fake)
