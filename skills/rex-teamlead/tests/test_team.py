@@ -329,13 +329,13 @@ class UpTest(Fixture):
         del old["lead_session"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["lead_session"]), (11, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["lead_session"]), (12, None))
 
     def test_up_opens_one_session_and_records_the_base(self):
         code, out, _ = self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))
         self.assertEqual((code, out["session"], out["reused"]), (0, SESSION, False))
         record = self.state()
-        self.assertEqual((record["schema_version"], record["base"]), (11, out["base"]))
+        self.assertEqual((record["schema_version"], record["base"]), (12, out["base"]))
 
     def test_up_reuses_a_live_session_and_names_its_workers(self):
         fake = FakeRex()
@@ -387,7 +387,8 @@ class SpawnTest(Fixture):
 
     def test_every_agent_starts_allow_all_and_safe_keeps_its_prompts(self):
         expected = {"claude": ["--permission-mode", "bypassPermissions"], "codex": ["--dangerously-bypass-approvals-and-sandbox"], "grok": ["--always-approve"],
-                    "copilot": ["--allow-all-tools", "--allow-all-paths", "--no-ask-user"]}
+                    "copilot": ["--allow-all-tools", "--allow-all-paths", "--no-ask-user"],
+                    "agy": ["--dangerously-skip-permissions"]}
         for agent, flags in expected.items():
             for safe in (False, True):
                 self.setUp()
@@ -410,7 +411,7 @@ class SpawnTest(Fixture):
         del old["workers"]["dev"]["allow_all"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["allow_all"]), (11, False))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["allow_all"]), (12, False))
 
     def test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9(self):
         for version, value, ok in ((8, True, False), (9, "false", False), (9, 0, False), (9, None, False), (9, False, True), (9, True, True)):
@@ -609,6 +610,37 @@ class SpawnTest(Fixture):
             fake = FakeRex()
             self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
             self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[0], 0)
+            record = self.state()
+            record["schema_version"] = version
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+            code, _, err = self.cli(fake, "status", "--task", "t1")
+            self.assertEqual((code, None if ok else err["error"]["code"]), (0, None) if ok else (1, "state_corrupt"), version)
+
+    def test_agy_launches_with_model_effort_and_allow_all(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "agy", "--model", "gemini-3-pro", "--effort", "xhigh")
+        self.assertEqual((code, out["launch"]), (0, ["agy", "--model", "gemini-3-pro", "--effort", "xhigh", "--dangerously-skip-permissions"]), err)
+        self.assertEqual(fake.launched[0]["argv"][3:], out["launch"])
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "agy", "--effort", "medium")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+
+    def test_agy_can_review_a_developer_of_another_kind_and_not_its_own(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        ref = git_out("rev-parse", "HEAD", cwd=self.repo)
+        code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "agy", "--ref", ref, "--read-only")
+        self.assertEqual((code, out["branch"]), (0, None), err)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev2", "--agent", "agy")[0], 0)
+        code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "review2", "--agent", "agy", "--ref", ref, "--read-only")
+        self.assertEqual((code, err["error"]["code"]), (1, "not_independent"))
+
+    def test_an_agy_worker_is_refused_below_version_12_and_accepted_at_it(self):
+        for version, ok in ((11, False), (12, True)):
+            self.setUp()
+            fake = FakeRex()
+            self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+            self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "agy")[0], 0)
             record = self.state()
             record["schema_version"] = version
             (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
@@ -2575,7 +2607,7 @@ class ConcurrencyTest(Fixture):
             del old[field]
         (home / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(FakeRex(), "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], sorted(p.name for p in home.glob("*.lock"))), (11, ["t1.lock"]))
+        self.assertEqual((self.state()["schema_version"], sorted(p.name for p in home.glob("*.lock"))), (12, ["t1.lock"]))
 
     def test_readers_migrating_an_old_record_in_separate_processes_never_drop_a_writers_entries(self):
         import multiprocessing
@@ -2599,7 +2631,7 @@ class ConcurrencyTest(Fixture):
                 process.join()
             self.assertEqual([process.exitcode for process in workers], [0] * len(jobs), round_number)
             record = self.state()
-            self.assertEqual((record["schema_version"], len(record["stows"]) - before), (11, 1), round_number)
+            self.assertEqual((record["schema_version"], len(record["stows"]) - before), (12, 1), round_number)
 
     def test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file(self):
         self.assertEqual(self.cli(FakeRex(), "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
@@ -2836,7 +2868,7 @@ class MarkerLifecycleTest(Fixture):
         other = self.older_round_with_a_live_worker(fake)
         self.cli(fake, "down", "--task", "t1")
         migrated = json.loads(other.read_text())
-        self.assertEqual((migrated["schema_version"], migrated["retros"]), (11, []))
+        self.assertEqual((migrated["schema_version"], migrated["retros"]), (12, []))
         self.assertTrue(self.marker.exists())  # its live worker still holds the terminal
 
     def test_a_migrated_record_whose_workers_are_gone_releases_the_marker(self):
@@ -2845,7 +2877,7 @@ class MarkerLifecycleTest(Fixture):
         for block in list(json.loads(other.read_text())["workers"].values()):
             fake.statuses.pop(block["block"])
         self.cli(fake, "down", "--task", "t1")
-        self.assertEqual(json.loads(other.read_text())["schema_version"], 11)
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 12)
         self.assertFalse(self.marker.exists())
 
     def test_an_older_record_whose_lock_is_busy_keeps_the_marker_and_is_left_alone(self):
@@ -2902,7 +2934,7 @@ class MarkerLifecycleTest(Fixture):
                                      "diagnoses": [], "ledger": [], "attention": [], "stows": []}))
         self.cli(fake, "down", "--task", "t1")
         self.assertFalse(self.marker.exists())
-        self.assertEqual(json.loads(other.read_text())["schema_version"], 11)  # the owner migrated it on reading
+        self.assertEqual(json.loads(other.read_text())["schema_version"], 12)  # the owner migrated it on reading
 
     def test_a_record_that_cannot_be_read_keeps_the_marker(self):
         fake = FakeRex()
@@ -3881,7 +3913,7 @@ class StateTest(Fixture):
         path = Path(self.env["REX_TEAM_HOME"]) / "t1.json"
         good = self.state()
         worker = {"agent": "claude", "window": "window:a", "block": "block:a", "worktree": "/w", "commit": "c", "dispatches": []}
-        cases = [({**good, "schema_version": 12}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
+        cases = [({**good, "schema_version": 13}, "state_newer"), ({**good, "schema_version": "1"}, "state_corrupt"),
                  ({**good, "schema_version": True}, "state_corrupt"), ({**good, "task": "t2"}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "model": 5}}}, "state_corrupt"),
                  ({**good, "workers": {"dev": {**worker, "dispatches": [{"nonce": "n", "report": "/r", "sent_at": "yesterday"}]}}}, "state_corrupt"),
@@ -3913,7 +3945,7 @@ class StateTest(Fixture):
         path.write_text(json.dumps(old))
         code, out, err = self.cli(fake, "status", "--task", "t1")
         self.assertEqual((code, out["workers"]["dev"]["check"]), (0, None), err)
-        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (11, None))
+        self.assertEqual((self.state()["schema_version"], self.state()["workers"]["dev"]["check"]), (12, None))
 
     def test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head(self):
         fake = FakeRex()
@@ -3931,7 +3963,7 @@ class StateTest(Fixture):
         old["workers"]["dev"]["dispatches"] = [{"nonce": "n", "report": "/r", "sent_at": SENT.isoformat()}]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (11, False))
+        self.assertEqual((self.state()["schema_version"], "head" in self.state()["workers"]["dev"]["dispatches"][0]), (12, False))
 
     def test_a_head_on_a_version_2_dispatch_is_corrupt(self):
         fake = FakeRex()
@@ -3964,7 +3996,7 @@ class StateTest(Fixture):
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (11, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["diagnoses"], self.state()["ledger"]), (12, [], []))
 
     def test_diagnoses_on_a_version_3_record_are_corrupt(self):
         fake = FakeRex()
@@ -3989,7 +4021,7 @@ class StateTest(Fixture):
         del old["stows"]
         path.write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (11, [], [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["ledger"], self.state()["attention"], self.state()["stows"]), (12, [], [], []))
 
     def test_a_ledger_on_a_version_4_record_or_missing_on_a_version_5_one_is_corrupt(self):
         fake = FakeRex()
@@ -4031,7 +4063,7 @@ class StateTest(Fixture):
         del old["stows"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (11, [], []))
+        self.assertEqual((self.state()["schema_version"], self.state()["attention"], self.state()["stows"]), (12, [], []))
 
     def test_attention_and_stows_are_refused_before_version_6_and_required_from_it(self):
         fake = FakeRex()
@@ -4083,7 +4115,7 @@ class StateTest(Fixture):
         del old["workers"]["dev"]["allow_all"]
         (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(old))
         self.assertEqual(self.cli(fake, "status", "--task", "t1")[0], 0)
-        self.assertEqual((self.state()["schema_version"], self.state()["retros"]), (11, []))
+        self.assertEqual((self.state()["schema_version"], self.state()["retros"]), (12, []))
 
     def test_retros_are_refused_before_version_8_and_required_from_it(self):
         fake = FakeRex()
