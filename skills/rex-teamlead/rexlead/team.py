@@ -1220,8 +1220,12 @@ class Team:
 
     def _confirm_submit(self, record, task, role, worker, dispatch):
         """Wait for the worker's status to move after the brief; a dropped Enter is pressed again, a worker that never reacts is unconfirmed."""
-        sent = parse_time(dispatch["sent_at"])
+        failure = self._press_until_reacted(record, worker, parse_time(dispatch["sent_at"]), "the brief")
+        if failure:
+            self._unconfirmed(task, role, failure)
 
+    def _press_until_reacted(self, record, worker, sent, what):
+        """None once the worker's status moved at or after `sent`, pressing Enter again up to SUBMIT_RETRIES times; else why it could not be confirmed."""
         def reacted(status):
             changed = parse_time((status or {}).get("updated_at"))
             return sent is not None and changed is not None and changed >= sent
@@ -1229,17 +1233,17 @@ class Team:
         for attempt in range(SUBMIT_RETRIES + 1):
             try:
                 self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC)
-                return
+                return None
             except Timeout:
                 if attempt == SUBMIT_RETRIES:
                     break
                 try:
                     self.rex.keys(record["session"], worker["block"], "enter")
                 except RexError as exc:
-                    self._unconfirmed(task, role, "the brief is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused"))
+                    return "{} is pasted but Enter ".format(what) + ("got no answer" if exc.timed_out else "was refused")
             except RexError:
-                self._unconfirmed(task, role, "`rex` could not confirm that {} reacted to the brief".format(worker["agent"]))
-        self._unconfirmed(task, role, "{} did not react to the brief after {} Enter presses".format(worker["agent"], SUBMIT_RETRIES + 1))
+                return "`rex` could not confirm that {} reacted to {}".format(worker["agent"], what)
+        return "{} did not react to {} after {} Enter presses".format(worker["agent"], what, SUBMIT_RETRIES + 1)
 
     def _unconfirmed(self, task, role, what) -> NoReturn:
         """The dispatch stays recorded and counted: the brief may be in the worker's prompt."""
@@ -1635,6 +1639,10 @@ class Team:
             self.rex.keys(record["session"], worker["block"], "enter")
         except RexError as exc:
             return {"unconfirmed": "the question is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused")}
+        if worker["agent"] in SUBMIT_VERIFIED_AGENTS:
+            failure = self._press_until_reacted(record, worker, sent, "the question")
+            if failure:
+                return {"unconfirmed": failure}
         return {"nonce": nonce, "report": str(report), "sent": sent}
 
     def _collect(self, record, role, worker, pending, remaining):

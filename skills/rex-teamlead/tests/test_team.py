@@ -2202,6 +2202,42 @@ class StandupAskTest(Fixture):
                 self.assertIn(reason, row["error"])
                 self.assertEqual([e["kind"] for e in self.state()["attention"]], ["delivery_unconfirmed"])
 
+    def copilot_asked(self, react_on):
+        """A copilot worker whose Enter takes effect only on the `react_on`th press (0: never); the answer is written when it does."""
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[0], 0)
+        block = "block:01a1b969-0000-7000-8000-000000000001"
+        pasted = []
+        fake.responders[block] = pasted.append
+
+        def pressed(presses):
+            if presses == react_on:
+                match = re.search(r"^    (/\S+)$", pasted[-1], re.M)
+                found = re.search(r"task-nonce: (\S+)", pasted[-1])
+                assert match and found, "the question names its answer file and nonce"
+                Path(match.group(1)).write_text("task-nonce: {}\n".format(found.group(1)) + self.ANSWER)
+                fake.statuses[block] = status("done")
+                fake.queued = [event(block, status("done"))]
+
+        if react_on:
+            fake.key_hooks[block] = pressed
+        with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
+            result = self.ask(fake)
+            self.assertEqual(result[0], 0, result[2])
+            return fake, result[1]["workers"][0]
+
+    def test_a_copilot_question_whose_enter_was_dropped_is_pressed_again_and_answered(self):
+        fake, row = self.copilot_asked(react_on=3)
+        self.assertEqual((row["ask"], row.get("error")), ("answered", None))
+        self.assertEqual(self.state()["attention"], [])
+
+    def test_a_copilot_question_that_never_reacts_is_unconfirmed_and_opens_an_obligation(self):
+        fake, row = self.copilot_asked(react_on=0)
+        self.assertEqual(row["ask"], "unconfirmed")
+        self.assertIn("did not react to the question after 4 Enter presses", row["error"])
+        self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [("delivery_unconfirmed", "dev")])
+
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")
