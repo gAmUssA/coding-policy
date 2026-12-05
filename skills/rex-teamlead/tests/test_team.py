@@ -2315,9 +2315,9 @@ class StandupAskTest(Fixture):
         waits = []
 
         class Recording(Rex):
-            def wait_status(self, session, block_id, accept, timeout_sec):  # records the budget handed to Rex, then runs the real wait
+            def wait_status(self, session, block, accept, timeout_sec):  # records the budget handed to Rex, then runs the real wait
                 waits.append(timeout_sec)
-                return super().wait_status(session, block_id, accept, timeout_sec)
+                return super().wait_status(session, block, accept, timeout_sec)
 
         ticks = iter(range(0, 10**8, 100))  # Rex's clock jumps past every wait, so each one expires at once; the lead's own clock stays frozen
         fake.client = lambda: Recording(binary="rex", runner=fake.runner, events=fake.events, clock=lambda: float(next(ticks)))
