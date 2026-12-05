@@ -2321,10 +2321,13 @@ class StandupAskTest(Fixture):
 
         ticks = iter(range(0, 10**8, 100))  # Rex's clock jumps past every wait, so each one expires at once; the lead's own clock stays frozen
         fake.client = lambda: Recording(binary="rex", runner=fake.runner, events=fake.events, clock=lambda: float(next(ticks)))
+        fake.key_hooks[block] = lambda presses: setattr(self, "offset", self.offset + dt.timedelta(seconds=6))  # each Enter costs 6s of the lead's clock
         code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "10")  # the worker never reacts
         self.assertEqual((code, out["workers"][0]["ask"]), (0, "unconfirmed"), err)
-        # Four attempts split the 10s budget: 10/4, 10/3, 10/2, 10/1, none at SUBMIT_CONFIRM_SEC's 20.
-        self.assertEqual([round(w, 2) for w in waits[:4]], [2.5, 3.33, 5.0, 10.0], waits)
+        self.assertIn("--timeout budget ran out", out["workers"][0]["error"])
+        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 2)  # outcome: the 10s budget allows two Enters, never the full four
+        # The paste's Enter already cost 6s, leaving 4s: a quarter of it, then nothing once the retry's Enter spent the rest; never SUBMIT_CONFIRM_SEC's 20.
+        self.assertEqual([round(w, 2) for w in waits], [1.0, 0.0], waits)
 
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
