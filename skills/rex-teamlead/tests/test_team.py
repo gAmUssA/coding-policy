@@ -2308,6 +2308,24 @@ class StandupAskTest(Fixture):
         self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
         self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 2)  # the dropped Enter was pressed again within the short budget
 
+    def test_each_confirmation_wait_gets_only_its_share_of_the_timeout(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        block = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[1]["block"]
+        waits = []
+
+        class Recording(Rex):
+            def wait_status(self, session, block_id, accept, timeout_sec):  # records the budget handed to Rex, then runs the real wait
+                waits.append(timeout_sec)
+                return super().wait_status(session, block_id, accept, timeout_sec)
+
+        ticks = iter(range(0, 10**8, 100))  # Rex's clock jumps past every wait, so each one expires at once; the lead's own clock stays frozen
+        fake.client = lambda: Recording(binary="rex", runner=fake.runner, events=fake.events, clock=lambda: float(next(ticks)))
+        code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "10")  # the worker never reacts
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "unconfirmed"), err)
+        # Four attempts split the 10s budget: 10/4, 10/3, 10/2, 10/1, none at SUBMIT_CONFIRM_SEC's 20.
+        self.assertEqual([round(w, 2) for w in waits[:4]], [2.5, 3.33, 5.0, 10.0], waits)
+
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")
