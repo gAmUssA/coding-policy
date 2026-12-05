@@ -2238,6 +2238,23 @@ class StandupAskTest(Fixture):
         self.assertIn("did not react to the question after 4 Enter presses", row["error"])
         self.assertEqual([(e["kind"], e["role"]) for e in self.state()["attention"]], [("delivery_unconfirmed", "dev")])
 
+    def test_copilot_enter_retries_stop_once_the_shared_timeout_is_spent(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[0], 0)
+        block = "block:01a1b969-0000-7000-8000-000000000001"
+
+        def pressed(presses):  # each Enter takes a minute of the lead's clock and the worker never reacts
+            self.offset += dt.timedelta(seconds=60)
+
+        fake.key_hooks[block] = pressed
+        with mock.patch.object(teammod, "SUBMIT_CONFIRM_SEC", 0):
+            code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "30")
+        row = out["workers"][0]
+        self.assertEqual((code, row["ask"]), (0, "unconfirmed"), err)
+        self.assertIn("--timeout budget ran out", row["error"])
+        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 1)  # the first Enter only: the budget was spent before any retry, never the full four
+
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")

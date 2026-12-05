@@ -1224,19 +1224,23 @@ class Team:
         if failure:
             self._unconfirmed(task, role, failure)
 
-    def _press_until_reacted(self, record, worker, sent, what):
-        """None once the worker's status moved at or after `sent`, pressing Enter again up to SUBMIT_RETRIES times; else why it could not be confirmed."""
+    def _press_until_reacted(self, record, worker, sent, what, left=None):
+        """None once the worker's status moved at or after `sent`, pressing Enter again up to SUBMIT_RETRIES times; else why it could not be confirmed.
+
+        `left`, when given, returns the seconds a shared budget still has: no wait outlasts it, and none starts once it is spent."""
         def reacted(status):
             changed = parse_time((status or {}).get("updated_at"))
             return sent is not None and changed is not None and changed >= sent
 
         for attempt in range(SUBMIT_RETRIES + 1):
             try:
-                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC)
+                self.rex.wait_status(record["session"], worker["block"], reacted, SUBMIT_CONFIRM_SEC if left is None else min(SUBMIT_CONFIRM_SEC, left()))
                 return None
             except Timeout:
                 if attempt == SUBMIT_RETRIES:
                     break
+                if left is not None and left() <= 0:
+                    return "the --timeout budget ran out before {} reacted to {}".format(worker["agent"], what)
                 try:
                     self.rex.keys(record["session"], worker["block"], "enter")
                 except RexError as exc:
@@ -1623,7 +1627,7 @@ class Team:
         return {"done": "{} assignment(s); {}".format(len(worker["dispatches"]), delivered), "plan": None,
                 "blocked": "{} open obligation(s)".format(open_items) if open_items else "none", "report": last["report"] if last else "none"}
 
-    def _ask(self, task, record, role, worker):
+    def _ask(self, task, record, role, worker, left):
         """Paste the four-line question to one ready worker; return what it needs to be awaited, or why it was refused."""
         nonce = self.nonce()
         report = self.store.reports(task) / "standup-{}-{}.md".format(role, nonce[-8:])
@@ -1640,7 +1644,7 @@ class Team:
         except RexError as exc:
             return {"unconfirmed": "the question is pasted but Enter " + ("got no answer" if exc.timed_out else "was refused")}
         if worker["agent"] in SUBMIT_VERIFIED_AGENTS:
-            failure = self._press_until_reacted(record, worker, sent, "the question")
+            failure = self._press_until_reacted(record, worker, sent, "the question", left)
             if failure:
                 return {"unconfirmed": failure}
         return {"nonce": nonce, "report": str(report), "sent": sent}
@@ -1695,6 +1699,8 @@ class Team:
         if ask:
             if not math.isfinite(timeout) or not 1 <= timeout <= ASK_TIMEOUT_MAX_SEC:
                 raise UsageError("--timeout is a number of seconds from 1 to {}".format(ASK_TIMEOUT_MAX_SEC))
+            # One budget for the whole round: the confirmation of each question and the waits for the answers share it rather than add up.
+            deadline = self.now() + dt.timedelta(seconds=timeout)
             for row in rows:
                 worker = record["workers"][row["role"]]
                 row["answer"] = self._from_record(record, row["role"], worker)
@@ -1703,7 +1709,7 @@ class Team:
                     live = (self.rex.status(record["session"], worker["block"]) or {}).get("state", "unknown")
                     # An open unconfirmed delivery means a prompt may sit unsubmitted in the tab: never paste on top of it.
                     unsubmitted = any(e["role"] == row["role"] and e["kind"] == "delivery_unconfirmed" and e["resolved_at"] is None for e in self.store.load(task)["attention"])
-                    held = self._ask(task, record, row["role"], worker) if live in READY and not unsubmitted else None
+                    held = self._ask(task, record, row["role"], worker, lambda: budget_left(deadline, self.now())) if live in READY and not unsubmitted else None
                     if unsubmitted:
                         row["error"] = "an unconfirmed delivery is open for this worker: the tab may hold an unsubmitted prompt, so it was not asked"
                     if held is None:
@@ -1720,8 +1726,6 @@ class Team:
                     row["ask"], row["error"] = "unconfirmed", held["unconfirmed"]
                 else:
                     row["ask"] = "pending"
-            # One budget for the whole round: workers answer concurrently, so the waits share it rather than add up.
-            deadline = self.now() + dt.timedelta(seconds=timeout)
             for row in rows:
                 if row["ask"] == "pending":
                     remaining = budget_left(deadline, self.now())
