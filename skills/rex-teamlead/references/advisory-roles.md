@@ -36,9 +36,11 @@ A spec report carries no verdict and no `reviewed:` line; the lead reads it and 
 
 Runs beside Steps 11 to 15, on the same candidate and the same checks.
 
-1. Spawn `design-<n>` or `architect-<n>` as above with `--ref <candidate>`
-2. Fill the brief with mode `review`, the candidate and the base from Step 2, then assign and wait
-3. `<cmd> verdict --task <task> --role <role> --candidate <candidate>`
+1. Spawn `design-<n>` or `architect-<n>` as above with `--ref <candidate>`; handle `not_ready`, `agent_failed` and `not_independent` as Step 11 does
+2. Fill the brief with mode `review`, the candidate and the base from Step 2, then `<cmd> assign --task <task> --role <role> --brief <file>`; a failed `assign` is routed as Step 7 routes it, minus `--fix` and `fix_exhausted`
+3. `<cmd> wait --task <task> --role <role>`; `blocked`, `timeout`, `error` and an undelivered report are routed as Step 8 routes the developer's, with the correction brief going to the adviser through `assign --role <role>`
+4. `<cmd> verdict --task <task> --role <role> --candidate <candidate>`; `review_mismatch` or `no_verdict` sends the adviser one correction brief through step 2, and `candidate_mismatch` means the developer's branch moved: seat the next role number on the new tip
+5. Step 15 decides only once every seated adviser and the reviewer have a recorded verdict
 
 The verdict is `approve` or `changes-requested`, and Step 15 gates it. Every adviser's
 `changes-requested` with a blocking finding sends the developer the findings verbatim, with the reviewer's, through
