@@ -8,9 +8,12 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import copy
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
+from teamlead import state
 from teamlead.chronology import assignment_after, latest_assignment, timestamp
 from teamlead.errors import UsageError
 
@@ -57,10 +60,27 @@ class ChronologyTests(unittest.TestCase):
             latest_assignment(history, role="developer", before=0)
 
     def test_timestamp_requires_the_canonical_t_separator(self):
+        # New operator input stays strict. A value already stored in the
+        # ledger is read by latest_assignment, covered separately.
         for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00",
                     "2026-10-14-120000-0400", "20261014W120000-0400", "202610141120000-0400"):
             with self.subTest(at=bad), self.assertRaises(UsageError):
-                latest_assignment([self.row(bad)])
+                timestamp(bad, "Assignment chronology")
+
+    def test_a_stored_space_separator_assignment_still_loads(self):
+        space = "2026-10-14 12:00:00+00:00"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            ledger = state.empty_state()
+            state.add_assignment(ledger, space, "developer", "dev", task="t1")
+            state.save_state(path, ledger)
+            loaded, usable = state.load_state_checked(path)
+            self.assertTrue(usable)
+            self.assertEqual(loaded["assignments"][0]["at"], space)
+            self.assertEqual(path.read_text(encoding="utf-8").count(space), 1)
+            self.assertEqual(latest_assignment(loaded["assignments"]), (0, loaded["assignments"][0]))
+        with self.assertRaises(UsageError):
+            timestamp(space, "Assignment chronology")
         accepted = {
             "2026-10-14T12:00:00+00:00": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026-10-14T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),

@@ -21,18 +21,19 @@ def parse_iso8601(value):
 
     The date is ``YYYY-MM-DD``, ``YYYYMMDD``, ``YYYY-Www-D``, or ``YYYYWwwD``.
     A trailing ``Z`` means UTC. ``datetime.fromisoformat`` checks the time
-    and the offset. Any other shape is a ``ValueError``.
+    and the offset. A string that is not one of those dates followed by ``T``
+    raises ``ValueError``. A non-string raises ``AttributeError``.
     """
     if isinstance(value, str) and _DATE_THEN_T.match(value) is None:
         raise ValueError("ISO-8601 timestamp must use a T between the date and the time")
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def timestamp(value, label):
+def _require_aware(value, label, parse):
     if not isinstance(value, str) or not value.strip() or value != value.strip():
         raise UsageError("{} needs its original ISO-8601 timestamp with timezone; recover the event evidence without rewriting assignment history.".format(label), {})
     try:
-        parsed = parse_iso8601(value)
+        parsed = parse(value)
     except ValueError:
         raise UsageError("{} must be an ISO-8601 timestamp with timezone; recover the original event evidence.".format(label), {}) from None
     if parsed.tzinfo is None:
@@ -40,10 +41,23 @@ def timestamp(value, label):
     return parsed
 
 
+def timestamp(value, label):
+    return _require_aware(value, label, parse_iso8601)
+
+
+def stored_timestamp(value, label):
+    """Read a timestamp this owner already stored.
+
+    An older owner saved operator input unchanged, including a space separator.
+    New input still goes through ``timestamp``.
+    """
+    return _require_aware(value, label, lambda item: datetime.fromisoformat(item.replace("Z", "+00:00")))
+
+
 def assignment_after(assignments, later_index, earlier_index):
     """Prove ordering between original rows; an equal instant is uncertain."""
-    later = timestamp(assignments[later_index].get("at"), "Assignment {} chronology".format(later_index))
-    earlier = timestamp(assignments[earlier_index].get("at"), "Assignment {} chronology".format(earlier_index))
+    later = stored_timestamp(assignments[later_index].get("at"), "Assignment {} chronology".format(later_index))
+    earlier = stored_timestamp(assignments[earlier_index].get("at"), "Assignment {} chronology".format(earlier_index))
     if later == earlier:
         raise UsageError("Assignment chronology is uncertain at indices {} and {}: their event times are tied. Recover the original ordering evidence; do not reorder the audit or dispatch on a guess.".format(earlier_index, later_index), {})
     return later > earlier
@@ -61,7 +75,7 @@ def latest_assignment(assignments, *, agent=None, task=None, role=None, status=N
     for index, row in enumerate(assignments):
         if index == before or any(value is not None and row.get(key) != value for key, value in filters.items()):
             continue
-        at = timestamp(row.get("at"), "Assignment {} chronology".format(index))
+        at = stored_timestamp(row.get("at"), "Assignment {} chronology".format(index))
         if before is not None and not assignment_after(assignments, before, index):
             continue
         candidates.append((at, index, row))

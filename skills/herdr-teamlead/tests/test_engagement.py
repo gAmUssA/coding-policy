@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from teamlead import engagement, recovery, report_delivery, supervision
+from teamlead.chronology import latest_assignment
 from teamlead.errors import UsageError
 from teamlead.state import add_assignment, empty_state, load_state_checked, save_state
 from tests import test_report_delivery as delivery_fixture
@@ -189,6 +190,26 @@ class EngagementTest(unittest.TestCase):
             with self.subTest(status=status), self.assertRaises(UsageError):
                 self.assess()
         self.assertEqual(self.state["specialist_assessments"], [])
+
+    def test_a_stored_space_separator_assessment_still_loads(self):
+        self.assess()
+        space_assignment = AT.replace("T", " ", 1)
+        space_assessment = LATER.replace("T", " ", 1)
+        self.state["assignments"][0]["at"] = space_assignment
+        self.state["specialist_assessments"][0]["at"] = space_assessment
+        save_state(self.path, self.state)
+        before = self.path.read_bytes()
+        warnings = []
+        loaded, usable = load_state_checked(self.path, warn=warnings.append)
+        self.assertTrue(usable, warnings)
+        self.assertEqual(warnings, [])
+        self.assertEqual(loaded["assignments"][0]["at"], space_assignment)
+        self.assertEqual(loaded["specialist_assessments"][0]["at"], space_assessment)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(latest_assignment(loaded["assignments"]), (0, loaded["assignments"][0]))
+        with self.assertRaises(UsageError):
+            self.assess({**self.data, "id": "assessment-space"}, at=space_assessment)
+        self.assertEqual(len(self.state["specialist_assessments"]), 1)
 
     def test_assessment_time_and_contribution_are_explicit(self):
         for contribution in ("maybe", "", None):

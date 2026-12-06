@@ -71,12 +71,12 @@ def validate_assessments(state):
             raise UsageError("Unsupported or corrupt specialist assessment; preserve history and update the owner.", {})
         _input({key: record[key] for key in INPUT_FIELDS})
         text(record["at"], "assessment time")
-        supervision.timestamp(record["at"])
+        supervision.stored_timestamp(record["at"])
         if record["id"] in ids:
             raise UsageError("Duplicate specialist assessment identity; restore the append-only owner history.", {})
         ids.add(record["id"])
         dispatch, index = _dispatch(state, record["dispatch"])
-        if supervision.timestamp(record["at"]) < supervision.timestamp(state["assignments"][index]["at"]):
+        if supervision.stored_timestamp(record["at"]) < supervision.stored_timestamp(state["assignments"][index]["at"]):
             raise UsageError("Specialist assessment predates its assignment; restore the original dated evidence.", {})
         if type(record["assignment_index"]) is not int or record["assignment_index"] != index or any(record[key] != dispatch[key] for key in ("task", "role", "agent")):
             raise UsageError("Specialist assessment no longer matches its original dispatch; restore the owned assignment relationship.", {})
@@ -96,7 +96,7 @@ def record_assessment(state, state_path, data, at):
             raise UsageError("Assessment identity already names different input; record a new assessment without rewriting prior evidence.", {})
         return prior
     dispatch, index = _dispatch(state, data["dispatch"])
-    if supervision.timestamp(at) < supervision.timestamp(state["assignments"][index]["at"]):
+    if supervision.timestamp(at) < supervision.stored_timestamp(state["assignments"][index]["at"]):
         raise UsageError("Assessment cannot predate dispatch; use the actual assessment time.", {})
     fleet = supervision.load(state_path)
     member = next((row for row in fleet["members"] if row["id"] == data["dispatch"]), None)

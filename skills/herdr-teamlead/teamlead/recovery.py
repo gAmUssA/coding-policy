@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 
 from .errors import UsageError
 from . import gates
-from .chronology import assignment_after, latest_assignment, timestamp
+from .chronology import assignment_after, latest_assignment, stored_timestamp
 
 
 RECOVERY_SCHEMA_VERSION = 1
@@ -725,10 +725,10 @@ def diagnose(store, assignments, data, at, judge_agent, enrolled_report, supervi
     # After the attempt it explains and assessed before the judge that rules on
     # it. The assessment time is what matters: an investigator dispatched early
     # and assessed after the judge finished is not what the judge read (#408).
-    judge_at = timestamp(assignments[judge[0]].get("at"), "Judge assignment chronology")
+    judge_at = stored_timestamp(assignments[judge[0]].get("at"), "Judge assignment chronology")
     consulted = [row for row in investigations
                  if investigated_after(assignments, row, data["task"], developer[0])
-                 and timestamp(row["at"], "Investigator assessment chronology") < judge_at]
+                 and stored_timestamp(row["at"], "Investigator assessment chronology") < judge_at]
     if not consulted:
         raise UsageError("A diagnosis rules on a prepared causal assessment: record an assessed investigator consultation for task {} after its latest developer attempt, assessed before the judge dispatch you cite.".format(data["task"]), {})
     if supervised:
