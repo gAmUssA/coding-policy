@@ -72,6 +72,19 @@ unset TEST_SUMMARY_TOKEN
 
 die() { echo "fatal: $*" >&2; exit 2; }
 
+# pid_alive <pid>: true while the process exists and is not defunct. `kill -0`
+# also succeeds on an unreaped zombie on Darwin, so liveness reads ps state; a
+# ps failure other than "no such process" counts as alive, never as stopped.
+pid_alive() {
+  local st rc=0
+  st="$(ps -p "$1" -o stat=)" || rc=$?
+  case "$rc" in
+    0) [[ -n "$st" && "$st" != Z* ]] ;;
+    1) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
 cleanup() {
   if [[ -n "${STALL_PID:-}" ]] && ! kill "$STALL_PID" 2>/dev/null; then
     echo "warn: stall server $STALL_PID already gone" >&2
@@ -445,10 +458,10 @@ while True:
   OUT="$(cat "$TMP/r1h.out")"
   local hang_pid=""
   [[ -r "$TMP/hang-ssh.pid" ]] && hang_pid="$(cat "$TMP/hang-ssh.pid")"
-  if (( done1h )) && [[ $rc1h -eq 0 && -n "$hang_pid" ]] && ! kill -0 "$hang_pid" 2>/dev/null \
+  if (( done1h )) && [[ $rc1h -eq 0 && -n "$hang_pid" ]] && ! pid_alive "$hang_pid" \
      && printf '%s' "$OUT" | jq -e '.additionalContext | test("not verified")' >/dev/null 2>&1; then
     pass; else fail "ssh deadline: expected the hung ssh stopped and 'not verified' with exit 0 within ${STALL_GUARD_SEC}s, got done=$done1h rc=$rc1h hang=$hang_pid OUT=$OUT"; fi
-  if [[ -n "$hang_pid" ]] && kill -0 "$hang_pid" 2>/dev/null; then
+  if [[ -n "$hang_pid" ]] && pid_alive "$hang_pid"; then
     kill "$hang_pid" || echo "warn: could not stop the hung ssh $hang_pid" >&2
   fi
 
@@ -474,7 +487,7 @@ while True:
     pass; else fail "nested deadline: expected the fetch capped below the ${CHILD_DEADLINE_SEC}s child deadline and 'not verified' with exit 0, got done=$done1i rc=$rc1i OUT=$OUT"; fi
   hang_pid=""
   [[ -r "$TMP/hang-ssh.pid" ]] && hang_pid="$(cat "$TMP/hang-ssh.pid")"
-  if [[ -n "$hang_pid" ]] && kill -0 "$hang_pid" 2>/dev/null; then
+  if [[ -n "$hang_pid" ]] && pid_alive "$hang_pid"; then
     kill "$hang_pid" || echo "warn: could not stop the hung ssh $hang_pid" >&2
   fi
 

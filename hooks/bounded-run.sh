@@ -21,6 +21,8 @@
 #           running (the `timeout` convention), including a leader that
 #           already exited 0 but left a descendant behind; 125 on a usage
 #           error. A descendant that leaves the group (setsid) is not waited on.
+#           After SIGKILL the runner waits KILL_WAIT_POLLS polls for the group
+#           to vanish; one that still has members then gets a stderr warning.
 set -euo pipefail
 
 #: Seconds between SIGTERM and SIGKILL once the deadline has passed.
@@ -29,6 +31,10 @@ KILL_GRACE_SEC=2
 #: Below KILL_GRACE_SEC, so a runner nested inside another runner reaps its
 #: own group before the outer runner escalates to SIGKILL.
 TRAP_GRACE_SEC=1
+#: Liveness checks after SIGKILL before the runner reports a member still exiting.
+#: Half a second at POLL_SEC, so a trap stop (TRAP_GRACE_SEC + this) still ends
+#: before an outer runner's KILL_GRACE_SEC.
+KILL_WAIT_POLLS=5
 #: Seconds between liveness checks, and how many checks make one second.
 POLL_SEC=0.1
 POLLS_PER_SEC=10
@@ -126,7 +132,7 @@ warn_once() { # <message>
 }
 
 # SIGTERM the group, wait up to <grace> seconds for every member, then SIGKILL
-# whatever is left, and reap the leader.
+# whatever is left, wait briefly for the group to vanish, and reap the leader.
 stop_group() { # <grace-seconds>
   local i
   signal_group TERM
@@ -134,7 +140,18 @@ stop_group() { # <grace-seconds>
     group_alive || break
     sleep "$POLL_SEC"
   done
-  if group_alive; then signal_group KILL; fi
+  if group_alive; then
+    signal_group KILL
+    # SIGKILL is delivered, not instant: a member whose parent already died is
+    # not reaped by `wait`, so the group is polled until it is gone.
+    for (( i = 0; i < KILL_WAIT_POLLS; i++ )); do
+      group_alive || break
+      sleep "$POLL_SEC"
+    done
+    if group_alive && (( ! WARNED )); then
+      printf 'bounded-run: process group %s still had members after SIGKILL — they are exiting; check ps if they persist\n' "$PGID" >&2
+    fi
+  fi
   # The shell's own "Terminated" job report is replaced by the caller's line.
   wait "$PGID" 2>/dev/null || return 0
   return 0

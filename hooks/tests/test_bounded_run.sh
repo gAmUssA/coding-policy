@@ -21,11 +21,14 @@
 #                           not 124. A python3 helper outside the group (same
 #                           session) forks a child that joins the runner's group
 #                           with setpgid and exits; the helper never reaps it.
-#                           (macOS kill -0 already skips zombies; Linux does not.)
+#                           (Liveness reads ps state: kill -0 succeeds on a zombie.)
 #  10. Liveness helper   -> group_alive against a fake `ps` (the process
 #                           boundary) on a live group: a group whose only member
 #                           reads Z is not running, one reading S is, and a
 #                           failing ps counts as running. Platform-independent.
+#  13. Post-KILL wait    -> the runner returns 124 only after the group reads
+#                           empty: a ps wrapper (the process boundary) keeps
+#                           listing the group for a few polls after the KILL.
 #  11. kill -0 refused   -> an exported `kill` function answers every `-0`
 #                           probe EPERM, as macOS does mid-exec: the runner
 #                           still enforces the deadline (124) and stops the
@@ -43,6 +46,19 @@ SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 
 die() { echo "fatal: $*" >&2; exit 2; }
+
+# pid_alive <pid>: true while the process exists and is not defunct. `kill -0`
+# also succeeds on an unreaped zombie on Darwin, so liveness reads ps state; a
+# ps failure other than "no such process" counts as alive, never as stopped.
+pid_alive() {
+  local st rc=0
+  st="$(ps -p "$1" -o stat=)" || rc=$?
+  case "$rc" in
+    0) [[ -n "$st" && "$st" != Z* ]] ;;
+    1) return 1 ;;
+    *) return 0 ;;
+  esac
+}
 cleanup() { [[ -n "${TMP:-}" ]] && ! rm -rf "$TMP" && echo "warn: could not remove $TMP" >&2; return 0; }
 
 FAIL=0; PASS=0
@@ -67,13 +83,13 @@ main() {
   stopped() {
     local pid
     pid="$(cat "$1")" || die "pid not recorded at $1"
-    ! kill -0 "$pid" 2>/dev/null && [[ ! -e "$2" ]]
+    ! pid_alive "$pid" && [[ ! -e "$2" ]]
   }
   # reap <pid-file>: stop a survivor so a failed case cannot leak a process.
   reap() {
     local pid
     pid="$(cat "$1")" || return 0
-    if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" || echo "warn: could not stop $pid" >&2; fi
+    if pid_alive "$pid"; then kill -KILL "$pid" || echo "warn: could not stop $pid" >&2; fi
     return 0
   }
 
@@ -196,6 +212,7 @@ ZOMBIE
       source "$SCRIPT"
       # shellcheck disable=SC2034 # read by the sourced group_alive
       PGID="$mypg"
+      # shellcheck disable=SC2030 # the fake ps is meant to be visible only inside this subshell
       PATH="$fakeps:$PATH"
       if group_alive 2>/dev/null; then echo yes; else echo no; fi
     ) )"
@@ -241,6 +258,37 @@ ZOMBIE
   if [[ $rc -eq 124 ]] && stopped "$TMP/c12.pid" "$TMP/c12.done"; then
     pass; else fail "slow polls: expected 124 and the command stopped before its ${SLOW_SLEEP_SEC}s sleeper finished, got rc=$rc"; fi
   reap "$TMP/c12.pid"
+
+  # 13. After SIGKILL the runner waits for the group to vanish. The runner runs
+  # through its CLI; a ps wrapper (the process boundary) stands in for a member
+  # that is still exiting: once the real group is gone it keeps listing the
+  # leader's group for PHANTOM_POLLS group listings, then drops a marker. The
+  # runner must not return 124 before the marker exists. The command ignores
+  # SIGTERM, so the real group dies only at SIGKILL, after the grace.
+  local PHANTOM_POLLS=3 phantomps real13
+  real13="$(command -v ps)" || die "ps not found on PATH — install procps (Linux) or restore /bin/ps; case 13 wraps it"
+  phantomps="$TMP/phantomps"
+  mkdir -p "$phantomps" || die "could not create $phantomps"
+  cat > "$phantomps/ps" <<FAKE || die "phantom ps write failed"
+#!/bin/sh
+out=\$("$real13" "\$@"); rc=\$?
+printf '%s\n' "\$out"
+case " \$* " in *" -A "*) ;; *) exit \$rc ;; esac
+[ -r "$TMP/c13.pid" ] || exit \$rc
+pid=\$(cat "$TMP/c13.pid")
+if printf '%s\n' "\$out" | awk -v p="\$pid" '\$1 == p && \$2 !~ /^Z/ { f = 1 } END { exit !f }'; then exit \$rc; fi
+n=\$(wc -l < "$TMP/c13.phantom")
+if [ "\$n" -lt $PHANTOM_POLLS ]; then echo x >> "$TMP/c13.phantom"; echo " \$pid S"; else : > "$TMP/c13.gone"; fi
+exit \$rc
+FAKE
+  chmod +x "$phantomps/ps" || die "phantom ps chmod failed"
+  : > "$TMP/c13.phantom" || die "could not create the phantom counter"
+  rc=0
+  # shellcheck disable=SC2016 # expands inside the child shell, not here
+  PATH="$phantomps:$HARNESS_PATH" bash "$SCRIPT" 1 bash -c 'trap "" TERM; echo $$ > "$1"; sleep 60; touch "$2"' _ "$TMP/c13.pid" "$TMP/c13.done" </dev/null 2>/dev/null || rc=$?
+  if [[ $rc -eq 124 && -e "$TMP/c13.gone" ]] && stopped "$TMP/c13.pid" "$TMP/c13.done"; then
+    pass; else fail "post-KILL wait: expected 124 only after the group read empty, got rc=$rc gone=$([[ -e $TMP/c13.gone ]] && echo yes || echo no)"; fi
+  reap "$TMP/c13.pid"
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $FAIL -gt 0 ]]; then echo "FAILED: ${FAIL} failed, ${PASS} passed" >&2; exit 1; fi
