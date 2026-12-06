@@ -104,12 +104,12 @@ main() {
   local ROOT="${1%/}"
   [[ -d "$ROOT" ]] || die "web root '$ROOT' is not a directory — build the site first and pass its output directory"
 
-  local documents=0 file text rel prop tags tag described
+  local documents=0 file text rel prop tags tag described head
   list "$ROOT" -name '*.html'
   while IFS= read -r -d '' file; do
     text="$(flat "$file")"
     # A fragment (partial, include) carries no <html> tag and is not a page.
-    has '<html[[:space:]>]' "$text" || continue
+    has '<html[[:space:]>]|<!doctype[[:space:]]+html' "$text" || continue
     documents=$((documents + 1))
     rel="${file#"$ROOT"/}"
 
@@ -117,7 +117,8 @@ main() {
       || add lang error "$rel" "the <html> tag has no lang attribute — add lang=\"en\" (or the page's language)"
     has "<meta[^>]*[[:space:]]$(attr name viewport)" "$text" \
       || add viewport error "$rel" "no viewport meta tag — add <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-    has '<title[^>]*>[^<]*[^<[:space:]][^<]*</title>' "$text" \
+    head="$(sed -E 's/<[Bb][Oo][Dd][Yy].*//' <<<"$text")" || die "could not read the head of $rel — re-run"
+    has '<title[^>]*>[^<]*[^<[:space:]][^<]*</title>' "$head" \
       || add title error "$rel" "no non-empty <title> — add a page title"
     tags="$(grep -Eio -- '<meta[^>]*>' <<<"$text")" || [[ $? -eq 1 ]] \
       || die "grep failed reading the meta tags of $rel — re-run"

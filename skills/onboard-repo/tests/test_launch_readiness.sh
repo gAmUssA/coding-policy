@@ -10,6 +10,7 @@
 #   5. a fragment with no <html> tag is not a page; a site of only fragments has no verdict (exit 2).
 #   6. a debugger statement in a script fails; console.log only warns.
 #   6b. a debugger in page content (a <pre> sample) passes; one in an inline <script> fails.
+#   6c. an SVG <title> in the body is not the document title; a page with a doctype and no <html> tag is still checked.
 #   7. no argument, a missing root, an empty root: exit 2.
 #   8. minified markup with unquoted attributes passes.
 #   8b. the description check reads one tag: bare content passes, an empty tag beside another tag's content does not.
@@ -91,6 +92,13 @@ main() {
   grep -q 'debugger;' "$TMP/inline/page.html" || must false "inline fixture lacks its debugger text"
   run "$TMP/inline"; inline_ok=0; [[ $RC -eq 1 && "$(ids)" == "debugger" ]] && inline_ok=1
   if [[ $sample_ok -eq 1 && $inline_ok -eq 1 ]]; then pass; else fail "code sample vs inline script: sample=$sample_ok inline=$inline_ok"; fi
+
+  # 6c. title must be the document's; a doctype-only page is a page
+  complete_site "$TMP/svg"; printf '%s\n' '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"></head><body><svg><title>Close</title></svg></body></html>' > "$TMP/svg/index.html" || must false "write svg"
+  run "$TMP/svg"; svg_ok=0; [[ $RC -eq 1 && "$(jq -r '[.findings[]|select(.severity=="error")|.id]|join(",")' <<<"$OUT")" == "title" ]] && svg_ok=1
+  complete_site "$TMP/nohtml"; printf '%s\n' '<!doctype html><head><title>x</title></head><body></body>' > "$TMP/nohtml/extra.html" || must false "write nohtml"
+  run "$TMP/nohtml"; nohtml_ok=0; [[ $RC -eq 1 && "$(jq -r '[.findings[]|select(.severity=="error")|.id]|sort|join(",")' <<<"$OUT")" == "lang,viewport" ]] && nohtml_ok=1
+  if [[ $svg_ok -eq 1 && $nohtml_ok -eq 1 ]]; then pass; else fail "title scope: svg=$svg_ok nohtml=$nohtml_ok"; fi
 
   # 7. no verdict reachable
   run; none_rc=$RC
