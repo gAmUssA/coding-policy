@@ -43,8 +43,8 @@ WEB_TARGETS=(.github/workflows/launch-readiness.yml .github/launch-readiness/che
 
 mkrepo() { git -c init.defaultBranch=main init -q "$1" && git -C "$1" -c user.email=t@t -c user.name=t commit --allow-empty -q -m init; }
 mkmount() { # <dir> <content-tag>
-  local t="$1/skills/onboard-repo/templates" f; mkdir -p "$t" \
-    && for f in "${TEMPLATES[@]}"; do printf '# %s %s\n' "$f" "$2" > "$t/$f"; done
+  local t="$1/skills/onboard-repo/templates" f; mkdir -p "$t" || { echo "fatal: could not create $t — check TMPDIR" >&2; exit 2; }
+  for f in "${TEMPLATES[@]}"; do printf '# %s %s\n' "$f" "$2" > "$t/$f" || { echo "fatal: could not write $t/$f — check TMPDIR" >&2; exit 2; }; done
 }
 run() { # <repo> <mount> [args...]
   local repo="$1" mount="$2"; shift 2
@@ -117,7 +117,8 @@ main() {
      && jq -e '.state == "scaffolded" and (.files | length == 8)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "web: RC=$RC OUT=$OUT"; fi
 
   # 9. --web with the web template missing -> exit 1, nothing written
-  MOUNT_D="$TMP/mount-d"; mkmount "$MOUNT_D" v4; rm "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.sh"
+  MOUNT_D="$TMP/mount-d"; mkmount "$MOUNT_D" v4; rm "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.sh" || { echo "fatal: could not remove the fixture template" >&2; exit 2; }
+  [[ ! -e "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.sh" && -f "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.yml.md" ]] || { echo "fatal: fixture mount is not as built" >&2; exit 2; }
   mkrepo "$TMP/r9"; ERR="$(cd "$TMP/r9" && PLUGIN_MOUNT="$MOUNT_D" bash "$SCRIPT" --web 2>&1 >/dev/null)"; RC=$?
   if [[ $RC -eq 1 ]] && grep -q 'tessl install gamussa/coding-policy' <<<"$ERR" && none_present "$TMP/r9"; then pass; else fail "web missing template: RC=$RC ERR=$ERR"; fi
 

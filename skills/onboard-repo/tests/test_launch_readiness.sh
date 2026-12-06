@@ -9,6 +9,7 @@
 #   4. a tag split across lines is read; an empty <title> is not a title.
 #   5. a fragment with no <html> tag is not a page; a site of only fragments has no verdict (exit 2).
 #   6. a debugger statement in a script fails; console.log only warns.
+#   6b. a debugger in page content (a <pre> sample) passes; one in an inline <script> fails.
 #   7. no argument, a missing root, an empty root: exit 2.
 #   8. minified markup with unquoted attributes passes.
 #   8b. the description check reads one tag: bare content passes, an empty tag beside another tag's content does not.
@@ -38,8 +39,11 @@ PAGE='<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta property="og:title" content="Hello"><meta property="og:description" content="A page">
 </head><body></body></html>'
 
+# A fixture that fails to build would let a negative case pass for the wrong reason.
+must() { "$@" || { echo "fatal: fixture setup failed: $* — check that TMPDIR is writable and has space" >&2; exit 2; }; }
 complete_site() { # <dir>
-  mkdir -p "$1" && printf '%s\n' "$PAGE" > "$1/index.html" && : > "$1/robots.txt" && : > "$1/sitemap.xml" && : > "$1/404.html"
+  must mkdir -p "$1"; printf '%s\n' "$PAGE" > "$1/index.html" || must false "write $1/index.html"
+  must touch "$1/robots.txt" "$1/sitemap.xml" "$1/404.html"
 }
 run() { OUT="$(bash "$SCRIPT" "$@" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"; }
 ids() { jq -r '[.findings[].id] | sort | join(",")' <<<"$OUT"; }
@@ -53,7 +57,7 @@ main() {
   if [[ $RC -eq 0 && "$(jq -c '.summary' <<<"$OUT")" == '{"errors":0,"warnings":0}' && "$(jq '.documents' <<<"$OUT")" == 1 ]]; then pass; else fail "complete site: RC=$RC OUT=$OUT"; fi
 
   # 2. reject: a bare page names every error
-  mkdir -p "$TMP/bare"; printf '<html><head></head><body></body></html>\n' > "$TMP/bare/index.html"; run "$TMP/bare"
+  must mkdir -p "$TMP/bare"; printf '<html><head></head><body></body></html>\n' > "$TMP/bare/index.html"; run "$TMP/bare"
   errs="$(jq -r '[.findings[] | select(.severity == "error") | .id] | sort | join(",")' <<<"$OUT")"
   if [[ $RC -eq 1 && "$errs" == "lang,title,viewport" ]]; then pass; else fail "bare page: RC=$RC errors=$errs"; fi
 
@@ -70,7 +74,7 @@ main() {
   # 5. fragments are not pages
   complete_site "$TMP/frag"; printf '<nav>menu</nav>\n' > "$TMP/frag/nav.html"; run "$TMP/frag"
   frag_ok=0; [[ $RC -eq 0 && "$(jq '.documents' <<<"$OUT")" == 1 ]] && frag_ok=1
-  mkdir -p "$TMP/onlyfrag"; printf '<nav>menu</nav>\n' > "$TMP/onlyfrag/nav.html"; run "$TMP/onlyfrag"
+  must mkdir -p "$TMP/onlyfrag"; printf '<nav>menu</nav>\n' > "$TMP/onlyfrag/nav.html"; run "$TMP/onlyfrag"
   if [[ $frag_ok -eq 1 && $RC -eq 2 && -z "$OUT" ]] && grep -q 'no HTML document' <<<"$ERR"; then pass; else fail "fragments: frag_ok=$frag_ok RC=$RC ERR=$ERR"; fi
 
   # 6. debugger fails, console.log warns
@@ -79,14 +83,23 @@ main() {
   complete_site "$TMP/log"; printf 'console.log("x");\n' > "$TMP/log/app.js"; run "$TMP/log"
   if [[ $dbg_ok -eq 1 && $RC -eq 0 && "$(ids)" == "console_log" ]]; then pass; else fail "debug code: dbg_ok=$dbg_ok RC=$RC ids=$(ids)"; fi
 
+  # 6b. a code sample in page content is not shipped debug code; an inline script is
+  complete_site "$TMP/sample"; printf '%s\n' "${PAGE/<body><\/body>/<body><pre><code>function f(){ debugger; }</code></pre></body>}" > "$TMP/sample/docs.html" || must false "write sample"
+  grep -q 'debugger;' "$TMP/sample/docs.html" || must false "sample fixture lacks its debugger text"
+  run "$TMP/sample"; sample_ok=0; [[ $RC -eq 0 && "$(ids)" == "" ]] && sample_ok=1
+  complete_site "$TMP/inline"; printf '%s\n' "${PAGE/<body><\/body>/<body><script>if (a<b) { debugger; }</script></body>}" > "$TMP/inline/page.html" || must false "write inline"
+  grep -q 'debugger;' "$TMP/inline/page.html" || must false "inline fixture lacks its debugger text"
+  run "$TMP/inline"; inline_ok=0; [[ $RC -eq 1 && "$(ids)" == "debugger" ]] && inline_ok=1
+  if [[ $sample_ok -eq 1 && $inline_ok -eq 1 ]]; then pass; else fail "code sample vs inline script: sample=$sample_ok inline=$inline_ok"; fi
+
   # 7. no verdict reachable
   run; none_rc=$RC
   run "$TMP/does-not-exist"; missing_rc=$RC
-  mkdir -p "$TMP/empty"; run "$TMP/empty"; empty_rc=$RC
+  must mkdir -p "$TMP/empty"; run "$TMP/empty"; empty_rc=$RC
   if [[ $none_rc -eq 2 && $missing_rc -eq 2 && $empty_rc -eq 2 && -z "$OUT" ]]; then pass; else fail "no verdict: none=$none_rc missing=$missing_rc empty=$empty_rc"; fi
 
   # 8. minifier output drops attribute quotes; the tags are still present
-  mkdir -p "$TMP/min"; : > "$TMP/min/robots.txt"; : > "$TMP/min/sitemap.xml"; : > "$TMP/min/404.html"
+  must mkdir -p "$TMP/min"; must touch "$TMP/min/robots.txt" "$TMP/min/sitemap.xml" "$TMP/min/404.html"
   printf '<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Hi</title><meta name=description content="A page"><link rel=canonical href=https://example.test/><link rel=icon href=/i.png><meta property=og:title content=Hi><meta property=og:description content=Hi>\n' > "$TMP/min/index.html"
   run "$TMP/min"
   if [[ $RC -eq 0 && "$(jq -c '.summary' <<<"$OUT")" == '{"errors":0,"warnings":0}' ]]; then pass; else fail "minified: RC=$RC OUT=$OUT"; fi
@@ -104,9 +117,9 @@ main() {
   if [[ "$(id -u)" == "0" ]]; then
     skip "read-failure case: root ignores mode bits"
   else
-    complete_site "$TMP/unreadable-file"; printf 'x\n' > "$TMP/unreadable-file/app.js"; chmod 000 "$TMP/unreadable-file/app.js"
+    complete_site "$TMP/unreadable-file"; printf 'x\n' > "$TMP/unreadable-file/app.js"; must chmod 000 "$TMP/unreadable-file/app.js"
     run "$TMP/unreadable-file"; file_rc=$RC; file_out="$OUT"
-    complete_site "$TMP/unreadable-dir"; mkdir "$TMP/unreadable-dir/sub"; chmod 000 "$TMP/unreadable-dir/sub"
+    complete_site "$TMP/unreadable-dir"; must mkdir "$TMP/unreadable-dir/sub"; must chmod 000 "$TMP/unreadable-dir/sub"
     run "$TMP/unreadable-dir"; dir_rc=$RC; dir_out="$OUT"
     chmod 755 "$TMP/unreadable-dir/sub"; chmod 644 "$TMP/unreadable-file/app.js"
     if [[ $file_rc -eq 2 && -z "$file_out" && $dir_rc -eq 2 && -z "$dir_out" ]]; then pass; else fail "read failure: file=$file_rc dir=$dir_rc"; fi
