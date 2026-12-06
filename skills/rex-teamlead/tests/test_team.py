@@ -2308,6 +2308,27 @@ class StandupAskTest(Fixture):
         self.assertEqual((code, out["workers"][0]["ask"]), (0, "answered"), err)
         self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 2)  # the dropped Enter was pressed again within the short budget
 
+    def test_each_confirmation_wait_gets_only_its_share_of_the_timeout(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        block = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "copilot")[1]["block"]
+        waits = []
+
+        class Recording(Rex):
+            def wait_status(self, session, block, accept, timeout_sec):  # records the budget handed to Rex, then runs the real wait
+                waits.append(timeout_sec)
+                return super().wait_status(session, block, accept, timeout_sec)
+
+        ticks = iter(range(0, 10**8, 100))  # Rex's clock jumps past every wait, so each one expires at once; the lead's own clock stays frozen
+        fake.client = lambda: Recording(binary="rex", runner=fake.runner, events=fake.events, clock=lambda: float(next(ticks)))
+        fake.key_hooks[block] = lambda presses: setattr(self, "offset", self.offset + dt.timedelta(seconds=6))  # each Enter costs 6s of the lead's clock
+        code, out, err = self.cli(fake, "standup", "--task", "t1", "--ask", "--timeout", "10")  # the worker never reacts
+        self.assertEqual((code, out["workers"][0]["ask"]), (0, "unconfirmed"), err)
+        self.assertIn("--timeout budget ran out", out["workers"][0]["error"])
+        self.assertEqual(len([w for w in fake.writes if w[0] == "keys" and w[1] == block]), 2)  # outcome: the 10s budget allows two Enters, never the full four
+        # The paste's Enter already cost 6s, leaving 4s: a quarter of it, then nothing once the retry's Enter spent the rest; never SUBMIT_CONFIRM_SEC's 20.
+        self.assertEqual([round(w, 2) for w in waits], [1.0, 0.0], waits)
+
     def test_the_waits_share_one_budget_instead_of_adding_up(self):
         fake = FakeRex()
         self.spawned(fake, "dev")
