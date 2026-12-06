@@ -148,7 +148,7 @@ stop_group() { # <grace-seconds>
       group_alive || break
       sleep "$POLL_SEC"
     done
-    if group_alive; then
+    if group_alive && (( ! WARNED )); then
       printf 'bounded-run: process group %s still had members after SIGKILL — they are exiting; check ps if they persist\n' "$PGID" >&2
     fi
   fi

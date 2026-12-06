@@ -26,9 +26,9 @@
 #                           boundary) on a live group: a group whose only member
 #                           reads Z is not running, one reading S is, and a
 #                           failing ps counts as running. Platform-independent.
-#  13. Post-KILL wait    -> stop_group does not return after SIGKILL until the
-#                           group reads empty: a fake ps (the process boundary)
-#                           reports a member for several polls after the KILL.
+#  13. Post-KILL wait    -> the runner returns 124 only after the group reads
+#                           empty: a ps wrapper (the process boundary) keeps
+#                           listing the group for a few polls after the KILL.
 #  11. kill -0 refused   -> an exported `kill` function answers every `-0`
 #                           probe EPERM, as macOS does mid-exec: the runner
 #                           still enforces the deadline (124) and stops the
@@ -259,38 +259,36 @@ ZOMBIE
     pass; else fail "slow polls: expected 124 and the command stopped before its ${SLOW_SLEEP_SEC}s sleeper finished, got rc=$rc"; fi
   reap "$TMP/c12.pid"
 
-  # 13. After SIGKILL the runner waits for the group to vanish. A real sleeper
-  # is the group to signal; a fake ps reports a member for FAKE_ALIVE_POLLS
-  # calls, then none, and counts its calls. Returning early shows as fewer calls.
-  local FAKE_ALIVE_POLLS=4 killps calls
-  killps="$TMP/killps"
-  mkdir -p "$killps" || die "could not create $killps"
-  : > "$TMP/c13.calls" || die "could not create the call counter"
-  # shellcheck disable=SC2016 # expands inside the fake ps, not here
-  printf '#!/bin/sh
-echo x >> "%s"
-n=$(wc -l < "%s")
-if [ "$n" -le %s ]; then echo " $FAKE_PGID S"; fi
-exit 0
-' "$TMP/c13.calls" "$TMP/c13.calls" "$FAKE_ALIVE_POLLS" > "$killps/ps" || die "kill ps write failed"
-  chmod +x "$killps/ps" || die "kill ps chmod failed"
+  # 13. After SIGKILL the runner waits for the group to vanish. The runner runs
+  # through its CLI; a ps wrapper (the process boundary) stands in for a member
+  # that is still exiting: once the real group is gone it keeps listing the
+  # leader's group for PHANTOM_POLLS group listings, then drops a marker. The
+  # runner must not return 124 before the marker exists. The command ignores
+  # SIGTERM, so the real group dies only at SIGKILL, after the grace.
+  local PHANTOM_POLLS=3 phantomps real13
+  real13="$(command -v ps)" || die "ps not found on PATH — install procps (Linux) or restore /bin/ps; case 13 wraps it"
+  phantomps="$TMP/phantomps"
+  mkdir -p "$phantomps" || die "could not create $phantomps"
+  cat > "$phantomps/ps" <<FAKE || die "phantom ps write failed"
+#!/bin/sh
+out=\$("$real13" "\$@"); rc=\$?
+printf '%s\n' "\$out"
+case " \$* " in *" -A "*) ;; *) exit \$rc ;; esac
+[ -r "$TMP/c13.pid" ] || exit \$rc
+pid=\$(cat "$TMP/c13.pid")
+if printf '%s\n' "\$out" | awk -v p="\$pid" '\$1 == p && \$2 !~ /^Z/ { f = 1 } END { exit !f }'; then exit \$rc; fi
+n=\$(wc -l < "$TMP/c13.phantom")
+if [ "\$n" -lt $PHANTOM_POLLS ]; then echo x >> "$TMP/c13.phantom"; echo " \$pid S"; else : > "$TMP/c13.gone"; fi
+exit \$rc
+FAKE
+  chmod +x "$phantomps/ps" || die "phantom ps chmod failed"
+  : > "$TMP/c13.phantom" || die "could not create the phantom counter"
   rc=0
-  (
-    set +e
-    # shellcheck source=/dev/null # the runner under test
-    source "$SCRIPT"
-    set -m
-    sleep 60 &
-    PGID=$!
-    set +m
-    FAKE_PGID="$PGID"; export FAKE_PGID
-    # shellcheck disable=SC2031 # the fake ps is meant to be visible only inside this subshell
-    PATH="$killps:$PATH"
-    stop_group 0
-  ) 2>/dev/null || rc=$?
-  calls="$(wc -l < "$TMP/c13.calls")" || die "could not read the call counter"
-  if [[ $rc -eq 0 && ${calls//[[:space:]]/} -gt $FAKE_ALIVE_POLLS ]]; then
-    pass; else fail "post-KILL wait: expected stop_group to poll past the ${FAKE_ALIVE_POLLS} alive reads, got rc=$rc calls=${calls//[[:space:]]/}"; fi
+  # shellcheck disable=SC2016 # expands inside the child shell, not here
+  PATH="$phantomps:$HARNESS_PATH" bash "$SCRIPT" 1 bash -c 'trap "" TERM; echo $$ > "$1"; sleep 60; touch "$2"' _ "$TMP/c13.pid" "$TMP/c13.done" </dev/null 2>/dev/null || rc=$?
+  if [[ $rc -eq 124 && -e "$TMP/c13.gone" ]] && stopped "$TMP/c13.pid" "$TMP/c13.done"; then
+    pass; else fail "post-KILL wait: expected 124 only after the group read empty, got rc=$rc gone=$([[ -e $TMP/c13.gone ]] && echo yes || echo no)"; fi
+  reap "$TMP/c13.pid"
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $FAIL -gt 0 ]]; then echo "FAILED: ${FAIL} failed, ${PASS} passed" >&2; exit 1; fi
