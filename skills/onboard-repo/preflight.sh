@@ -11,7 +11,9 @@
 # the check becomes "no uncommitted edits on a target the upgrade would
 # clobber".
 #
-# Usage: preflight.sh [--override]
+# Usage: preflight.sh [--override] [--web]
+#   --web   also require the launch-readiness templates and check their targets,
+#           as `scaffold.sh --web` will write them.
 # Env:   CODEX_AUTH_FILE   path of the Codex credential (default ~/.codex/auth.json;
 #                          tests point it at a fixture)
 #        PLUGIN_MOUNT      installed plugin root (default
@@ -27,10 +29,12 @@
 set -euo pipefail
 
 OVERRIDE_MODE=0
+WEB_MODE=0
 for arg in "$@"; do
   case "$arg" in
     --override) OVERRIDE_MODE=1 ;;
-    *) echo "error: unknown argument '$arg' (only --override is recognized)" >&2; exit 2 ;;
+    --web) WEB_MODE=1 ;;
+    *) echo "error: unknown argument '$arg' (only --override and --web are recognized)" >&2; exit 2 ;;
   esac
 done
 OVERRIDE_JSON="false"; (( OVERRIDE_MODE == 1 )) && OVERRIDE_JSON="true"
@@ -51,6 +55,11 @@ TARGETS=(
   ".github/codex-review/mask-secrets.sh"
   ".github/codex-review/assert-no-secret-leak.sh"
 )
+TEMPLATES=(review-codex.yml.md prompt.md schema.json post-review.sh mask-secrets.sh assert-no-secret-leak.sh)
+if (( WEB_MODE == 1 )); then
+  TARGETS+=(".github/workflows/launch-readiness.yml" ".github/launch-readiness/check.sh")
+  TEMPLATES+=(launch-readiness.yml.md launch-readiness.sh)
+fi
 
 declare -a failures=() warnings=()
 push_failure() { failures+=("$(jq -nc --arg c "$1" --arg r "$2" '{check: $c, reason: $r}')"); }
@@ -103,12 +112,7 @@ check_codex_auth() {
 
 check_templates_present() {
   local t missing=()
-  for t in "${PLUGIN_MOUNT}/skills/onboard-repo/templates/review-codex.yml.md" \
-           "${PLUGIN_MOUNT}/skills/onboard-repo/templates/prompt.md" \
-           "${PLUGIN_MOUNT}/skills/onboard-repo/templates/schema.json" \
-           "${PLUGIN_MOUNT}/skills/onboard-repo/templates/post-review.sh" \
-           "${PLUGIN_MOUNT}/skills/onboard-repo/templates/mask-secrets.sh" \
-           "${PLUGIN_MOUNT}/skills/onboard-repo/templates/assert-no-secret-leak.sh"; do
+  for t in "${TEMPLATES[@]/#/${PLUGIN_MOUNT}/skills/onboard-repo/templates/}"; do
     [[ -f "$t" ]] || missing+=("$t")
   done
   (( ${#missing[@]} == 0 )) \

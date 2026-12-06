@@ -11,6 +11,7 @@
 #   6. a debugger statement in a script fails; console.log only warns.
 #   7. no argument, a missing root, an empty root: exit 2.
 #   8. minified markup with unquoted attributes passes.
+#   8b. the description check reads one tag: bare content passes, an empty tag beside another tag's content does not.
 #   9. an unreadable file or directory ends the run with exit 2, never a pass.
 #
 # Run: bash skills/onboard-repo/tests/test_launch_readiness.sh
@@ -24,8 +25,9 @@ SCRIPT="${SKILL_DIR}/templates/launch-readiness.sh"
 [[ -f "$SCRIPT" ]] || { echo "fatal: launch-readiness.sh not found at $SCRIPT — run this suite from a checkout of the plugin" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "fatal: jq required — install with 'brew install jq' (macOS) or 'apt install jq' (Debian/Ubuntu)" >&2; exit 2; }
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIP=0
 pass() { PASS=$((PASS+1)); }
+skip() { SKIP=$((SKIP+1)); echo "  - skipped: $1" >&2; }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 cleanup() { [[ -n "${TMP:-}" ]] && { ! rm -rf "$TMP" && echo "warn: could not remove $TMP" >&2; }; return 0; }
 
@@ -89,9 +91,18 @@ main() {
   run "$TMP/min"
   if [[ $RC -eq 0 && "$(jq -c '.summary' <<<"$OUT")" == '{"errors":0,"warnings":0}' ]]; then pass; else fail "minified: RC=$RC OUT=$OUT"; fi
 
+  # 8b. description: bare content is a description; an empty description tag is not rescued by the next tag's content
+  complete_site "$TMP/desc-bare"
+  printf '<html lang=en><meta name=viewport content=x><title>T</title><meta name=description content=Welcome><link rel=canonical href=/><link rel=icon href=/i><meta property=og:title content=T><meta property=og:description content=T>\n' > "$TMP/desc-bare/index.html"
+  run "$TMP/desc-bare"; bare_ok=0; [[ $RC -eq 0 && "$(ids)" == "" ]] && bare_ok=1
+  complete_site "$TMP/desc-empty"
+  printf '<html lang=en><meta name=viewport content=x><title>T</title><meta name=description><meta property=og:title content=T><link rel=canonical href=/><link rel=icon href=/i><meta property=og:description content=T>\n' > "$TMP/desc-empty/index.html"
+  run "$TMP/desc-empty"; empty_ok=0; [[ $RC -eq 0 && "$(ids)" == "description" ]] && empty_ok=1
+  if [[ $bare_ok -eq 1 && $empty_ok -eq 1 ]]; then pass; else fail "description: bare=$bare_ok empty=$empty_ok ids=$(ids)"; fi
+
   # 9. a read failure is no verdict (root ignores mode bits, so skip there)
   if [[ "$(id -u)" == "0" ]]; then
-    pass
+    skip "read-failure case: root ignores mode bits"
   else
     complete_site "$TMP/unreadable-file"; printf 'x\n' > "$TMP/unreadable-file/app.js"; chmod 000 "$TMP/unreadable-file/app.js"
     run "$TMP/unreadable-file"; file_rc=$RC; file_out="$OUT"
@@ -103,7 +114,7 @@ main() {
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi
-  echo "PASSED: all ${PASS} checks"
+  echo "PASSED: all ${PASS} checks (${SKIP} skipped)"
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
 }
 

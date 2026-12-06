@@ -73,7 +73,7 @@ main() {
   local ROOT="${1%/}"
   [[ -d "$ROOT" ]] || die "web root '$ROOT' is not a directory — build the site first and pass its output directory"
 
-  local documents=0 file text rel prop tags
+  local documents=0 file text rel prop tags tag described
   list "$ROOT" -name '*.html'
   while IFS= read -r -d '' file; do
     text="$(flat "$file")"
@@ -88,10 +88,15 @@ main() {
       || add viewport error "$rel" "no viewport meta tag — add <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
     has '<title[^>]*>[^<]*[^<[:space:]][^<]*</title>' "$text" \
       || add title error "$rel" "no non-empty <title> — add a page title"
-    tags="$(grep -Eio -- "<meta[^>]*[[:space:]]$(attr name description)[^>]*>" <<<"$text")" || [[ $? -eq 1 ]] \
-      || die "grep failed reading the description tag of $rel — re-run"
-    has "content=[\"'][^\"']*[^\"'[:space:]]" "$tags" \
-      || add description warning "$rel" "no meta description with content"
+    tags="$(grep -Eio -- '<meta[^>]*>' <<<"$text")" || [[ $? -eq 1 ]] \
+      || die "grep failed reading the meta tags of $rel — re-run"
+    described=0
+    while IFS= read -r tag; do
+      [[ -n "$tag" ]] || continue
+      has "[[:space:]]$(attr name description)" "$tag" || continue
+      if has "[[:space:]]content=(\"[^\"]*[^\"[:space:]]|'[^']*[^'[:space:]]|[^\"'[:space:]>])" "$tag"; then described=1; fi
+    done <<<"$tags"
+    (( described == 1 )) || add description warning "$rel" "no meta description with content"
     has "<link[^>]*[[:space:]]$(attr rel canonical)" "$text" \
       || add canonical warning "$rel" "no canonical link"
     for prop in og:title og:description; do

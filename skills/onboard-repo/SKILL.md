@@ -30,6 +30,8 @@ bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/preflight.sh      
 bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/preflight.sh --override # upgrade
 ```
 
+A web repo adds `--web` to every preflight and scaffold call.
+
 Checks git worktree, `origin`, GitHub CLI auth, the Codex ChatGPT credential at `~/.codex/auth.json`, the installed templates, and target-file state. Returns `{"ok": bool, "override": bool, "failures": [...], "warnings": [...]}`.
 
 - **Exit 0** — proceed to Step 2.
