@@ -1773,6 +1773,81 @@ class AdvisoryRoleTest(Fixture):
             self.assertEqual((code, out.get("verdict")), (0, verdict), (role, err))
 
 
+class SuggestTest(Fixture):
+    """`suggest`: which installed agent kind takes a role, trusting none and never the developer's kind for a read-only role."""
+
+    ALL = ("agy", "claude", "codex", "copilot", "grok", "pi")
+
+    def suggest(self, fake, role, *extra, installed=ALL, task="t1"):
+        out, err = io.StringIO(), io.StringIO()
+        code = teammod.main(["suggest", "--task", task, "--role", role, *extra], rex=fake.client(), stdout=out, stderr=err, env=self.env,
+                            now=self.clock, which=lambda kind: "/bin/" + kind if kind in installed else None)
+        lines = [line for line in err.getvalue().splitlines() if line.strip().startswith("{")]
+        return code, (json.loads(out.getvalue()) if out.getvalue() else {}), (json.loads(lines[-1]) if lines else {})
+
+    def test_a_read_only_role_never_gets_the_developers_kind_or_pi(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        code, out, err = self.suggest(fake, "review")
+        picked = {c["agent"] for c in out["candidates"]}
+        self.assertEqual((code, out["pick"] in picked), (0, True), err)
+        self.assertNotIn("claude", picked)
+        self.assertNotIn("pi", picked)
+        reasons = {e["agent"]: e["reason"] for e in out["excluded"]}
+        self.assertEqual(reasons["claude"], "the developer's kind")
+        self.assertIn("--model", reasons["pi"])
+
+    def test_the_least_used_kind_comes_first_and_seats_are_counted_per_round(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        ref = git_out("rev-parse", "HEAD", cwd=self.repo)
+        for role in ("review", "test"):
+            self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", role, "--agent", "codex", "--ref", ref, "--read-only")[0], 0, role)
+        out = self.suggest(fake, "judge")[1]
+        seats = {c["agent"]: c["seats"] for c in out["candidates"]}
+        self.assertEqual(seats["codex"], 2)
+        self.assertNotEqual(out["pick"], "codex")
+        self.assertEqual([c["seats"] for c in out["candidates"]], sorted(c["seats"] for c in out["candidates"]))
+
+    def test_uninstalled_and_avoided_kinds_are_excluded_with_a_reason(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        code, out, _ = self.suggest(fake, "review", "--avoid", "codex", installed=("claude", "codex", "grok"))
+        self.assertEqual((code, out["pick"]), (0, "grok"))
+        reasons = {e["agent"]: e["reason"] for e in out["excluded"]}
+        self.assertEqual((reasons["codex"], reasons["copilot"]), ("avoided by the lead", "not installed on PATH"))
+
+    def test_no_eligible_agent_is_an_error_that_names_every_reason(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        code, _, err = self.suggest(fake, "review", installed=("claude",))
+        self.assertEqual((code, err["error"]["code"]), (1, "no_agent"))
+        self.assertIn("the developer's kind", err["error"]["message"])
+
+    def test_the_developer_role_admits_every_installed_kind_but_pi(self):
+        fake = FakeRex()
+        self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+        out = self.suggest(fake, "dev")[1]
+        self.assertEqual(sorted(c["agent"] for c in out["candidates"]), ["agy", "claude", "codex", "copilot", "grok"])
+
+    def test_equal_use_rotates_with_the_task_and_role_and_is_repeatable(self):
+        picks = set()
+        for task in ("t1", "t2", "t3", "t4", "t5", "t6"):
+            self.setUp()
+            fake = FakeRex()
+            self.assertEqual(self.cli(fake, "up", "--task", task, "--repo", str(self.repo))[0], 0)
+            first = self.suggest(fake, "review", task=task)[1]["pick"]
+            self.assertEqual(self.suggest(fake, "review", task=task)[1]["pick"], first)
+            picks.add(first)
+        self.assertGreater(len(picks), 2, picks)
+
+    def test_a_bad_avoid_is_a_usage_error(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        code, _, err = self.suggest(fake, "review", "--avoid", "gpt")
+        self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
+
+
 class LedgerTest(Fixture):
     """The round's evidence, recorded as each command reaches its answer."""
 

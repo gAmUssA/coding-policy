@@ -44,6 +44,7 @@ skills/rex-teamlead/state-schema.md
 | `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
+| `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>` | `pick`, `candidates[]` (`agent`, `seats`, least used first), `excluded[]` (`agent`, `reason`) | None; ranks the installed agent kinds the role admits by seats already held in this round, rotating equal ones with the task and role; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, exit 2 for an unknown `--avoid` |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept`, `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
 
@@ -76,8 +77,17 @@ explicit request for a team round. Without all three, do the task directly
 and finish here. An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 
-Pick a short task id (`[a-z][a-z0-9-]{0,30}`) and the agents: the reviewer is
-a different agent kind from the developer. Pick the repository's own check
+Pick a short task id (`[a-z][a-z0-9-]{0,30}`). Trust no agent kind: the checks
+and balances come from different agents, models and efforts holding each role.
+
+- Take every agent from `suggest --task <task> --role <role>`, run before each `spawn` once Step 2 has opened the task; its `pick` is the `--agent` of the developer and each `<other-kind>` below
+- Deviate from the `pick` only for a stated reason: the operator names an agent, or one is out of quota or broken, which the next `suggest` skips with `--avoid <agent>`
+- Developer, reviewer, tester, judge, designer and architect are different kinds wherever the installed kinds allow; one kind never holds two adjacent checks of the same candidate
+- Vary the model and the effort too: a reviewer or tester runs at an effort at or above the developer's, and a judge or architect on the strongest model on offer at its floor or higher
+- Name the model: an omitted `--model` is the agent's own default, which may be the same family as the developer's
+- The lead's own agent kind earns no preference
+
+Pick the repository's own check
 entry points: the test, lint and diagnostics commands its CI runs, as its CI
 workflow, `CLAUDE.md` or `AGENTS.md` names them.
 
