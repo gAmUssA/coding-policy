@@ -10,7 +10,7 @@ accepted
 
 ## Context
 
-ADR 0043 made `suggest` rank kinds by the live seats held, leaving the queried role's own worker out of the count. Wiring `suggest` before every `spawn` step exposed two gaps. A seated role's rerun reported its own kind as unused. Counting that seat instead moved the rerun's pick to another kind, and `spawn` reconnects only to the held kind and refuses another with `role_taken`, so the repeated step after `not_ready` failed. Options: drop the own seat from the count; have the step reuse the held agent without `suggest`; make `suggest` itself return the held kind for a seated role.
+ADR 0043 made `suggest` rank kinds by the live seats held, leaving the queried role's own worker out of the count. Wiring `suggest` before every `spawn` step exposed two gaps. A seated role's rerun reported its own kind as unused. Counting that seat instead moved the rerun's pick to another kind, and `spawn` reconnects only to the held kind and refuses another with `role_taken`, so the repeated step after `not_ready` failed. PR #155 first recorded the own-seat clause by editing ADR 0043 in place; this record replaces that edit, and ADR 0043 is back to its original text with only its status changed. Options: drop the own seat from the count; have the step reuse the held agent without `suggest`; make `suggest` itself return the held kind for a seated role.
 
 ## Decision
 
