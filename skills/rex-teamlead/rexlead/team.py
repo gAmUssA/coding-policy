@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `standup`, `retro`, `retros`, `status`, `down` (see `--help`).
+          `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `standup`, `retro`, `retros`, `suggest`, `status`, `down` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -741,7 +741,8 @@ def serialized(method):
 
 
 class Team:
-    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh", lead_session=None, warn=None):
+    def __init__(self, rex, store, worktrees, now=utcnow, nonce=lambda: secrets.token_hex(8), gh_bin="gh", lead_session=None, warn=None, which=shutil.which):
+        self.which = which
         self.warn = warn or (lambda message: print(message, file=sys.stderr))
         self.gh_bin = gh_bin
         self.lead_session = lead_session or None
@@ -1855,6 +1856,41 @@ class Team:
         return {"task": task, "base": record["base"], "entries": record["ledger"],
                 "diagnoses": [{"judge": d["judge"], "remedy": d["remedy"], "bound": d.get("bound"), "candidate": d["candidate"], "report": d["report"]} for d in record["diagnoses"]]}
 
+    def suggest(self, task, role, avoid=(), writer=False):
+        """Which agent kind should take `role`: the installed kinds the role admits, the least used among the seats now held first.
+
+        Trusts no kind: the developer's kind never reviews, and equally used kinds rotate with the task and role.
+        Only live seats count: `down --role` forgets a worker, so a closed reviewer's kind is free again."""
+        check_name(role, "role")
+        for kind in avoid:
+            if kind not in AGENTS:
+                raise UsageError("--avoid must be one of " + ", ".join(sorted(AGENTS)))
+        record = self.store.load(task)
+        read_only = not (writer or role == "dev")
+        writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
+        seats = {kind: sum(1 for name, w in record["workers"].items() if w["agent"] == kind and name != role) for kind in AGENTS}
+        eligible, excluded = [], []
+        for kind in sorted(AGENTS):
+            if kind in avoid:
+                reason = "avoided by the lead"
+            elif kind in MODEL_REQUIRED_AGENTS:
+                reason = "seated only on request: it needs `--model <provider>/<id>`"
+            elif read_only and kind not in READ_ONLY_AGENTS:
+                reason = "seats a developer only"
+            elif read_only and kind in writers:
+                reason = "the developer's kind"
+            elif self.which(kind) is None:
+                reason = "not installed on PATH"
+            else:
+                eligible.append(kind)
+                continue
+            excluded.append({"agent": kind, "reason": reason})
+        if not eligible:
+            raise TeamError("no_agent", "no agent can take {}: {} — install another agent, or drop an `--avoid`".format(role, "; ".join("{} {}".format(e["agent"], e["reason"]) for e in excluded)))
+        start = int(hashlib.sha256("{}:{}".format(task, role).encode()).hexdigest(), 16) % len(eligible)
+        ranked = sorted(eligible, key=lambda kind: (seats[kind], (eligible.index(kind) - start) % len(eligible)))
+        return {"task": task, "role": role, "pick": ranked[0], "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked], "excluded": excluded}
+
     def status(self, task):
         record = self.store.load(task)
         out = {}
@@ -2032,6 +2068,11 @@ def parser():
     pk.add_argument("--candidate", required=True)
     au = sub.add_parser("authority")
     au.add_argument("--task", required=True)
+    sg = sub.add_parser("suggest")
+    sg.add_argument("--task", required=True)
+    sg.add_argument("--role", required=True)
+    sg.add_argument("--avoid", action="append", default=[])
+    sg.add_argument("--writer", action="store_true")
     st = sub.add_parser("status")
     st.add_argument("--task", required=True)
     dn = sub.add_parser("down")
@@ -2044,7 +2085,7 @@ def envelope(stream, code, message):
     stream.write(json.dumps({"error": {"code": code, "message": message}}) + "\n")
 
 
-def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, nonce=None):
+def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, nonce=None, which=shutil.which):
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     env = os.environ if env is None else env
@@ -2068,7 +2109,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
         print(message, file=stderr)
 
     team = Team(rex or Rex(binary=args.rex), Store(home), str(Path(env.get("HOME") or Path.home()) / ".worktrees"), now=now,
-                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), warn=warn, **({"nonce": nonce} if nonce else {}))
+                gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), warn=warn, which=which, **({"nonce": nonce} if nonce else {}))
     try:
         if args.command == "up":
             result = team.up(args.task, args.repo)
@@ -2080,6 +2121,8 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
             result = team.wait(args.task, args.role, args.timeout)
         elif args.command == "status":
             result = team.status(args.task)
+        elif args.command == "suggest":
+            result = team.suggest(args.task, args.role, args.avoid, args.writer)
         elif args.command == "candidate":
             result = team.candidate(args.task, args.role, args.sha)
         elif args.command == "check":
