@@ -1674,6 +1674,80 @@ class DiagnoseTest(Fixture):
         self.assertEqual((code, err["error"]["code"]), (1, "not_independent"))
 
 
+class AdvisoryRoleTest(Fixture):
+    """The designer and the architect: read-only advisers, the architect on a named model at or above the effort floor."""
+
+    def base(self, fake):
+        self.spawned(fake)
+        return self.state()["base"]
+
+    def spawn(self, fake, role, *argv):
+        return self.cli(fake, "spawn", "--task", "t1", "--role", role, "--agent", "codex", *argv)
+
+    def test_a_designer_and_an_architect_must_be_read_only(self):
+        fake = FakeRex()
+        self.base(fake)
+        for role in ("design", "design-2", "architect", "architect-2"):
+            code, _, err = self.spawn(fake, role, "--model", "gpt-x", "--effort", "high")
+            self.assertEqual((code, err["error"]["code"]), (2, "usage_error"), role)
+        self.assertEqual([w for w in self.state()["workers"] if w != "dev"], [])
+
+    def test_a_designer_starts_at_the_base_before_any_code_exists(self):
+        fake = FakeRex()
+        base = self.base(fake)
+        code, out, err = self.spawn(fake, "design", "--ref", base, "--read-only")
+        self.assertEqual((code, out["launch"]), (0, ["codex", "--dangerously-bypass-approvals-and-sandbox"]), err)
+        self.assertIsNone(out["branch"])
+
+    def test_an_architect_without_a_model_or_below_the_floor_is_refused_before_anything_starts(self):
+        fake = FakeRex()
+        base = self.base(fake)
+        for extra in ((), ("--effort", "high"), ("--model", "gpt-x"), ("--model", "gpt-x", "--effort", "medium"), ("--model", "gpt-x", "--effort", "turbo")):
+            code, _, err = self.spawn(fake, "architect", "--ref", base, "--read-only", *extra)
+            self.assertEqual((code, err["error"]["code"]), (2, "usage_error"), extra)
+        self.assertEqual([w for w in self.state()["workers"] if w != "dev"], [])
+
+    def test_an_architect_on_a_named_model_at_the_floor_starts_and_the_launch_argv_proves_the_pair(self):
+        for effort in ("high", "xhigh"):
+            self.setUp()
+            fake = FakeRex()
+            base = self.base(fake)
+            code, out, err = self.spawn(fake, "architect-2", "--ref", base, "--read-only", "--model", "gpt-x", "--effort", effort)
+            self.assertEqual((code, out["launch"]), (0, ["codex", "-m", "gpt-x", "-c", "model_reasoning_effort=" + effort, "--dangerously-bypass-approvals-and-sandbox"]), err)
+
+    def test_a_reconnecting_architect_spawn_returns_the_held_worker_and_refuses_another_tier(self):
+        fake = FakeRex()
+        base = self.base(fake)
+        argv = ("architect", "--ref", base, "--read-only", "--model", "gpt-x", "--effort", "high")
+        first = self.spawn(fake, *argv)[1]
+        again = self.spawn(fake, *argv)[1]
+        self.assertEqual((again["reused"], again["block"], again["launch"]), (True, first["block"], first["launch"]))
+        code, _, err = self.spawn(fake, "architect", "--ref", base, "--read-only", "--model", "gpt-x", "--effort", "xhigh")
+        self.assertEqual((code, err["error"]["code"]), (1, "tier_mismatch"))
+
+    def test_no_other_role_takes_the_architect_floor(self):
+        fake = FakeRex()
+        base = self.base(fake)
+        self.assertEqual(self.spawn(fake, "architecture-notes", "--ref", base, "--read-only")[0], 0)
+        self.assertEqual(self.spawn(fake, "designer", "--ref", base, "--read-only")[0], 0)
+
+    def test_a_post_dev_architect_review_gates_through_the_same_verdict_as_the_reviewer(self):
+        fake = FakeRex()
+        dev = self.spawned(fake)
+        (Path(dev["worktree"]) / "lib.py").write_text("x = 2\n")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "change", cwd=dev["worktree"])
+        tip = git_out("rev-parse", "HEAD", cwd=dev["worktree"])
+        for role, body, verdict in (("architect-2", "reviewed: {sha}\nverdict: changes-requested\n", "changes-requested"), ("design-2", "reviewed: {sha}\nverdict: approve\n", "approve")):
+            extra = ("--model", "gpt-x", "--effort", "high") if role.startswith("architect") else ()
+            block = self.spawn(fake, role, "--ref", tip, "--read-only", *extra)[1]["block"]
+            sent = self.cli(fake, "assign", "--task", "t1", "--role", role, "--brief", str(self.brief))[1]
+            Path(sent["report"]).write_text("task-nonce: {}\n\n{}".format(sent["nonce"], body.format(sha=tip)))
+            fake.queued = [event(block, status("done"))]
+            self.cli(fake, "wait", "--task", "t1", "--role", role, "--timeout", "5")
+            code, out, err = self.cli(fake, "verdict", "--task", "t1", "--role", role, "--candidate", tip)
+            self.assertEqual((code, out.get("verdict")), (0, verdict), (role, err))
+
+
 class LedgerTest(Fixture):
     """The round's evidence, recorded as each command reaches its answer."""
 
