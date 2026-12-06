@@ -18,18 +18,18 @@ never reused for a later candidate: its checkout stays at the commit it started 
 
 ## Sequence
 
-1. `<cmd> suggest --task <task> --role <investigator>`; `no_agent` means no installed kind can take the role: install one, or drop an `--avoid`
+1. `<cmd> suggest --task <task> --role <investigator>`; `no_agent` means no installed kind can take the role: report the missing kinds and their install commands to the operator and install nothing, or drop an `--avoid`
 2. `<cmd> spawn --task <task> --role <investigator> --agent <pick> --ref <candidate> --read-only`
 3. Fill `skills/rex-teamlead/templates/brief-specialist.md` with the question "why is this loop not converging, and what must change", then `<cmd> assign --task <task> --role <investigator> --brief <file>`
-4. `<cmd> wait --task <task> --role <investigator>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 8 routes the developer's
-5. `<cmd> suggest --task <task> --role <judge>`, then `<cmd> spawn --task <task> --role <judge> --agent <pick> --ref <candidate> --read-only --effort <level>`, where `<level>` is at or above `JUDGE_EFFORT_FLOOR` on the agent's `EFFORT_LEVELS` scale (both in `skills/rex-teamlead/rexlead/team.py`); the spawn refuses a judge below it, and `launch` in its answer is the argv the agent started with
+4. `<cmd> wait --task <task> --role <investigator>`; on `delivered: true`, read its report in full, otherwise route the result as `skills/rex-teamlead/SKILL.md` Step 8 routes the developer's
+5. `<cmd> suggest --task <task> --role <judge>`, then `<cmd> spawn --task <task> --role <judge> --agent <pick> --ref <candidate> --read-only --model <id> --effort <level>`, where `<id>` names the strongest model on offer, where `<level>` is at or above `JUDGE_EFFORT_FLOOR` on the agent's `EFFORT_LEVELS` scale (both in `skills/rex-teamlead/rexlead/team.py`); the spawn refuses a judge below it, and `launch` in its answer is the argv the agent started with
 6. Fill `skills/rex-teamlead/templates/brief-judge.md` with the task, the candidate, the investigator report path, the open findings and the `diagnoses` from `status`; then `<cmd> assign --task <task> --role <judge> --brief <file>`
-7. `<cmd> wait --task <task> --role <judge>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 8 routes the developer's
-7. `<cmd> diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>`; a repeated call returns the recorded ruling with `replayed: true`
+7. `<cmd> wait --task <task> --role <judge>`; on `delivered: true`, read its report in full, otherwise route the result as skills/rex-teamlead/SKILL.md Step 8 routes the developer's
+8. `<cmd> diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>`; a repeated call returns the recorded ruling with `replayed: true`
 
 ## After a Remedy
 
-Fill `skills/rex-teamlead/templates/brief-remedy.md` with the task, the developer's branch and worktree, the open findings, the judge report path, the `remedy`, the `bound` and, for `restructure`, the structural change from the judge's numbered reasons. Send it through SKILL.md Step 7 with `--fix`. After the new candidate passes Step 9 through Step 20 and `assign --fix` answers `fix_exhausted` again, run this sequence again with the pair `status` then names in `next_diagnosis`, never the pair just used: its checkouts stay at the earlier candidate.
+Fill `skills/rex-teamlead/templates/brief-remedy.md` with the task, the developer's branch and worktree, the open findings, the judge report path, the `remedy`, the `bound` and, for `restructure`, the structural change from the judge's numbered reasons. Send it through skills/rex-teamlead/SKILL.md Step 7 with `--fix`. After the new candidate passes Step 9 through Step 20 and `assign --fix` answers `fix_exhausted` again, run this sequence again with the pair `status` then names in `next_diagnosis`, never the pair just used: its checkouts stay at the earlier candidate.
 
 ## Errors
 
@@ -41,7 +41,7 @@ Fill `skills/rex-teamlead/templates/brief-remedy.md` with the task, the develope
 - `replay_mismatch` — the ruling is already recorded: run `diagnose` again with the candidate and the investigator role the earlier call used; it re-verifies the judge report before it answers
 - `assessment_stale` — assign `<investigator>` a fresh assessment through `assign` and `wait`, read it, send `<judge>` a correction brief citing it through `assign` and `wait`, then `diagnose`
 - `not_dispatched` — assign each role the error names through `assign` and `wait`, then `diagnose`
-- `not_exhausted` — send the developer its next fix round through SKILL.md Step 7 with `--fix`
+- `not_exhausted` — send the developer its next fix round through skills/rex-teamlead/SKILL.md Step 7 with `--fix`
 - `diagnosis_unverified` or `fix_overrun` — a recorded ruling or the fix count is inconsistent: tell the operator and stop
 - `fix_stopped` or `diagnoses_spent` — tell the operator the remaining blocking findings
-- For those two codes, run SKILL.md Step 22, then Step 23, and finish without proceeding to Step 24
+- For those two codes, run skills/rex-teamlead/SKILL.md Step 22, then Step 23, and finish without proceeding to Step 24
