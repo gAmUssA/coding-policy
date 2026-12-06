@@ -1,6 +1,6 @@
 # Designer and Architect
 
-The sequence behind `skills/rex-teamlead/SKILL.md` Steps 5 and 14. Both roles are
+The sequence behind `skills/rex-teamlead/SKILL.md` Steps 5 and 15. Both roles are
 read-only advisers: each spawns with `--read-only` and `--ref <sha>` from an agent kind other than the developer's,
 and never edits a file. `<cmd>` below is
 `bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh`.
@@ -21,26 +21,26 @@ and never edits a file. `<cmd>` below is
 
 ## Spec Consult
 
-Runs between Step 4 and Step 5, with the checkout at the base from Step 2.
+Runs at Step 5, after the developer is spawned, with the checkout at the base from Step 2.
 
 1. `<cmd> spawn --task <task> --role <design|architect> --agent <other-kind> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
 2. Fill `skills/rex-teamlead/templates/brief-designer.md` or `brief-architect.md` with mode `spec`, then `<cmd> assign --task <task> --role <role> --brief <file>`
-3. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 7 routes the developer's
-4. Cite the report's path in the developer brief, and restate each requirement the developer must meet
+3. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route it as Step 8 routes the developer's, with the correction brief going to the adviser through `<cmd> assign --task <task> --role <role> --brief <file>` and never to the developer
+4. Cite the report's path in the Step 6 developer brief, and restate each requirement the developer must meet
 
-The spec adviser stays seated until Step 22 closes the round; `down --role` before then needs a saved retrospective (Step 21).
+The spec adviser stays seated until Step 23 closes the round; `down --role` before then needs a saved retrospective (Step 22).
 
 A spec report carries no verdict and no `reviewed:` line; the lead reads it and decides.
 
 ## Review
 
-Runs beside Steps 10 to 14, on the same candidate and the same checks.
+Runs beside Steps 11 to 15, on the same candidate and the same checks.
 
 1. Spawn `design-<n>` or `architect-<n>` as above with `--ref <candidate>`
 2. Fill the brief with mode `review`, the candidate and the base from Step 2, then assign and wait
 3. `<cmd> verdict --task <task> --role <role> --candidate <candidate>`
 
-The verdict is the reviewer's: `approve` or `changes-requested`, and Step 14 gates it. Every adviser's
+The verdict is `approve` or `changes-requested`, and Step 15 gates it. Every adviser's
 `changes-requested` with a blocking finding sends the developer the findings verbatim, with the reviewer's, through
-Step 6 with `--fix`. The next candidate is reviewed by every seated adviser under its next role number.
+Step 7 with `--fix`. The next candidate is reviewed by every seated adviser under its next role number.
 Advisory findings go into the release. The adviser's classification binds under `rules/review-severity.md` Two Tiers.

@@ -887,7 +887,7 @@ class Team:
         if ARCHITECT_ROLE.fullmatch(role):
             levels = EFFORT_LEVELS[agent]
             if not model:
-                raise UsageError("an architect runs on a model you name: pass `--model` (SKILL.md Step 4 names the pick)")
+                raise UsageError("an architect runs on a model you name: pass `--model` (`references/advisory-roles.md` Tier names the pick)")
             if effort not in levels or levels.index(effort) < levels.index(ARCHITECT_EFFORT_FLOOR):
                 raise UsageError("an architect runs at effort {} or above on {}: pass `--effort` as one of {}".format(ARCHITECT_EFFORT_FLOOR, agent, ", ".join(levels[levels.index(ARCHITECT_EFFORT_FLOOR):])))
         record = self.store.load(task)

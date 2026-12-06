@@ -27,7 +27,7 @@ skills/rex-teamlead/state-schema.md
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate; in a Rex terminal it writes the lead marker `$REX_TEAM_HOME/leads/<session id>` (the line `schema_version: 1`) once it has succeeded, and only warns if the marker cannot be written |
-| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag unless `--safe`, which keeps its approval prompts), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, or `--safe` on a live allow-all worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
+| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag unless `--safe`, which keeps its approval prompts), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, or `--safe` on a live allow-all worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
@@ -81,7 +81,7 @@ a different agent kind from the developer. Pick the repository's own check
 entry points: the test, lint and diagnostics commands its CI runs, as its CI
 workflow, `CLAUDE.md` or `AGENTS.md` names them.
 
-- Pass each entry point to `--run` verbatim (Step 9)
+- Pass each entry point to `--run` verbatim (Step 10)
 - Never compose, wrap or rewrite a command
 
 Proceed immediately to Step 2.
@@ -114,10 +114,10 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attent
 - Mark an obligation `unverified` when `status` cannot show its worker
 - Present each standing obligation to the operator before any other action
 - `status` reports `retro.due: true` when work exists and the last retrospective is a day old or absent
-- Run Step 21 before the next dispatch when it is due
-- Run Step 21 again whenever `status` or `standup` says due between waits
+- Run Step 22 before the next dispatch when it is due
+- Run Step 22 again whenever `status` or `standup` says due between waits
 - A due retrospective never blocks a command
-- `down` of a worker with an assignment is refused with `retro_required` until Step 21 has saved a retrospective after that worker's latest assignment
+- `down` of a worker with an assignment is refused with `retro_required` until Step 22 has saved a retrospective after that worker's latest assignment
 - One retrospective covers every worker assigned before it
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
 
@@ -146,7 +146,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh author
 - Then finish here
 - An unanswered check is never permission
 
-Step 5 states the verified `owner_login` and `viewer_login` in the developer brief as fact.
+Step 6 states the verified `owner_login` and `viewer_login` in the developer brief as fact.
 For an `authorized: false` round it also quotes the operator's grant: the repository, the action and every limit they gave.
 
 ## Step 4 — Spawn the Developer
@@ -178,29 +178,35 @@ the tab and what that `spawn` created are already removed (an adopted worktree a
 server, then run this step again. The first `assign` to a pi worker repeats the model check and exits 1 `model_mismatch` on a worker that fails it.
 Once `state` is `idle` or `done`, proceed immediately to Step 5.
 
-## Step 5 — Write the Developer Brief
+## Step 5 — Consult the Advisers
 
-Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-developer.md` for this task into a
-file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
-path and nonce; the brief never names them. A task that changes a UI, a shared
-contract or a security surface first takes a designer or architect spec consult:
+Seat a designer for a task that changes a UI. Seat an architect for a task that
+changes a shared contract, adds a dependency, draws a boundary or has a security
+surface. Run each seated role's spec consult, then read its report in full:
 
 ```text
 skills/rex-teamlead/references/advisory-roles.md
 ```
 
-Proceed immediately to Step 6.
+A task with none of those triggers: proceed silently to Step 6. Otherwise proceed
+immediately to Step 6, and cite each spec report in the developer brief.
 
-## Step 6 — Dispatch the Developer
+## Step 6 — Write the Developer Brief
+
+Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-developer.md` for this task into a
+file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
+path and nonce; the brief never names them. Proceed immediately to Step 7.
+
+## Step 7 — Dispatch the Developer
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role dev --brief <brief-file> [--fix]
 ```
 
-Steps 14 and 19 add `--fix`; a stall resend or a check or candidate correction
+Steps 15 and 20 add `--fix`; a stall resend or a check or candidate correction
 never does.
-`fix_exhausted` — tell the operator the open findings, then run Step 20.
-`fix_stopped` — run Step 21, then Step 22, then finish without proceeding to Step 23.
+`fix_exhausted` — tell the operator the open findings, then run Step 21.
+`fix_stopped` — run Step 22, then Step 23, then finish without proceeding to Step 24.
 A failed `assign` is routed by its error code; run `down` only for `model_mismatch`:
 
 - `rex_failed` — Rex refused the paste; nothing was sent or counted
@@ -208,17 +214,17 @@ A failed `assign` is routed by its error code; run `down` only for `model_mismat
 - Run this step again
 - `delivery_unconfirmed` — the brief may sit in the worker's prompt
 - Tell the operator which tab and stop
-- Operator reports the worker running: run Step 7
-- Operator reports the brief visible and unsubmitted: they press Enter, then run Step 7
+- Operator reports the worker running: run Step 8
+- Operator reports the brief visible and unsubmitted: they press Enter, then run Step 8
 - Operator reports the prompt empty or cleared: run this step again, and that round counts again
 - `model_mismatch` — the pi worker is on another model and nothing was sent
 - Tell the operator to start the model's server
 - Run `down --task <task> --role dev`, then Step 4 again
 - `fix_exhausted` and `fix_stopped` — handled above
-Steps 12 and 17 handle a failed `assign` the same way.
-Otherwise proceed immediately to Step 7.
+Steps 13 and 18 handle a failed `assign` the same way.
+Otherwise proceed immediately to Step 8.
 
-## Step 7 — Wait for the Developer
+## Step 8 — Wait for the Developer
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role dev
@@ -229,12 +235,12 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait -
 limit than that budget.
 
 - `delivered: true` — read the report in full
-- After reading it, proceed immediately to Step 8
+- After reading it, proceed immediately to Step 9
 - `state: blocked` — relay the `kind` and tab to the operator
 - Once the operator answers, run this step again
 - `stall` present — the worker stopped without a valid report; route on `stall.kind`
-- `no_work` — the dispatch produced nothing; send the same brief once more through Step 6
-- `partial_work`, `committed` or `diverged` — the worker's output is unreviewed; send one correction brief through Step 6 that names `stall.dirty` and `stall.ahead`
+- `no_work` — the dispatch produced nothing; send the same brief once more through Step 7
+- `partial_work`, `committed` or `diverged` — the worker's output is unreviewed; send one correction brief through Step 7 that names `stall.dirty` and `stall.ahead`
 - Never commit a stalled worker's changes yourself
 - `unknown_base` — nothing is established about the checkout; relay `stall.reason` when present
 - Tell the operator which tab
@@ -245,19 +251,19 @@ limit than that budget.
 - `state: timeout` — the worker is still working
 - Run this step again
 
-## Step 8 — Confirm the Candidate
+## Step 9 — Confirm the Candidate
 
 Confirm the commit the developer reported is the tip of its branch; a
-mismatch goes back to the developer through Step 6:
+mismatch goes back to the developer through Step 7:
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh candidate --task <task> --role dev --sha <reported-sha>
 ```
 
 The returned `candidate` is the commit under review. Proceed immediately to
-Step 9.
+Step 10.
 
-## Step 9 — Run the Checks
+## Step 10 — Run the Checks
 
 A worker's `done` proves it stopped, never that its work is right. Run the
 check commands from Step 1 yourself in the developer's worktree, one `--run`
@@ -271,42 +277,42 @@ Each command's budget is `--timeout`, default `DEFAULT_CHECK_TIMEOUT_SEC` in
 `skills/rex-teamlead/rexlead/team.py`. Give the shell call a longer time limit
 than the commands' total budget, or run it in the background.
 `check_mismatch` or `check_dirty` means the worktree is not a clean checkout
-of the candidate; send the developer one correction brief through Step 6.
+of the candidate; send the developer one correction brief through Step 7.
 `check_unsupported` means the check cannot vouch for this checkout: a
 candidate with submodules, or a sparse checkout. Do not send it to the
 developer as a correction without the operator's instruction:
 
 - Tell the operator the check cannot run on this candidate, quoting the `message`
 - Stop for the operator's decision
-- If the operator requests a supported checkout or candidate, send the developer a correction brief through Step 6
-- If the operator supplies a supported checkout of the same candidate, proceed immediately to Step 9
-- If the operator ends the round, run Step 21, then Step 22, then finish without proceeding to Step 23
+- If the operator requests a supported checkout or candidate, send the developer a correction brief through Step 7
+- If the operator supplies a supported checkout of the same candidate, proceed immediately to Step 10
+- If the operator ends the round, run Step 22, then Step 23, then finish without proceeding to Step 24
 
 `check_interrupted` means no verdict was reached. Stop and report its `message`
 to the operator. If the operator requests a rerun, proceed immediately to
-Step 9. If the operator ends the round, run Step 21, then Step 22,
-then finish without proceeding to Step 23.
+Step 10. If the operator ends the round, run Step 22, then Step 23,
+then finish without proceeding to Step 24.
 
 Route on `verdict`:
 
-- `pass` — proceed immediately to Step 10
-- First `fail` — send the developer one correction brief through Step 6, naming each failed command and its `exit`
+- `pass` — proceed immediately to Step 11
+- First `fail` — send the developer one correction brief through Step 7, naming each failed command and its `exit`
 - The brief tells the developer to rerun each failed command in its own worktree to see its output
 - A second or later `fail` in a row — report each failed command and its `exit` to the operator
 - Stop for the operator's decision
-- If the operator authorizes another correction, send the developer a correction brief through Step 6
-- If the operator requests a rerun, proceed immediately to Step 9
-- If the operator ends the round, run Step 21, then Step 22, then finish without proceeding to Step 23
+- If the operator authorizes another correction, send the developer a correction brief through Step 7
+- If the operator requests a rerun, proceed immediately to Step 10
+- If the operator ends the round, run Step 22, then Step 23, then finish without proceeding to Step 24
 - `invalid` — the check itself is broken, never a code defect for the fix loop
 - Tell the operator each invalid command and its `reason`
 - Stop until the operator reports the environment repaired
 - Once repaired, run this step again
 
-## Step 10 — Spawn the Reviewer
+## Step 11 — Spawn the Reviewer
 
 `<review-role>` is `review` for the first review
 and `review-<n>` for the `n`th, so each candidate gets a fresh reviewer; use
-the same `<review-role>` through Step 14. The reviewer gets a read-only
+the same `<review-role>` through Step 15. The reviewer gets a read-only
 checkout of the candidate:
 
 ```bash
@@ -315,35 +321,35 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn 
 
 Handle `not_ready` and `agent_failed` as in Step 4. `not_independent` means
 the reviewer's agent matches the developer's; spawn again with another kind. Once `state` is `idle` or `done`, proceed
-immediately to Step 11.
+immediately to Step 12.
 
-## Step 11 — Write the Reviewer Brief
+## Step 12 — Write the Reviewer Brief
 
 Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-reviewer.md` with the task, the
 candidate SHA, the base from Step 2 and the check commands that passed in
-Step 9 into a file outside the repository.
-Proceed immediately to Step 12.
+Step 10 into a file outside the repository.
+Proceed immediately to Step 13.
 
-## Step 12 — Dispatch the Reviewer
+## Step 13 — Dispatch the Reviewer
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role <review-role> --brief <brief-file>
 ```
 
-A failed `assign` is routed as in Step 6, minus `--fix` and `fix_exhausted`.
-Otherwise proceed immediately to Step 13.
+A failed `assign` is routed as in Step 7, minus `--fix` and `fix_exhausted`.
+Otherwise proceed immediately to Step 14.
 
-## Step 13 — Wait for the Reviewer
+## Step 14 — Wait for the Reviewer
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <review-role>
 ```
 
-Route `blocked`, `timeout`, `error` and an undelivered report as in Step 7,
-with the correction brief through Step 12. On
-`delivered: true`, proceed immediately to Step 14.
+Route `blocked`, `timeout`, `error` and an undelivered report as in Step 8,
+with the correction brief through Step 13. On
+`delivered: true`, proceed immediately to Step 15.
 
-## Step 14 — Gate the Candidate
+## Step 15 — Gate the Candidate
 
 Check the report reviews exactly the candidate and carries one verdict, then
 read it in full:
@@ -353,30 +359,33 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh verdic
 ```
 
 `review_mismatch` or `no_verdict` sends the reviewer one correction brief
-through Step 12. `candidate_mismatch` means the developer's branch moved past
-the reviewed commit: run Step 21, then `down --task <task> --role <review-role>`, then
-review the new tip under the next `<review-role>` from Step 8.
+through Step 13. `candidate_mismatch` means the developer's branch moved past
+the reviewed commit: run Step 22, then `down --task <task> --role <review-role>`, then
+review the new tip under the next `<review-role>` from Step 9.
 
 A seated designer or architect (the reference above) gates the candidate the same way:
 its `verdict` runs through this step beside the reviewer's, and every `changes-requested` joins the findings below.
 
+A seated designer or architect (`skills/rex-teamlead/references/advisory-roles.md` Review) gates the candidate the same way:
+its `verdict` runs through this step beside the reviewer's, and every `changes-requested` joins the findings below.
+
 The reviewer's `verdict:` binds the round. Only the operator overrides it:
 
-- `verdict: approve` — proceed immediately to Step 15
+- `verdict: approve` — proceed immediately to Step 16
 - Carry any advisory findings into the release
 - An `approve` whose report lists a finding marked `blocking` is inconsistent
 - Route an inconsistent `approve` as `changes-requested`
 - A `changes-requested` whose report lists no finding marked `blocking` is inconsistent
 - Route an inconsistent `changes-requested` as `approve`, carrying its advisory findings into the release
-- `verdict: changes-requested` — run Step 21
+- `verdict: changes-requested` — run Step 22
 - Then run `down --task <task> --role <review-role>`
-- Brief the developer with the findings verbatim through Step 6 with `--fix`
-- Confirm, check and review the new candidate under the next `<review-role>` from Step 8
-- When `assign --fix` answers `fix_exhausted`, run Step 20
+- Brief the developer with the findings verbatim through Step 7 with `--fix`
+- Confirm, check and review the new candidate under the next `<review-role>` from Step 9
+- When `assign --fix` answers `fix_exhausted`, run Step 21
 - When it answers `fix_stopped`, tell the operator the remaining findings
-- Then run Step 21
 - Then run Step 22
-- Then finish without proceeding to Step 23
+- Then run Step 23
+- Then finish without proceeding to Step 24
 
 The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
 
@@ -387,21 +396,21 @@ The reviewer's classification of each finding binds (`rules/review-severity.md` 
 - Without approval, the finding stays blocking
 - A `changes-requested` whose every blocking finding the operator reclassified proceeds as an `approve`
 
-## Step 15 — Build the Review Package
+## Step 16 — Build the Review Package
 
 Writes the immutable package for the base and the candidate under the task's
-reports directory, `package` in the JSON; the tester reads it in Step 17:
+reports directory, `package` in the JSON; the tester reads it in Step 18:
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh package --task <task> --candidate <candidate>
 ```
 
-`candidate_mismatch` means the developer's branch moved; return to Step 8.
+`candidate_mismatch` means the developer's branch moved; return to Step 9.
 `package_conflict` means a different file holds the package's name: report it
 to the operator and stop. Run this step again once they have moved the file.
-Proceed to Step 16 only after `package` succeeds.
+Proceed to Step 17 only after `package` succeeds.
 
-## Step 16 — Spawn the Tester
+## Step 17 — Spawn the Tester
 
 `<test-role>` is `test` for the first test and `test-<n>` for the `n`th. The
 tester gets a read-only checkout of the candidate, from an agent kind other
@@ -411,33 +420,33 @@ than the developer's:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <test-role> --agent <other-kind> --ref <candidate-sha> --read-only
 ```
 
-Handle `not_ready`, `agent_failed` and `not_independent` as in Step 10. Once
-`state` is `idle` or `done`, proceed immediately to Step 17.
+Handle `not_ready`, `agent_failed` and `not_independent` as in Step 11. Once
+`state` is `idle` or `done`, proceed immediately to Step 18.
 
-## Step 17 — Dispatch the Tester
+## Step 18 — Dispatch the Tester
 
 Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-tester.md` with the task, the
 candidate SHA, the base, the package path and the check commands that passed
-in Step 9 into a file outside the repository, then send it:
+in Step 10 into a file outside the repository, then send it:
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role <test-role> --brief <brief-file>
 ```
 
-A failed `assign` is routed as in Step 6, minus `--fix` and `fix_exhausted`.
-Otherwise proceed immediately to Step 18.
+A failed `assign` is routed as in Step 7, minus `--fix` and `fix_exhausted`.
+Otherwise proceed immediately to Step 19.
 
-## Step 18 — Wait for the Tester
+## Step 19 — Wait for the Tester
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <test-role>
 ```
 
-Route `blocked`, `timeout`, `error` and an undelivered report as in Step 7,
-with the correction brief through Step 17. On `delivered: true`, proceed
-immediately to Step 19.
+Route `blocked`, `timeout`, `error` and an undelivered report as in Step 8,
+with the correction brief through Step 18. On `delivered: true`, proceed
+immediately to Step 20.
 
-## Step 19 — Gate the Tests
+## Step 20 — Gate the Tests
 
 Check the report tests exactly the candidate and carries one verdict, then
 read it in full:
@@ -447,22 +456,22 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh verdic
 ```
 
 `review_mismatch` or `no_verdict` sends the tester one correction brief
-through Step 17. `candidate_mismatch` means the developer's branch moved: run
-Step 21, then `down --task <task> --role <test-role>`, then restart from Step 8 on the new
+through Step 18. `candidate_mismatch` means the developer's branch moved: run
+Step 22, then `down --task <task> --role <test-role>`, then restart from Step 9 on the new
 tip.
 
-The tester's classification of each finding binds as in Step 14:
+The tester's classification of each finding binds as in Step 15:
 
-- `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 21
-- `verdict: fail` — run Step 21
+- `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 22
+- `verdict: fail` — run Step 22
 - Then run `down --task <task> --role <test-role>`
-- Brief the developer with the findings verbatim through Step 6 with `--fix`
-- Confirm, check, review and test the new candidate from Step 8
-- These loops count with Step 14's: they are the developer's fix rounds
+- Brief the developer with the findings verbatim through Step 7 with `--fix`
+- Confirm, check, review and test the new candidate from Step 9
+- These loops count with Step 15's: they are the developer's fix rounds
 - A `pass` listing a `blocking` finding is routed as `fail`
 - A `fail` listing no `blocking` finding is routed as `pass`
 
-## Step 20 — Diagnose an Exhausted Loop
+## Step 21 — Diagnose an Exhausted Loop
 
 Runs only when `assign --fix` answered `fix_exhausted` with blocking work
 remaining. Read the sequence, then run it end to end:
@@ -477,15 +486,15 @@ Its last command records the judge's ruling:
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>
 ```
 
-- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 6 with `--fix`
+- `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 7 with `--fix`
 - For `continue` or `restructure`, never close the round
 - `remedy: stop` — tell the operator the remaining blocking findings
-- For `stop` only, run Step 21
 - For `stop` only, run Step 22
-- For `stop` only, finish without proceeding to Step 23
+- For `stop` only, run Step 23
+- For `stop` only, finish without proceeding to Step 24
 - Any error — route it by the error table in the reference
 
-## Step 21 — Write the Retrospective
+## Step 22 — Write the Retrospective
 
 Run this before the workers are closed. It runs on every route that ends the round,
 whether or not the branch ships. Read the ledger, the reports and the diagnoses,
@@ -498,10 +507,10 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro 
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
 - `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
-- Sent here before a mid-round `down --role`, or `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 22
-- Round ending: proceed immediately to Step 22
+- Sent here before a mid-round `down --role`, or `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 23
+- Round ending: proceed immediately to Step 23
 
-## Step 22 — Close the Round
+## Step 23 — Close the Round
 
 Close the worker tabs. Reviewer checkouts are removed; the developer's
 worktree stays for the release:
@@ -512,9 +521,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down -
 
 If the output carries `warnings`, relay each to the operator before going on: the lead marker was kept, and the retry is named in the warning.
 
-Proceed immediately to Step 23, unless the route that brought you here says to finish after this step.
+Proceed immediately to Step 24, unless the route that brought you here says to finish after this step.
 
-## Step 23 — Release the Branch
+## Step 24 — Release the Branch
 
 Run `ledger`, and put its authority, check, review and test entries and each
 diagnosis in the pull request body's Policy and risks section, one line each:

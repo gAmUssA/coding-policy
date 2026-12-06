@@ -17,7 +17,7 @@ Options considered: seat both as writers that edit docs and ADRs; seat them as r
 ## Decision
 
 - The designer (`design`, `design-<n>`) and the architect (`architect`, `architect-<n>`) are read-only roles: `spawn` refuses either without `--read-only`.
-- Each runs twice at most per candidate: a spec consult at the base before the developer's brief, whose report carries no verdict, and a review of the candidate whose `verdict: approve` or `changes-requested` runs through the existing `verdict` command and Step 14.
+- Each runs twice at most per candidate: a spec consult at the base before the developer's brief, whose report carries no verdict, and a review of the candidate whose `verdict: approve` or `changes-requested` runs through the existing `verdict` command and Step 15.
 - `spawn` refuses an architect without `--model` or with `--effort` below `ARCHITECT_EFFORT_FLOOR` (`high`). No model list is hardcoded; SKILL.md names `claude-fable-5-2` as the default pick and the operator may name another.
 - The designer seats only for a task that changes a UI, the architect for a shared contract, a dependency, a boundary or a security surface.
 - No record shape changes, so `schema_version` stays 12.
