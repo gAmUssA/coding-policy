@@ -432,12 +432,15 @@ class SupervisionTest(unittest.TestCase):
     def test_timestamp_requires_the_canonical_t_separator(self):
         parser = argparse.ArgumentParser()
         runtime.register_commands(parser.add_subparsers(dest="command", required=True), argparse.ArgumentParser(add_help=False))
-        for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00"):
+        for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00",
+                    "2026-10-14-120000-0400", "20261014W120000-0400", "202610141120000-0400"):
             args = parser.parse_args(["supervision-resume", "--now", bad])
             with self.subTest(now=bad), self.assertRaises(UsageError):
                 runtime.run_command(args, self.path, AT)
         cases = {
             "20261014T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026W423T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026-W42-3T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026-10-14T12:00:00.5-04:00": datetime(2026, 10, 14, 12, 0, 0, 500000, tzinfo=timezone(timedelta(hours=-4))),
             "2026-10-14T12:00:00+00:00": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026-10-14T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),

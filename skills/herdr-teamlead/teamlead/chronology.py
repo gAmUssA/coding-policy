@@ -6,28 +6,25 @@ naive or tied times cannot prove which relevant event came last. Earlier ties
 are harmless when a strictly newer event establishes the latest assignment.
 """
 
+import re
 from datetime import datetime
 
 from .errors import UsageError
 
-# Digits, hyphens, and the week marker. Extended ``YYYY-MM-DD``, basic
-# ``YYYYMMDD``, and week dates all put ``T`` immediately after this run.
-_DATE_CHARS = frozenset("0123456789-W")
+# A supported date, then a required T. Fixed width, so a basic time glued
+# on with "-", "W", or another digit does not reach fromisoformat.
+_DATE_THEN_T = re.compile(r"(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}-W\d{2}-\d|\d{4}W\d{2}\d)T")
 
 
 def parse_iso8601(value):
     """Parse an ISO-8601 timestamp whose date and time are separated by ``T``.
 
-    A trailing ``Z`` means UTC. The date token is the leading run of
-    ``_DATE_CHARS``. ``datetime.fromisoformat`` accepts any single character
-    after that token; any other character is a ``ValueError``.
+    The date is ``YYYY-MM-DD``, ``YYYYMMDD``, ``YYYY-Www-D``, or ``YYYYWwwD``.
+    A trailing ``Z`` means UTC. ``datetime.fromisoformat`` checks the time
+    and the offset. Any other shape is a ``ValueError``.
     """
-    if isinstance(value, str):
-        index = 0
-        while index < len(value) and value[index] in _DATE_CHARS:
-            index += 1
-        if index < len(value) and value[index] != "T":
-            raise ValueError("ISO-8601 timestamp must use a T between the date and the time")
+    if isinstance(value, str) and _DATE_THEN_T.match(value) is None:
+        raise ValueError("ISO-8601 timestamp must use a T between the date and the time")
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
