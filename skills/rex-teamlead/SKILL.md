@@ -79,7 +79,7 @@ spawn as `not_ready` (Step 4).
 
 Pick a short task id (`[a-z][a-z0-9-]{0,30}`). Trust no agent kind.
 
-- Take every agent from `suggest --task <task> --role <role>`, run before each `spawn` once Step 2 has opened the task; its `pick` is the `--agent` of the developer and each `<other-kind>` below
+- Take every agent from `suggest --task <task> --role <role>`, run once Step 2 has opened the task; Steps 4, 11 and 17, the adviser sequences and the judge sequence run it before each `spawn`, and its `pick` is that `--agent`
 - Deviate from the `pick` only for a stated reason: the operator names an agent, or one is out of quota or broken, which the next `suggest` skips with `--avoid <agent>`
 - Developer, reviewer, tester, judge, designer and architect are different kinds wherever the installed kinds allow
 - One kind never holds two adjacent checks of the same candidate while another eligible kind sits unused
@@ -162,7 +162,13 @@ For an `authorized: false` round it also quotes the operator's grant: the reposi
 ## Step 4 — Spawn the Developer
 
 Provisions a writer worktree on branch `team/<task>-dev` under
-`~/.worktrees/` and starts the agent in its own tab:
+`~/.worktrees/` and starts the agent in its own tab. Take `--agent` from the `pick` of:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role dev
+```
+
+`no_agent` means no installed kind can take the role: install one, or drop an `--avoid`.
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role dev --agent <claude|codex|grok|pi|copilot|agy> [--model <id>] [--effort <level>]
@@ -323,10 +329,16 @@ Route on `verdict`:
 `<review-role>` is `review` for the first review
 and `review-<n>` for the `n`th, so each candidate gets a fresh reviewer; use
 the same `<review-role>` through Step 15. The reviewer gets a read-only
-checkout of the candidate:
+checkout of the candidate. Take `--agent` from the `pick` of:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <review-role> --agent <other-kind> --ref <candidate-sha> --read-only
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role <review-role>
+```
+
+`<level>` is at or above the developer's effort and `<id>` names a model other than the developer's:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <review-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
 ```
 
 Handle `not_ready` and `agent_failed` as in Step 4. `not_independent` means
@@ -421,10 +433,16 @@ Proceed to Step 17 only after `package` succeeds.
 
 `<test-role>` is `test` for the first test and `test-<n>` for the `n`th. The
 tester gets a read-only checkout of the candidate, from an agent kind other
-than the developer's:
+than the developer's. Take `--agent` from the `pick` of:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <test-role> --agent <other-kind> --ref <candidate-sha> --read-only
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role <test-role>
+```
+
+`<level>` and `<id>` follow Step 11:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <test-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
 ```
 
 Handle `not_ready`, `agent_failed` and `not_independent` as in Step 11. Once

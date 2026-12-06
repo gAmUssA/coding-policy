@@ -1809,6 +1809,15 @@ class SuggestTest(Fixture):
         self.assertNotEqual(out["pick"], "codex")
         self.assertEqual([c["seats"] for c in out["candidates"]], sorted(c["seats"] for c in out["candidates"]))
 
+    def test_a_seated_roles_own_kind_counts_as_a_seat(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        ref = git_out("rev-parse", "HEAD", cwd=self.repo)
+        before = {c["agent"]: c["seats"] for c in self.suggest(fake, "review")[1]["candidates"]}
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", ref, "--read-only")[0], 0)
+        after = {c["agent"]: c["seats"] for c in self.suggest(fake, "review")[1]["candidates"]}
+        self.assertEqual(after["codex"], before["codex"] + 1)
+
     def test_uninstalled_and_avoided_kinds_are_excluded_with_a_reason(self):
         fake = FakeRex()
         self.spawned(fake)

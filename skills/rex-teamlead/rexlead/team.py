@@ -1860,7 +1860,7 @@ class Team:
         """Which agent kind should take `role`: the installed kinds the role admits, the least used among the seats now held first.
 
         Trusts no kind: the developer's kind never reviews, and equally used kinds rotate with the task and role.
-        Only live seats count: `down --role` forgets a worker, so a closed reviewer's kind is free again."""
+        Only live seats count, the queried role's own included: `down --role` forgets a worker, so a closed reviewer's kind is free again."""
         check_name(role, "role")
         for kind in avoid:
             if kind not in AGENTS:
@@ -1868,7 +1868,7 @@ class Team:
         record = self.store.load(task)
         read_only = not (writer or role == "dev")
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
-        seats = {kind: sum(1 for name, w in record["workers"].items() if w["agent"] == kind and name != role) for kind in AGENTS}
+        seats = {kind: sum(1 for w in record["workers"].values() if w["agent"] == kind) for kind in AGENTS}
         eligible, excluded = [], []
         for kind in sorted(AGENTS):
             if kind in avoid:

@@ -23,7 +23,7 @@ and never edits a file. `<cmd>` below is
 
 Runs at Step 5, after the developer is spawned, with the checkout at the base from Step 2.
 
-1. `<cmd> spawn --task <task> --role <design|architect> --agent <other-kind> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
+1. `<cmd> spawn --task <task> --role <design|architect> --agent <pick of `suggest --task <task> --role <role>`> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
 2. Fill `skills/rex-teamlead/templates/brief-designer.md` or `brief-architect.md` with mode `spec`, then `<cmd> assign --task <task> --role <role> --brief <file>`
 3. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route it as Step 8 routes the developer's, with the correction brief going to the adviser through `<cmd> assign --task <task> --role <role> --brief <file>` and never to the developer
 4. Cite the report's path in the Step 6 developer brief, and restate each requirement the developer must meet
