@@ -21,11 +21,14 @@
 #                           not 124. A python3 helper outside the group (same
 #                           session) forks a child that joins the runner's group
 #                           with setpgid and exits; the helper never reaps it.
-#                           (macOS kill -0 already skips zombies; Linux does not.)
+#                           (Liveness reads ps state: kill -0 succeeds on a zombie.)
 #  10. Liveness helper   -> group_alive against a fake `ps` (the process
 #                           boundary) on a live group: a group whose only member
 #                           reads Z is not running, one reading S is, and a
 #                           failing ps counts as running. Platform-independent.
+#  13. Post-KILL wait    -> stop_group does not return after SIGKILL until the
+#                           group reads empty: a fake ps (the process boundary)
+#                           reports a member for several polls after the KILL.
 #  11. kill -0 refused   -> an exported `kill` function answers every `-0`
 #                           probe EPERM, as macOS does mid-exec: the runner
 #                           still enforces the deadline (124) and stops the
@@ -43,6 +46,19 @@ SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 
 die() { echo "fatal: $*" >&2; exit 2; }
+
+# pid_alive <pid>: true while the process exists and is not defunct. `kill -0`
+# also succeeds on an unreaped zombie on Darwin, so liveness reads ps state; a
+# ps failure other than "no such process" counts as alive, never as stopped.
+pid_alive() {
+  local st rc=0
+  st="$(ps -p "$1" -o stat=)" || rc=$?
+  case "$rc" in
+    0) [[ -n "$st" && "$st" != Z* ]] ;;
+    1) return 1 ;;
+    *) return 0 ;;
+  esac
+}
 cleanup() { [[ -n "${TMP:-}" ]] && ! rm -rf "$TMP" && echo "warn: could not remove $TMP" >&2; return 0; }
 
 FAIL=0; PASS=0
@@ -67,13 +83,13 @@ main() {
   stopped() {
     local pid
     pid="$(cat "$1")" || die "pid not recorded at $1"
-    ! kill -0 "$pid" 2>/dev/null && [[ ! -e "$2" ]]
+    ! pid_alive "$pid" && [[ ! -e "$2" ]]
   }
   # reap <pid-file>: stop a survivor so a failed case cannot leak a process.
   reap() {
     local pid
     pid="$(cat "$1")" || return 0
-    if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" || echo "warn: could not stop $pid" >&2; fi
+    if pid_alive "$pid"; then kill -KILL "$pid" || echo "warn: could not stop $pid" >&2; fi
     return 0
   }
 
@@ -196,6 +212,7 @@ ZOMBIE
       source "$SCRIPT"
       # shellcheck disable=SC2034 # read by the sourced group_alive
       PGID="$mypg"
+      # shellcheck disable=SC2030 # the fake ps is meant to be visible only inside this subshell
       PATH="$fakeps:$PATH"
       if group_alive 2>/dev/null; then echo yes; else echo no; fi
     ) )"
@@ -241,6 +258,39 @@ ZOMBIE
   if [[ $rc -eq 124 ]] && stopped "$TMP/c12.pid" "$TMP/c12.done"; then
     pass; else fail "slow polls: expected 124 and the command stopped before its ${SLOW_SLEEP_SEC}s sleeper finished, got rc=$rc"; fi
   reap "$TMP/c12.pid"
+
+  # 13. After SIGKILL the runner waits for the group to vanish. A real sleeper
+  # is the group to signal; a fake ps reports a member for FAKE_ALIVE_POLLS
+  # calls, then none, and counts its calls. Returning early shows as fewer calls.
+  local FAKE_ALIVE_POLLS=4 killps calls
+  killps="$TMP/killps"
+  mkdir -p "$killps" || die "could not create $killps"
+  : > "$TMP/c13.calls" || die "could not create the call counter"
+  # shellcheck disable=SC2016 # expands inside the fake ps, not here
+  printf '#!/bin/sh
+echo x >> "%s"
+n=$(wc -l < "%s")
+if [ "$n" -le %s ]; then echo " $FAKE_PGID S"; fi
+exit 0
+' "$TMP/c13.calls" "$TMP/c13.calls" "$FAKE_ALIVE_POLLS" > "$killps/ps" || die "kill ps write failed"
+  chmod +x "$killps/ps" || die "kill ps chmod failed"
+  rc=0
+  (
+    set +e
+    # shellcheck source=/dev/null # the runner under test
+    source "$SCRIPT"
+    set -m
+    sleep 60 &
+    PGID=$!
+    set +m
+    FAKE_PGID="$PGID"; export FAKE_PGID
+    # shellcheck disable=SC2031 # the fake ps is meant to be visible only inside this subshell
+    PATH="$killps:$PATH"
+    stop_group 0
+  ) 2>/dev/null || rc=$?
+  calls="$(wc -l < "$TMP/c13.calls")" || die "could not read the call counter"
+  if [[ $rc -eq 0 && ${calls//[[:space:]]/} -gt $FAKE_ALIVE_POLLS ]]; then
+    pass; else fail "post-KILL wait: expected stop_group to poll past the ${FAKE_ALIVE_POLLS} alive reads, got rc=$rc calls=${calls//[[:space:]]/}"; fi
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $FAIL -gt 0 ]]; then echo "FAILED: ${FAIL} failed, ${PASS} passed" >&2; exit 1; fi
