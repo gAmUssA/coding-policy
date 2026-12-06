@@ -1,0 +1,46 @@
+# Designer and Architect
+
+The sequence behind `skills/rex-teamlead/SKILL.md` Steps 5 and 14. Both roles are
+read-only advisers: each spawns with `--read-only` and `--ref <sha>` from an agent kind other than the developer's,
+and never edits a file. `<cmd>` below is
+`bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh`.
+
+## Roles
+
+- Designer (`design`, `design-<n>`): UI and UX against the platform's standards. Web work is judged on accessibility, responsive layout, states and the project's design system; iOS and other Apple work on the Human Interface Guidelines
+- Architect (`architect`, `architect-<n>`): structure, integration contracts, ADRs and documentation, and security implications
+- Seat a designer only for a task that changes a UI
+- Seat an architect for a task that changes a shared contract, adds a dependency, draws a boundary, or has a security surface (`rules/architecture-decisions.md` What Gets a Record)
+- A role is never reused for a later candidate: its checkout stays at the commit it started at. Use the next number
+
+## Tier
+
+- `spawn` refuses an architect without `--model`, or with `--effort` below `ARCHITECT_EFFORT_FLOOR` on the agent's `EFFORT_LEVELS` scale (both in `skills/rex-teamlead/rexlead/team.py`); `launch` in its answer is the argv the agent started with
+- Name the strongest model the operator has: `claude-fable-5-2` on `claude`, or the model the operator names
+- The designer takes the agent's default tier unless the operator names one
+
+## Spec Consult
+
+Runs between Step 4 and Step 5, with the checkout at the base from Step 2.
+
+1. `<cmd> spawn --task <task> --role <design|architect> --agent <other-kind> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
+2. Fill `skills/rex-teamlead/templates/brief-designer.md` or `brief-architect.md` with mode `spec`, then `<cmd> assign --task <task> --role <role> --brief <file>`
+3. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 7 routes the developer's
+4. Cite the report's path in the developer brief, and restate each requirement the developer must meet
+
+The spec adviser stays seated until Step 22 closes the round; `down --role` before then needs a saved retrospective (Step 21).
+
+A spec report carries no verdict and no `reviewed:` line; the lead reads it and decides.
+
+## Review
+
+Runs beside Steps 10 to 14, on the same candidate and the same checks.
+
+1. Spawn `design-<n>` or `architect-<n>` as above with `--ref <candidate>`
+2. Fill the brief with mode `review`, the candidate and the base from Step 2, then assign and wait
+3. `<cmd> verdict --task <task> --role <role> --candidate <candidate>`
+
+The verdict is the reviewer's: `approve` or `changes-requested`, and Step 14 gates it. Every adviser's
+`changes-requested` with a blocking finding sends the developer the findings verbatim, with the reviewer's, through
+Step 6 with `--fix`. The next candidate is reviewed by every seated adviser under its next role number.
+Advisory findings go into the release. The adviser's classification binds under `rules/review-severity.md` Two Tiers.

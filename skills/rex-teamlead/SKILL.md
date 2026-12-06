@@ -27,7 +27,7 @@ skills/rex-teamlead/state-schema.md
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate; in a Rex terminal it writes the lead marker `$REX_TEAM_HOME/leads/<session id>` (the line `schema_version: 1`) once it has succeeded, and only warns if the marker cannot be written |
-| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag unless `--safe`, which keeps its approval prompts), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, or `--safe` on a live allow-all worker; exit 2 for `pi` without `--model` or with `--read-only`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
+| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag unless `--safe`, which keeps its approval prompts), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, or `--safe` on a live allow-all worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
@@ -182,7 +182,14 @@ Once `state` is `idle` or `done`, proceed immediately to Step 5.
 
 Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-developer.md` for this task into a
 file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
-path and nonce; the brief never names them. Proceed immediately to Step 6.
+path and nonce; the brief never names them. A task that changes a UI, a shared
+contract or a security surface first takes a designer or architect spec consult:
+
+```text
+skills/rex-teamlead/references/advisory-roles.md
+```
+
+Proceed immediately to Step 6.
 
 ## Step 6 — Dispatch the Developer
 
@@ -349,6 +356,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh verdic
 through Step 12. `candidate_mismatch` means the developer's branch moved past
 the reviewed commit: run Step 21, then `down --task <task> --role <review-role>`, then
 review the new tip under the next `<review-role>` from Step 8.
+
+A seated designer or architect (the reference above) gates the candidate the same way:
+its `verdict` runs through this step beside the reviewer's, and every `changes-requested` joins the findings below.
 
 The reviewer's `verdict:` binds the round. Only the operator overrides it:
 

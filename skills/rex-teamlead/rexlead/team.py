@@ -126,6 +126,9 @@ REVIEW_VERDICTS = ("approve", "changes-requested")
 TEST_VERDICTS = ("pass", "fail")
 PACKAGE_SCHEMA_VERSION = 1
 TESTER_ROLE = re.compile(r"test(-[0-9]+)?")
+#: Advisory read-only roles: the designer judges UI/UX, the architect judges structure, integration, documentation and security.
+DESIGNER_ROLE = re.compile(r"design(-[0-9]+)?")
+ARCHITECT_ROLE = re.compile(r"architect(-[0-9]+)?")
 #: Interactive launch per agent kind: the executable and its model/effort flags.
 AGENTS = {
     "claude": lambda model, effort: ["claude"] + (["--model", model] if model else []) + (["--effort", effort] if effort else []),
@@ -186,6 +189,8 @@ EFFORT_LEVELS = {
 }
 #: A judge rules at this effort or above; no flag lowers it.
 JUDGE_EFFORT_FLOOR = "high"
+#: An architect runs on a model the lead names, at this effort or above; no flag lowers it.
+ARCHITECT_EFFORT_FLOOR = "high"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
 DELIVERY = """
 
@@ -876,6 +881,15 @@ class Team:
             levels = EFFORT_LEVELS[agent]
             if effort not in levels or levels.index(effort) < levels.index(JUDGE_EFFORT_FLOOR):
                 raise UsageError("a judge runs at effort {} or above on {}: pass `--effort` as one of {}".format(JUDGE_EFFORT_FLOOR, agent, ", ".join(levels[levels.index(JUDGE_EFFORT_FLOOR):])))
+        if DESIGNER_ROLE.fullmatch(role) or ARCHITECT_ROLE.fullmatch(role):
+            if not read_only:
+                raise UsageError("{} advises and edits nothing: spawn it with `--read-only` and `--ref <sha>`".format(role))
+        if ARCHITECT_ROLE.fullmatch(role):
+            levels = EFFORT_LEVELS[agent]
+            if not model:
+                raise UsageError("an architect runs on a model you name: pass `--model` (SKILL.md Step 4 names the pick)")
+            if effort not in levels or levels.index(effort) < levels.index(ARCHITECT_EFFORT_FLOOR):
+                raise UsageError("an architect runs at effort {} or above on {}: pass `--effort` as one of {}".format(ARCHITECT_EFFORT_FLOOR, agent, ", ".join(levels[levels.index(ARCHITECT_EFFORT_FLOOR):])))
         record = self.store.load(task)
         held = record["workers"].get(role)
         if held is not None:
