@@ -11,6 +11,8 @@
 #   5. missing template -> exit 1 naming tessl install; nothing written.
 #   6. write failure mid-run restores prior targets (read-only dir).
 #   7. bad argument -> exit 2.
+#   8. --web adds the launch-readiness workflow and check; plain install never does.
+#   9. --web with a missing web template -> exit 1, nothing written.
 #
 # Run: bash skills/onboard-repo/tests/test_scaffold.sh
 set -uo pipefail
@@ -36,7 +38,8 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 cleanup() { [[ -n "${TMP:-}" ]] && { chmod -R u+w "$TMP" 2>/dev/null; ! rm -rf "$TMP" && echo "warn: could not remove $TMP" >&2; }; return 0; }
 
 TARGETS=(.github/workflows/review-codex.yml .github/codex-review/prompt.md .github/codex-review/schema.json .github/codex-review/post-review.sh .github/codex-review/mask-secrets.sh .github/codex-review/assert-no-secret-leak.sh)
-TEMPLATES=(review-codex.yml.md prompt.md schema.json post-review.sh mask-secrets.sh assert-no-secret-leak.sh)
+TEMPLATES=(review-codex.yml.md prompt.md schema.json post-review.sh mask-secrets.sh assert-no-secret-leak.sh launch-readiness.yml.md launch-readiness.sh)
+WEB_TARGETS=(.github/workflows/launch-readiness.yml .github/launch-readiness/check.sh)
 
 mkrepo() { git -c init.defaultBranch=main init -q "$1" && git -C "$1" -c user.email=t@t -c user.name=t commit --allow-empty -q -m init; }
 mkmount() { # <dir> <content-tag>
@@ -104,6 +107,19 @@ main() {
   # 7. bad argument
   mkrepo "$TMP/r7"; run "$TMP/r7" "$MOUNT_A" --bogus
   if [[ $RC -eq 2 ]]; then pass; else fail "bad arg: RC=$RC"; fi
+
+  # 8. --web scaffolds the reviewer plus the launch-readiness gate, no .md shim;
+  #    the plain install in case 1 wrote neither web target.
+  mkrepo "$TMP/r8"; run "$TMP/r8" "$MOUNT_A" --web
+  web_ok=1; for t in "${WEB_TARGETS[@]}"; do [[ -f "$TMP/r8/$t" ]] || web_ok=0; done
+  plain_ok=1; for t in "${WEB_TARGETS[@]}"; do [[ -e "$TMP/r1/$t" ]] && plain_ok=0; done
+  if [[ $RC -eq 0 && $web_ok -eq 1 && $plain_ok -eq 1 && ! -e "$TMP/r8/.github/workflows/launch-readiness.yml.md" ]] \
+     && jq -e '.state == "scaffolded" and (.files | length == 8)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "web: RC=$RC OUT=$OUT"; fi
+
+  # 9. --web with the web template missing -> exit 1, nothing written
+  MOUNT_D="$TMP/mount-d"; mkmount "$MOUNT_D" v4; rm "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.sh"
+  mkrepo "$TMP/r9"; ERR="$(cd "$TMP/r9" && PLUGIN_MOUNT="$MOUNT_D" bash "$SCRIPT" --web 2>&1 >/dev/null)"; RC=$?
+  if [[ $RC -eq 1 ]] && grep -q 'tessl install gamussa/coding-policy' <<<"$ERR" && none_present "$TMP/r9"; then pass; else fail "web missing template: RC=$RC ERR=$ERR"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi

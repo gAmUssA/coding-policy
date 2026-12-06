@@ -50,7 +50,11 @@ bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/scaffold.sh       
 bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/scaffold.sh --override # upgrade
 ```
 
-Writes `.github/workflows/review-codex.yml` and `.github/codex-review/{prompt.md,schema.json,post-review.sh,mask-secrets.sh,assert-no-secret-leak.sh}` from the plugin's templates. Install mode refuses any pre-existing target; upgrade mode overwrites and restores every target if a write fails. A pre-existing `.github/copilot-instructions.md` is not a target and stays untouched. Emits `{"state": "scaffolded|no-op", "files": [...]}`. Proceed immediately to Step 4.
+Writes `.github/workflows/review-codex.yml` and `.github/codex-review/{prompt.md,schema.json,post-review.sh,mask-secrets.sh,assert-no-secret-leak.sh}` from the plugin's templates. Install mode refuses any pre-existing target; upgrade mode overwrites and restores every target if a write fails. A pre-existing `.github/copilot-instructions.md` is not a target and stays untouched. Emits `{"state": "scaffolded|no-op", "files": [...]}`.
+
+A repo that ships a web site adds `--web` to the same call. It also writes `.github/workflows/launch-readiness.yml` and `.github/launch-readiness/check.sh`: static PR-time checks on the built site. Set `BUILD_COMMAND` and `WEB_ROOT` in the workflow to the repo's build and its built output directory. The script header `skills/onboard-repo/templates/launch-readiness.sh` carries the contract.
+
+Proceed immediately to Step 4.
 
 ## Step 4 — Set the Reviewer Secret
 
