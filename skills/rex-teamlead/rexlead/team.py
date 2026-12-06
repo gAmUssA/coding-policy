@@ -1860,7 +1860,7 @@ class Team:
         """Which agent kind should take `role`: the installed kinds the role admits, the least used among the seats now held first.
 
         Trusts no kind: the developer's kind never reviews, and equally used kinds rotate with the task and role.
-        Only live seats count: `down --role` forgets a worker, so a closed reviewer's kind is free again."""
+        Only live seats count, the queried role's own included: `down --role` forgets a worker, so a closed reviewer's kind is free again."""
         check_name(role, "role")
         for kind in avoid:
             if kind not in AGENTS:
@@ -1868,7 +1868,7 @@ class Team:
         record = self.store.load(task)
         read_only = not (writer or role == "dev")
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
-        seats = {kind: sum(1 for name, w in record["workers"].items() if w["agent"] == kind and name != role) for kind in AGENTS}
+        seats = {kind: sum(1 for w in record["workers"].values() if w["agent"] == kind) for kind in AGENTS}
         eligible, excluded = [], []
         for kind in sorted(AGENTS):
             if kind in avoid:
@@ -1885,11 +1885,16 @@ class Team:
                 eligible.append(kind)
                 continue
             excluded.append({"agent": kind, "reason": reason})
+        held = record["workers"].get(role, {}).get("agent")
+        if held is not None:
+            # A seated role reconnects only to its own kind: `spawn` refuses another with `role_taken`.
+            ranked = sorted(AGENTS, key=lambda kind: (kind != held, seats[kind], kind))
+            return {"task": task, "role": role, "pick": held, "seated": True, "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked if kind in eligible or kind == held], "excluded": excluded}
         if not eligible:
             raise TeamError("no_agent", "no agent can take {}: {} — install another agent, or drop an `--avoid`".format(role, "; ".join("{} {}".format(e["agent"], e["reason"]) for e in excluded)))
         start = int(hashlib.sha256("{}:{}".format(task, role).encode()).hexdigest(), 16) % len(eligible)
         ranked = sorted(eligible, key=lambda kind: (seats[kind], (eligible.index(kind) - start) % len(eligible)))
-        return {"task": task, "role": role, "pick": ranked[0], "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked], "excluded": excluded}
+        return {"task": task, "role": role, "pick": ranked[0], "seated": False, "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked], "excluded": excluded}
 
     def status(self, task):
         record = self.store.load(task)

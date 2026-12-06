@@ -26,5 +26,5 @@ Options considered: prose guidance only; a ranked trust table; a deterministic `
 
 - Idle kinds get seats, and no kind holds two adjacent checks of a candidate while others sit free.
 - The pick is advice: `spawn` still accepts any kind, and independence from the developer stays the only enforced rule.
-- `suggest` counts live seats only. `down` forgets workers, so a closed reviewer's kind is free again and a rerun of the same role can repeat it; the hash rotates by role name, so a next-numbered reviewer usually differs. Seat history is not kept: persisting it would need a schema bump.
+- `suggest` counts live seats only, every role's own included. A role already seated gets its held kind as `pick` with `seated: true`, because `spawn` reconnects only to the held kind and refuses another with `role_taken`; this keeps the repeated spawn step after `not_ready` safe. `down` forgets workers, so a closed reviewer's kind is free again and a rerun of the same role can repeat it; the hash rotates by role name, so a next-numbered reviewer usually differs. Seat history is not kept: persisting it would need a schema bump.
 - Which installed kind is strong enough for a role stays the lead's call; model and effort variety is guidance, not a check.

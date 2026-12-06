@@ -44,7 +44,7 @@ skills/rex-teamlead/state-schema.md
 | `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
-| `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `candidates[]` (`agent`, `seats`, least used first), `excluded[]` (`agent`, `reason`) | None; ranks the installed agent kinds the role admits by the seats currently held in this round, rotating equal ones with the task and role; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, exit 2 for an unknown `--avoid` |
+| `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `seated`, `candidates[]` (`agent`, `seats`, least used first), `excluded[]` (`agent`, `reason`) | None; ranks the installed agent kinds the role admits by the seats currently held in this round, rotating equal ones with the task and role; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, exit 2 for an unknown `--avoid` |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept`, `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
 
@@ -79,7 +79,11 @@ spawn as `not_ready` (Step 4).
 
 Pick a short task id (`[a-z][a-z0-9-]{0,30}`). Trust no agent kind.
 
-- Take every agent from `suggest --task <task> --role <role>`, run before each `spawn` once Step 2 has opened the task; its `pick` is the `--agent` of the developer and each `<other-kind>` below
+- Take every agent from `suggest --task <task> --role <role>`
+- Run it once Step 2 has opened the task
+- Steps 4, 11 and 17 and the adviser and judge sequences run it before each `spawn`
+- Its `pick` is that `--agent`
+- A role already seated gets its held kind as `pick` (`seated: true`), the kind `spawn` reconnects to on a repeated step
 - Deviate from the `pick` only for a stated reason: the operator names an agent, or one is out of quota or broken, which the next `suggest` skips with `--avoid <agent>`
 - Developer, reviewer, tester, judge, designer and architect are different kinds wherever the installed kinds allow
 - One kind never holds two adjacent checks of the same candidate while another eligible kind sits unused
@@ -162,7 +166,13 @@ For an `authorized: false` round it also quotes the operator's grant: the reposi
 ## Step 4 — Spawn the Developer
 
 Provisions a writer worktree on branch `team/<task>-dev` under
-`~/.worktrees/` and starts the agent in its own tab:
+`~/.worktrees/` and starts the agent in its own tab. Take `--agent` from the `pick` of:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role dev
+```
+
+`no_agent` means no installed kind can take the role: install one, or drop an `--avoid`.
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role dev --agent <claude|codex|grok|pi|copilot|agy> [--model <id>] [--effort <level>]
@@ -323,13 +333,19 @@ Route on `verdict`:
 `<review-role>` is `review` for the first review
 and `review-<n>` for the `n`th, so each candidate gets a fresh reviewer; use
 the same `<review-role>` through Step 15. The reviewer gets a read-only
-checkout of the candidate:
+checkout of the candidate. Take `--agent` from the `pick` of:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <review-role> --agent <other-kind> --ref <candidate-sha> --read-only
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role <review-role>
 ```
 
-Handle `not_ready` and `agent_failed` as in Step 4. `not_independent` means
+`<level>` is at or above the developer's effort and `<id>` names a model other than the developer's:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <review-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
+```
+
+Handle `no_agent`, `not_ready` and `agent_failed` as in Step 4. `not_independent` means
 the reviewer's agent matches the developer's; spawn again with another kind. Once `state` is `idle` or `done`, proceed
 immediately to Step 12.
 
@@ -421,13 +437,19 @@ Proceed to Step 17 only after `package` succeeds.
 
 `<test-role>` is `test` for the first test and `test-<n>` for the `n`th. The
 tester gets a read-only checkout of the candidate, from an agent kind other
-than the developer's:
+than the developer's. Take `--agent` from the `pick` of:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <test-role> --agent <other-kind> --ref <candidate-sha> --read-only
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role <test-role>
 ```
 
-Handle `not_ready`, `agent_failed` and `not_independent` as in Step 11. Once
+`<level>` and `<id>` follow Step 11:
+
+```bash
+bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <test-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
+```
+
+Handle `no_agent`, `not_ready`, `agent_failed` and `not_independent` as in Step 11. Once
 `state` is `idle` or `done`, proceed immediately to Step 18.
 
 ## Step 18 — Dispatch the Tester
