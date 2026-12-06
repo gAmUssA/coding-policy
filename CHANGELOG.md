@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 1.20.1 — 2026-12-06
+
+### Fixed
+
+- **Rex adviser spawn refuses a legacy writer**. A schema-12 record could hold a writer with a branch under the role `design` or `architect`; `spawn` reconnected to it as the read-only adviser. It now exits 1 `role_taken` and names `down --role`, so no persisted field is reinterpreted. Proven by a regression test that fails with the check reverted. Closes #149.
+
 ## 1.20.0 — 2026-12-06
 
 ### Added
