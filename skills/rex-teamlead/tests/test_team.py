@@ -1736,6 +1736,7 @@ class AdvisoryRoleTest(Fixture):
             (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
             code, _, err = self.spawn(fake, role, "--ref", base, "--read-only", *extra)
             self.assertEqual((code, err["error"]["code"]), (1, "role_taken"), role)
+            self.assertIn("`{}-2`".format(role), err["error"]["message"])
             self.assertEqual(self.state()["workers"][role]["branch"], "team/t1-" + role)
 
     def test_no_other_role_takes_the_architect_floor(self):
