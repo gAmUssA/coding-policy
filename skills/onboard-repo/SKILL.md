@@ -2,12 +2,14 @@
 name: onboard-repo
 description: >
   Bootstrap a consumer repo onto gamussa/coding-policy: install the plugin at `latest`,
-  gitignore tessl's generated artifacts, scaffold the Codex policy-review workflow,
+  gitignore tessl's generated artifacts, scaffold the Codex policy-review workflow
+  (and, for a web site repo, a static launch-readiness gate with --web),
   set the CODEX_AUTH_JSON secret, then commit and ship via the
   release skill. Use when the user wants to add, install, enable, scaffold, set up, wire
   up, or enroll coding-policy / an automated policy review / a PR reviewer in a repo.
   Also use to upgrade or refresh the reviewer files in a repo that already has them
-  (override mode: "upgrade", "update", "refresh", "--override").
+  (override mode: "upgrade", "update", "refresh", "--override"). Also use to add
+  a launch-readiness, pre-launch or web-site PR check to a web repo ("--web").
 ---
 
 # Onboard Repo Skill

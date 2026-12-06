@@ -10,6 +10,8 @@
 #   5. a fragment with no <html> tag is not a page; a site of only fragments has no verdict (exit 2).
 #   6. a debugger statement in a script fails; console.log only warns.
 #   7. no argument, a missing root, an empty root: exit 2.
+#   8. minified markup with unquoted attributes passes.
+#   9. an unreadable file or directory ends the run with exit 2, never a pass.
 #
 # Run: bash skills/onboard-repo/tests/test_launch_readiness.sh
 set -uo pipefail
@@ -19,8 +21,8 @@ unset TEST_SUMMARY_TOKEN
 
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="${SKILL_DIR}/templates/launch-readiness.sh"
-[[ -f "$SCRIPT" ]] || { echo "fatal: launch-readiness.sh not found at $SCRIPT" >&2; exit 2; }
-command -v jq >/dev/null 2>&1 || { echo "fatal: jq required" >&2; exit 2; }
+[[ -f "$SCRIPT" ]] || { echo "fatal: launch-readiness.sh not found at $SCRIPT — run this suite from a checkout of the plugin" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "fatal: jq required — install with 'brew install jq' (macOS) or 'apt install jq' (Debian/Ubuntu)" >&2; exit 2; }
 
 PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); }
@@ -41,7 +43,7 @@ run() { OUT="$(bash "$SCRIPT" "$@" 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")
 ids() { jq -r '[.findings[].id] | sort | join(",")' <<<"$OUT"; }
 
 main() {
-  TMP="$(mktemp -d)" || { echo "fatal: mktemp" >&2; exit 2; }
+  TMP="$(mktemp -d)" || { echo "fatal: mktemp failed — check that TMPDIR is writable" >&2; exit 2; }
   trap cleanup EXIT
 
   # 1. accept: a complete site
@@ -81,10 +83,30 @@ main() {
   mkdir -p "$TMP/empty"; run "$TMP/empty"; empty_rc=$RC
   if [[ $none_rc -eq 2 && $missing_rc -eq 2 && $empty_rc -eq 2 && -z "$OUT" ]]; then pass; else fail "no verdict: none=$none_rc missing=$missing_rc empty=$empty_rc"; fi
 
+  # 8. minifier output drops attribute quotes; the tags are still present
+  mkdir -p "$TMP/min"; : > "$TMP/min/robots.txt"; : > "$TMP/min/sitemap.xml"; : > "$TMP/min/404.html"
+  printf '<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Hi</title><meta name=description content="A page"><link rel=canonical href=https://example.test/><link rel=icon href=/i.png><meta property=og:title content=Hi><meta property=og:description content=Hi>\n' > "$TMP/min/index.html"
+  run "$TMP/min"
+  if [[ $RC -eq 0 && "$(jq -c '.summary' <<<"$OUT")" == '{"errors":0,"warnings":0}' ]]; then pass; else fail "minified: RC=$RC OUT=$OUT"; fi
+
+  # 9. a read failure is no verdict (root ignores mode bits, so skip there)
+  if [[ "$(id -u)" == "0" ]]; then
+    pass
+  else
+    complete_site "$TMP/unreadable-file"; printf 'x\n' > "$TMP/unreadable-file/app.js"; chmod 000 "$TMP/unreadable-file/app.js"
+    run "$TMP/unreadable-file"; file_rc=$RC; file_out="$OUT"
+    complete_site "$TMP/unreadable-dir"; mkdir "$TMP/unreadable-dir/sub"; chmod 000 "$TMP/unreadable-dir/sub"
+    run "$TMP/unreadable-dir"; dir_rc=$RC; dir_out="$OUT"
+    chmod 755 "$TMP/unreadable-dir/sub"; chmod 644 "$TMP/unreadable-file/app.js"
+    if [[ $file_rc -eq 2 && -z "$file_out" && $dir_rc -eq 2 && -z "$dir_out" ]]; then pass; else fail "read failure: file=$file_rc dir=$dir_rc"; fi
+  fi
+
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi
   echo "PASSED: all ${PASS} checks"
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
