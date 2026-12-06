@@ -1841,6 +1841,25 @@ class SuggestTest(Fixture):
             picks.add(first)
         self.assertGreater(len(picks), 2, picks)
 
+    def test_writer_ranks_a_developer_role_not_named_dev(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        plain = self.suggest(fake, "dev-2")[1]
+        writer = self.suggest(fake, "dev-2", "--writer")[1]
+        self.assertNotIn("claude", {c["agent"] for c in plain["candidates"]})
+        self.assertIn("claude", {c["agent"] for c in writer["candidates"]})
+
+    def test_a_closed_reviewers_kind_is_free_again(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        ref = git_out("rev-parse", "HEAD", cwd=self.repo)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", ref, "--read-only")[0], 0)
+        held = {c["agent"]: c["seats"] for c in self.suggest(fake, "test")[1]["candidates"]}
+        self.assertEqual(held["codex"], 1)
+        self.cli(fake, "down", "--task", "t1", "--role", "review")
+        freed = {c["agent"]: c["seats"] for c in self.suggest(fake, "test")[1]["candidates"]}
+        self.assertEqual(freed["codex"], 0)
+
     def test_a_bad_avoid_is_a_usage_error(self):
         fake = FakeRex()
         self.spawned(fake)

@@ -1856,16 +1856,17 @@ class Team:
         return {"task": task, "base": record["base"], "entries": record["ledger"],
                 "diagnoses": [{"judge": d["judge"], "remedy": d["remedy"], "bound": d.get("bound"), "candidate": d["candidate"], "report": d["report"]} for d in record["diagnoses"]]}
 
-    def suggest(self, task, role, avoid=()):
-        """Which agent kind should take `role`: the installed kinds the role admits, the least used in this round first.
+    def suggest(self, task, role, avoid=(), writer=False):
+        """Which agent kind should take `role`: the installed kinds the role admits, the least used among the seats now held first.
 
-        Trusts no kind: the developer's kind never reviews, and equally used kinds rotate with the task and role."""
+        Trusts no kind: the developer's kind never reviews, and equally used kinds rotate with the task and role.
+        Only live seats count: `down --role` forgets a worker, so a closed reviewer's kind is free again."""
         check_name(role, "role")
         for kind in avoid:
             if kind not in AGENTS:
                 raise UsageError("--avoid must be one of " + ", ".join(sorted(AGENTS)))
         record = self.store.load(task)
-        read_only = role != "dev"
+        read_only = not (writer or role == "dev")
         writers = {w["agent"] for w in record["workers"].values() if w.get("branch")}
         seats = {kind: sum(1 for name, w in record["workers"].items() if w["agent"] == kind and name != role) for kind in AGENTS}
         eligible, excluded = [], []
@@ -2071,6 +2072,7 @@ def parser():
     sg.add_argument("--task", required=True)
     sg.add_argument("--role", required=True)
     sg.add_argument("--avoid", action="append", default=[])
+    sg.add_argument("--writer", action="store_true")
     st = sub.add_parser("status")
     st.add_argument("--task", required=True)
     dn = sub.add_parser("down")
@@ -2120,7 +2122,7 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
         elif args.command == "status":
             result = team.status(args.task)
         elif args.command == "suggest":
-            result = team.suggest(args.task, args.role, args.avoid)
+            result = team.suggest(args.task, args.role, args.avoid, args.writer)
         elif args.command == "candidate":
             result = team.candidate(args.task, args.role, args.sha)
         elif args.command == "check":

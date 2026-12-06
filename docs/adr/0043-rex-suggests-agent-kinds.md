@@ -16,7 +16,7 @@ Options considered: prose guidance only; a ranked trust table; a deterministic `
 
 ## Decision
 
-- `team suggest --task <t> --role <r> [--avoid <agent>]...` returns the installed agent kinds the role admits, least used in this round first, with the excluded kinds and why.
+- `team suggest --task <t> --role <r> [--avoid <agent>]...` returns the installed agent kinds the role admits, least used among the seats now held first, with the excluded kinds and why.
 - A read-only role never gets the developer's kind. `pi` is excluded from picks (seated only on request, it needs `--model <provider>/<id>`). A kind not on `PATH` or named in `--avoid` is excluded.
 - Equal use rotates by a hash of the task and role, so rounds spread across kinds; the same inputs give the same answer.
 - `SKILL.md` Step 1 tells the lead to take every `--agent` from `suggest`, deviate only for a stated reason, vary model and effort per role, and give its own kind no preference.
@@ -26,5 +26,5 @@ Options considered: prose guidance only; a ranked trust table; a deterministic `
 
 - Idle kinds get seats, and no kind holds two adjacent checks of a candidate while others sit free.
 - The pick is advice: `spawn` still accepts any kind, and independence from the developer stays the only enforced rule.
-- `suggest` knows seats in this round only. `down` forgets workers, so it cannot balance across rounds; the hash rotation spreads them statistically.
+- `suggest` counts live seats only. `down` forgets workers, so a closed reviewer's kind is free again and a rerun of the same role can repeat it; the hash rotates by role name, so a next-numbered reviewer usually differs. Seat history is not kept: persisting it would need a schema bump.
 - Which installed kind is strong enough for a role stays the lead's call; model and effort variety is guidance, not a check.
