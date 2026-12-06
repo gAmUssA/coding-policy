@@ -1725,6 +1725,19 @@ class AdvisoryRoleTest(Fixture):
         code, _, err = self.spawn(fake, "architect", "--ref", base, "--read-only", "--model", "gpt-x", "--effort", "xhigh")
         self.assertEqual((code, err["error"]["code"]), (1, "tier_mismatch"))
 
+    def test_an_adviser_role_never_reconnects_to_a_legacy_writer_held_under_its_name(self):
+        for role, extra in (("design", ()), ("architect", ("--model", "gpt-x", "--effort", "high"))):
+            self.setUp()
+            fake = FakeRex()
+            base = self.base(fake)
+            self.assertEqual(self.spawn(fake, role, "--ref", base, "--read-only", *extra)[0], 0)
+            record = self.state()
+            record["workers"][role]["branch"] = "team/t1-" + role
+            (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+            code, _, err = self.spawn(fake, role, "--ref", base, "--read-only", *extra)
+            self.assertEqual((code, err["error"]["code"]), (1, "role_taken"), role)
+            self.assertEqual(self.state()["workers"][role]["branch"], "team/t1-" + role)
+
     def test_no_other_role_takes_the_architect_floor(self):
         fake = FakeRex()
         base = self.base(fake)

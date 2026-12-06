@@ -893,6 +893,9 @@ class Team:
         record = self.store.load(task)
         held = record["workers"].get(role)
         if held is not None:
+            if (DESIGNER_ROLE.fullmatch(role) or ARCHITECT_ROLE.fullmatch(role)) and held.get("branch"):
+                # A schema-12 record may hold a writer under an adviser's name; an adviser never reuses one.
+                raise TeamError("role_taken", "{} holds a writer worktree on branch {}, not a read-only adviser — `team down --task {} --role {}`, then spawn again".format(role, held["branch"], task, role))
             if held["agent"] == agent and held["block"] in self.rex.live_blocks(record["session"]):
                 # Repeating a spawn reconnects to the worker it started, at the tier it started with.
                 for flag, asked, had in (("--model", model, held.get("model")), ("--effort", effort, held.get("effort"))):
