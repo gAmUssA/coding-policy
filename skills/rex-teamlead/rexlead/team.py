@@ -23,6 +23,7 @@ import datetime as dt
 import fcntl
 import functools
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -895,7 +896,9 @@ class Team:
         if held is not None:
             if (DESIGNER_ROLE.fullmatch(role) or ARCHITECT_ROLE.fullmatch(role)) and held.get("branch"):
                 # A schema-12 record may hold a writer under an adviser's name; an adviser never reuses one.
-                raise TeamError("role_taken", "{} holds a writer worktree on branch {}, not a read-only adviser — `team down --task {} --role {}` closes it (its worktree stays), then spawn the adviser under a fresh numbered role such as `{}-2`".format(role, held["branch"], task, role, role.split("-")[0]))
+                family = role.split("-")[0]
+                fresh = next("{}-{}".format(family, n) for n in itertools.count(2) if "{}-{}".format(family, n) not in record["workers"])
+                raise TeamError("role_taken", "{} holds a writer worktree on branch {}, not a read-only adviser — `team down --task {} --role {}` closes it (its worktree stays), then spawn the adviser as `{}`".format(role, held["branch"], task, role, fresh))
             if held["agent"] == agent and held["block"] in self.rex.live_blocks(record["session"]):
                 # Repeating a spawn reconnects to the worker it started, at the tier it started with.
                 for flag, asked, had in (("--model", model, held.get("model")), ("--effort", effort, held.get("effort"))):

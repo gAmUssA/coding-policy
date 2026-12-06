@@ -1736,8 +1736,19 @@ class AdvisoryRoleTest(Fixture):
             (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
             code, _, err = self.spawn(fake, role, "--ref", base, "--read-only", *extra)
             self.assertEqual((code, err["error"]["code"]), (1, "role_taken"), role)
-            self.assertIn("`{}-2`".format(role), err["error"]["message"])
+            self.assertIn("as `{}-2`".format(role), err["error"]["message"])
             self.assertEqual(self.state()["workers"][role]["branch"], "team/t1-" + role)
+
+    def test_the_legacy_writer_refusal_names_the_next_unused_numbered_role(self):
+        fake = FakeRex()
+        base = self.base(fake)
+        self.assertEqual(self.spawn(fake, "design-2", "--ref", base, "--read-only")[0], 0)
+        record = self.state()
+        record["workers"]["design-2"]["branch"] = "team/t1-design-2"
+        (Path(self.env["REX_TEAM_HOME"]) / "t1.json").write_text(json.dumps(record))
+        code, _, err = self.spawn(fake, "design-2", "--ref", base, "--read-only")
+        self.assertEqual((code, err["error"]["code"]), (1, "role_taken"))
+        self.assertIn("as `design-3`", err["error"]["message"])
 
     def test_no_other_role_takes_the_architect_floor(self):
         fake = FakeRex()
