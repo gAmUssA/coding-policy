@@ -15,7 +15,7 @@ import shlex
 import shutil
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 from typing import Callable
@@ -428,6 +428,19 @@ class SupervisionTest(unittest.TestCase):
         args = parser.parse_args(["supervision-bind", "--record", str(missing), "--now", AT])
         with self.assertRaisesRegex(UsageError, "missing"):
             runtime.run_command(args, self.path, AT)
+
+    def test_timestamp_requires_the_canonical_t_separator(self):
+        parser = argparse.ArgumentParser()
+        runtime.register_commands(parser.add_subparsers(dest="command", required=True), argparse.ArgumentParser(add_help=False))
+        bad = parser.parse_args(["supervision-resume", "--now", "2026-10-14x12:00:00+00:00"])
+        with self.assertRaises(UsageError):
+            runtime.run_command(bad, self.path, AT)
+        expected = datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc)
+        for good in ("2026-10-14T12:00:00+00:00", "2026-10-14T12:00:00Z"):
+            args = parser.parse_args(["supervision-resume", "--now", good])
+            result = runtime.run_command(args, self.path, AT)
+            self.assertTrue(result["resumed"])
+            self.assertEqual(store.timestamp(good), expected)
 
     def test_mutating_command_inputs_produce_ack_and_resolution_receipts(self):
         parser = argparse.ArgumentParser()

@@ -9,8 +9,9 @@ if ROOT not in sys.path:
 
 import copy
 import unittest
+from datetime import datetime, timezone
 
-from teamlead.chronology import assignment_after, latest_assignment
+from teamlead.chronology import assignment_after, latest_assignment, timestamp
 from teamlead.errors import UsageError
 
 
@@ -54,6 +55,22 @@ class ChronologyTests(unittest.TestCase):
         history.append(self.row("2026-02-03T10:00:00Z"))
         with self.assertRaisesRegex(UsageError, "tied"):
             latest_assignment(history, role="developer", before=0)
+
+    def test_timestamp_requires_the_canonical_t_separator(self):
+        bad = [self.row("2026-10-14x12:00:00+00:00")]
+        with self.assertRaises(UsageError):
+            latest_assignment(bad)
+        offset = [self.row("2026-10-14T12:00:00+00:00")]
+        zulu = [self.row("2026-10-14T12:00:00Z")]
+        self.assertEqual(latest_assignment(offset), (0, offset[0]))
+        self.assertEqual(latest_assignment(zulu), (0, zulu[0]))
+        tied = [self.row("2026-10-14T12:00:00+00:00"), self.row("2026-10-14T12:00:00Z")]
+        with self.assertRaisesRegex(UsageError, "tied"):
+            latest_assignment(tied)
+        self.assertEqual(timestamp("2026-10-14T12:00:00+00:00", "Assignment chronology"),
+                         datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc))
+        self.assertEqual(timestamp("2026-10-14T12:00:00Z", "Assignment chronology"),
+                         datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc))
 
 
 if __name__ == "__main__":

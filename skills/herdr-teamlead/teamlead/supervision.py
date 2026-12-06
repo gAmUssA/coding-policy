@@ -13,9 +13,10 @@ Resolving enrollment ends observation only and grants no task completion.
 
 import hashlib
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
+from .chronology import parse_iso8601
 from .errors import StateError, UsageError
 from .state import default_state_path, save_state, state_lock
 
@@ -25,7 +26,7 @@ DEFAULT_RECHECK_SECONDS = 30
 
 def timestamp(value):
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = parse_iso8601(value)
     except (AttributeError, TypeError, ValueError):
         raise UsageError("Pass an ISO timestamp with an explicit timezone.", {}) from None
     if parsed.tzinfo is None:

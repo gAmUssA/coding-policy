@@ -11,11 +11,22 @@ from datetime import datetime
 from .errors import UsageError
 
 
+def parse_iso8601(value):
+    """Parse an ISO-8601 timestamp whose date and time are separated by ``T``.
+
+    A trailing ``Z`` means UTC. ``datetime.fromisoformat`` accepts any single
+    character as that separator; any other character is a ``ValueError``.
+    """
+    if isinstance(value, str) and len(value) > 10 and value[10] != "T":
+        raise ValueError("ISO-8601 timestamp must use a T between the date and the time")
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
 def timestamp(value, label):
     if not isinstance(value, str) or not value.strip() or value != value.strip():
         raise UsageError("{} needs its original ISO-8601 timestamp with timezone; recover the event evidence without rewriting assignment history.".format(label), {})
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = parse_iso8601(value)
     except ValueError:
         raise UsageError("{} must be an ISO-8601 timestamp with timezone; recover the original event evidence.".format(label), {}) from None
     if parsed.tzinfo is None:

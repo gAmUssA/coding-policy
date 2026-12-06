@@ -329,6 +329,17 @@ class BadArgumentsTest(PreflightCase):
                 argv[argv.index("--now") + 1] = bad
                 self.assert_refused(argv, "ISO-8601 timestamp with a timezone")
 
+    def test_a_non_t_separator_now_is_refused_and_canonical_forms_pass(self):
+        argv = self.argv()
+        argv[argv.index("--now") + 1] = "2026-10-14x12:00:00+00:00"
+        self.assert_refused(argv, "ISO-8601 timestamp with a timezone")
+        for good in ("2026-10-14T12:00:00+00:00", "2026-10-14T12:00:00Z"):
+            argv = self.argv()
+            argv[argv.index("--now") + 1] = good
+            code, out, err = self.run_preflight(argv)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out)["verdict"], "ready")
+
     def test_head_without_base_is_refused(self):
         self.assert_refused(self.argv(base=False) + ["--head", self.head], "--base")
 
