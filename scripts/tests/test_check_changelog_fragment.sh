@@ -24,6 +24,8 @@
 #  15. CHANGELOG.md replaced by a directory  -> exit 1, not a regular file
 #  16. changelog.d/README.md is a directory  -> exit 1, not a regular file
 #  17. regular files, including mode 100755  -> exit 0
+#  18. CHANGELOG.md deleted, run from a subdirectory -> exit 1
+#  19. CHANGELOG.md is a symlink (mode 120000) -> exit 1
 #
 # Run: bash scripts/tests/test_check_changelog_fragment.sh
 set -uo pipefail
@@ -225,6 +227,31 @@ main() {
   run "$TMP/17"
   if [[ $RC -eq 0 && "$readme_mode" == "100755" ]] && jq -e '.ok and .errors == []' <<<"$OUT" >/dev/null 2>&1; then pass
   else fail "regular file: RC=$RC MODE=$readme_mode OUT=$OUT ERR=$ERR"; fi
+
+  # 18. Deleting CHANGELOG.md is still caught when the script runs from a
+  # subdirectory. A cwd-relative ls-tree pathspec misses the root path and
+  # the deletion check passes.
+  repo "$TMP/18"; rm "$TMP/18/CHANGELOG.md"; commit "$TMP/18"
+  mkdir -p "$TMP/18/sub" || { echo "fatal: mkdir $TMP/18/sub" >&2; exit 2; }
+  OUT="$(cd "$TMP/18/sub" && bash "$SCRIPT" main pr 2>"$TMP/18.err")"; RC=$?
+  ERR="$(cat "$TMP/18.err")"
+  if [[ $RC -eq 1 ]] && grep -q 'CHANGELOG.md: the PR deletes it' <<<"$ERR"; then pass
+  else fail "subdirectory deletion: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  # 19. A symlink is mode 120000, not a regular file.
+  repo "$TMP/19"; rm "$TMP/19/CHANGELOG.md"
+  printf 'target\n' > "$TMP/19/changelog-target.md"
+  ln -s changelog-target.md "$TMP/19/CHANGELOG.md"
+  commit "$TMP/19"
+  link_mode="$(git -C "$TMP/19" ls-tree HEAD -- CHANGELOG.md)"
+  link_mode="${link_mode%% *}"
+  if [[ "$link_mode" != "120000" ]]; then
+    echo "fatal: expected symlink mode 120000 in $TMP/19, got ${link_mode}" >&2
+    exit 2
+  fi
+  run "$TMP/19"
+  if [[ $RC -eq 1 ]] && grep -q 'CHANGELOG.md: mode 120000 is not a regular file' <<<"$ERR"; then pass
+  else fail "changelog symlink: RC=$RC MODE=$link_mode OUT=$OUT ERR=$ERR"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi

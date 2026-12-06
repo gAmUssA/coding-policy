@@ -10,15 +10,24 @@ from datetime import datetime
 
 from .errors import UsageError
 
+# Digits, hyphens, and the week marker. Extended ``YYYY-MM-DD``, basic
+# ``YYYYMMDD``, and week dates all put ``T`` immediately after this run.
+_DATE_CHARS = frozenset("0123456789-W")
+
 
 def parse_iso8601(value):
     """Parse an ISO-8601 timestamp whose date and time are separated by ``T``.
 
-    A trailing ``Z`` means UTC. ``datetime.fromisoformat`` accepts any single
-    character as that separator; any other character is a ``ValueError``.
+    A trailing ``Z`` means UTC. The date token is the leading run of
+    ``_DATE_CHARS``. ``datetime.fromisoformat`` accepts any single character
+    after that token; any other character is a ``ValueError``.
     """
-    if isinstance(value, str) and len(value) > 10 and value[10] != "T":
-        raise ValueError("ISO-8601 timestamp must use a T between the date and the time")
+    if isinstance(value, str):
+        index = 0
+        while index < len(value) and value[index] in _DATE_CHARS:
+            index += 1
+        if index < len(value) and value[index] != "T":
+            raise ValueError("ISO-8601 timestamp must use a T between the date and the time")
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 

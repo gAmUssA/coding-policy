@@ -432,15 +432,39 @@ class SupervisionTest(unittest.TestCase):
     def test_timestamp_requires_the_canonical_t_separator(self):
         parser = argparse.ArgumentParser()
         runtime.register_commands(parser.add_subparsers(dest="command", required=True), argparse.ArgumentParser(add_help=False))
-        bad = parser.parse_args(["supervision-resume", "--now", "2026-10-14x12:00:00+00:00"])
-        with self.assertRaises(UsageError):
-            runtime.run_command(bad, self.path, AT)
-        expected = datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc)
-        for good in ("2026-10-14T12:00:00+00:00", "2026-10-14T12:00:00Z"):
+        for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00"):
+            args = parser.parse_args(["supervision-resume", "--now", bad])
+            with self.subTest(now=bad), self.assertRaises(UsageError):
+                runtime.run_command(args, self.path, AT)
+        cases = {
+            "20261014T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026-10-14T12:00:00.5-04:00": datetime(2026, 10, 14, 12, 0, 0, 500000, tzinfo=timezone(timedelta(hours=-4))),
+            "2026-10-14T12:00:00+00:00": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026-10-14T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+        }
+        for good, expected in cases.items():
             args = parser.parse_args(["supervision-resume", "--now", good])
-            result = runtime.run_command(args, self.path, AT)
-            self.assertTrue(result["resumed"])
-            self.assertEqual(store.timestamp(good), expected)
+            with self.subTest(now=good):
+                result = runtime.run_command(args, self.path, AT)
+                self.assertTrue(result["resumed"])
+                self.assertEqual(store.timestamp(good), expected)
+
+    def test_a_stored_space_separator_still_loads(self):
+        self.member()
+        self.watch()
+        path = store.store_path(self.path)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        legacy = "2026-09-01 12:00:00+00:00"
+        document["binding"]["at"] = legacy
+        watcher = document["watchers"][-1]
+        watcher["status"] = "running"
+        watcher["heartbeat"] = legacy
+        path.write_text(json.dumps(document), encoding="utf-8")
+        loaded = store.load(self.path)
+        self.assertEqual(loaded["binding"]["at"], legacy)
+        result = runtime.status(self.path, AT, probe=self.probe)
+        self.assertEqual(result["watcher"]["state"], "live")
+        self.assertEqual(result["watcher"]["heartbeat"], legacy)
 
     def test_mutating_command_inputs_produce_ack_and_resolution_receipts(self):
         parser = argparse.ArgumentParser()

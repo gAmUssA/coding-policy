@@ -170,10 +170,12 @@ is_shipped() {
 # entry_mode <ref> <path>: print the git mode of path at ref (100644, 100755,
 # 040000, 120000, ...), or nothing when the path is absent. `git ls-tree`
 # names the entry itself for a blob and for a tree, so a directory does not
-# read as missing. Returns 2 on a git failure or an unexpected listing.
+# read as missing. `:(top)` reads path from the repository root; a plain
+# pathspec is relative to the current directory and would miss a deletion
+# run from a subdirectory. Returns 2 on a git failure or an unexpected listing.
 entry_mode() {
   local ref="$1" path="$2" line got mode
-  line=$(git ls-tree "$ref" -- "$path") \
+  line=$(git ls-tree --full-name "$ref" -- ":(top)${path}") \
     || { echo "error: cannot read the tree entry for ${path} at ${ref} — fetch full history (fetch-depth: 0) and re-run" >&2; return 2; }
   if [[ -z "$line" ]]; then
     return 0

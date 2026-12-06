@@ -9,7 +9,7 @@ if ROOT not in sys.path:
 
 import copy
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from teamlead.chronology import assignment_after, latest_assignment, timestamp
 from teamlead.errors import UsageError
@@ -57,20 +57,24 @@ class ChronologyTests(unittest.TestCase):
             latest_assignment(history, role="developer", before=0)
 
     def test_timestamp_requires_the_canonical_t_separator(self):
-        bad = [self.row("2026-10-14x12:00:00+00:00")]
-        with self.assertRaises(UsageError):
-            latest_assignment(bad)
-        offset = [self.row("2026-10-14T12:00:00+00:00")]
-        zulu = [self.row("2026-10-14T12:00:00Z")]
-        self.assertEqual(latest_assignment(offset), (0, offset[0]))
-        self.assertEqual(latest_assignment(zulu), (0, zulu[0]))
+        for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00"):
+            with self.subTest(at=bad), self.assertRaises(UsageError):
+                latest_assignment([self.row(bad)])
+        accepted = {
+            "2026-10-14T12:00:00+00:00": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026-10-14T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "20261014T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026W423T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026-10-14T12:00:00.5-04:00": datetime(2026, 10, 14, 12, 0, 0, 500000, tzinfo=timezone(timedelta(hours=-4))),
+        }
+        for at, expected in accepted.items():
+            with self.subTest(at=at):
+                history = [self.row(at)]
+                self.assertEqual(latest_assignment(history), (0, history[0]))
+                self.assertEqual(timestamp(at, "Assignment chronology"), expected)
         tied = [self.row("2026-10-14T12:00:00+00:00"), self.row("2026-10-14T12:00:00Z")]
         with self.assertRaisesRegex(UsageError, "tied"):
             latest_assignment(tied)
-        self.assertEqual(timestamp("2026-10-14T12:00:00+00:00", "Assignment chronology"),
-                         datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc))
-        self.assertEqual(timestamp("2026-10-14T12:00:00Z", "Assignment chronology"),
-                         datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc))
 
 
 if __name__ == "__main__":
