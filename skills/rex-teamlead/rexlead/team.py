@@ -1886,15 +1886,20 @@ class Team:
                 continue
             excluded.append({"agent": kind, "reason": reason})
         held = record["workers"].get(role, {}).get("agent")
+        if not eligible and held is None:
+            raise TeamError("no_agent", "no agent can take {}: {} — report the missing kinds to the operator with their install commands, or drop an `--avoid`".format(role, "; ".join("{} {}".format(e["agent"], e["reason"]) for e in excluded)))
+        start = int(hashlib.sha256("{}:{}".format(task, role).encode()).hexdigest(), 16) % len(eligible) if eligible else 0
+        ranked = sorted(eligible, key=lambda kind: (seats[kind], (eligible.index(kind) - start) % len(eligible)))
+        out = {"task": task, "role": role, "pick": ranked[0] if held is None else held, "seated": held is not None}
         if held is not None:
             # A seated role reconnects only to its own kind: `spawn` refuses another with `role_taken`.
-            ranked = sorted(AGENTS, key=lambda kind: (kind != held, seats[kind], kind))
-            return {"task": task, "role": role, "pick": held, "seated": True, "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked if kind in eligible or kind == held], "excluded": excluded}
-        if not eligible:
-            raise TeamError("no_agent", "no agent can take {}: {} — install another agent, or drop an `--avoid`".format(role, "; ".join("{} {}".format(e["agent"], e["reason"]) for e in excluded)))
-        start = int(hashlib.sha256("{}:{}".format(task, role).encode()).hexdigest(), 16) % len(eligible)
-        ranked = sorted(eligible, key=lambda kind: (seats[kind], (eligible.index(kind) - start) % len(eligible)))
-        return {"task": task, "role": role, "pick": ranked[0], "seated": False, "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked], "excluded": excluded}
+            now = next((e["reason"] for e in excluded if e["agent"] == held), None)
+            excluded = [e for e in excluded if e["agent"] != held]
+            if held not in ranked:
+                ranked.append(held)
+            out["note"] = "{} is seated as {}{}; `spawn` reconnects only to it. To change the kind, run `team down --task {} --role {}` (it needs a saved retrospective), then `suggest` again".format(role, held, " ({} now)".format(now) if now else "", task, role)
+        out.update({"candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked], "excluded": excluded})
+        return out
 
     def status(self, task):
         record = self.store.load(task)

@@ -44,7 +44,7 @@ skills/rex-teamlead/state-schema.md
 | `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
-| `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `seated`, `candidates[]` (`agent`, `seats`, least used first), `excluded[]` (`agent`, `reason`) | None; ranks the installed agent kinds the role admits by the seats currently held in this round, rotating equal ones with the task and role; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, exit 2 for an unknown `--avoid` |
+| `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `seated`, `note` (seated only), `candidates[]` (`agent`, `seats`, least used first), `excluded[]` (`agent`, `reason`) | None; for an unseated role, ranks the installed agent kinds the role admits by the seats currently held in this round, rotating equal ones with the task and role; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, exit 2 for an unknown `--avoid`. For a seated role it never fails with `no_agent`: `pick` is the held kind with `seated: true`, whatever `--avoid` or installation says, the held kind is left out of `excluded` and added last to `candidates` when ineligible, and `note` gives its reason and the `down` that changes it |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept`, `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
 
@@ -84,6 +84,7 @@ Pick a short task id (`[a-z][a-z0-9-]{0,30}`). Trust no agent kind.
 - Steps 4, 11 and 17 and the adviser and judge sequences run it before each `spawn`
 - Its `pick` is that `--agent`
 - A role already seated gets its held kind as `pick` (`seated: true`), the kind `spawn` reconnects to on a repeated step
+- `--avoid` never moves that pick: its `note` says `down` the role first to change the kind
 - Deviate from the `pick` only for a stated reason: the operator names an agent, or one is out of quota or broken, which the next `suggest` skips with `--avoid <agent>`
 - Developer, reviewer, tester, judge, designer and architect are different kinds wherever the installed kinds allow
 - One kind never holds two adjacent checks of the same candidate while another eligible kind sits unused
@@ -172,7 +173,7 @@ Provisions a writer worktree on branch `team/<task>-dev` under
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role dev
 ```
 
-`no_agent` means no installed kind can take the role: install one, or drop an `--avoid`.
+`no_agent` means no installed kind can take the role: report the missing kinds and their install commands to the operator and install nothing, or drop an `--avoid`.
 
 ```bash
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role dev --agent <claude|codex|grok|pi|copilot|agy> [--model <id>] [--effort <level>]

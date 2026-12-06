@@ -1824,6 +1824,27 @@ class SuggestTest(Fixture):
         code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", after["pick"], "--ref", ref, "--read-only")
         self.assertEqual((code, out["reused"]), (0, True))
 
+    def test_an_avoided_held_kind_stays_the_pick_with_a_note_to_down_first(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        ref = git_out("rev-parse", "HEAD", cwd=self.repo)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", ref, "--read-only")[0], 0)
+        code, out, _ = self.suggest(fake, "review", "--avoid", "codex")
+        self.assertEqual((code, out["pick"], out["seated"]), (0, "codex", True))
+        self.assertIn("team down --task t1 --role review", out["note"])
+        self.assertIn("avoided by the lead", out["note"])
+        self.assertNotIn("codex", [e["agent"] for e in out["excluded"]])
+        self.assertEqual(out["candidates"][-1]["agent"], "codex")
+
+    def test_a_seated_roles_candidates_keep_the_least_used_order(self):
+        fake = FakeRex()
+        self.spawned(fake)
+        ref = git_out("rev-parse", "HEAD", cwd=self.repo)
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", ref, "--read-only")[0], 0)
+        out = self.suggest(fake, "review")[1]
+        self.assertEqual(out["pick"], "codex")
+        self.assertEqual([c["seats"] for c in out["candidates"]], sorted(c["seats"] for c in out["candidates"]))
+
     def test_uninstalled_and_avoided_kinds_are_excluded_with_a_reason(self):
         fake = FakeRex()
         self.spawned(fake)
