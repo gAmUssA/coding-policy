@@ -13,6 +13,7 @@
 #   6. install with a target present -> targets-absent failure (says --override).
 #   7. override with dirty target  -> targets-clean failure.
 #   8. override with clean target  -> ok.
+#   11. --web checks the launch-readiness templates and targets as scaffold.sh --web writes them.
 #   9. not a git repo              -> in-git-worktree failure.
 #  10. bad argument                -> exit 2.
 #
@@ -53,7 +54,7 @@ mkrepo() { # <dir>
 mkmount() { # <dir> : fixture plugin mount with every template
   local t="$1/skills/onboard-repo/templates" f
   mkdir -p "$t" || die "could not create the fixture mount at $t"
-  for f in review-codex.yml.md prompt.md schema.json post-review.sh mask-secrets.sh assert-no-secret-leak.sh; do
+  for f in review-codex.yml.md prompt.md schema.json post-review.sh mask-secrets.sh assert-no-secret-leak.sh launch-readiness.yml.md launch-readiness.sh; do
     printf '# %s\n' "$f" > "$t/$f" || die "could not write the fixture template $t/$f"
   done
 }
@@ -143,6 +144,20 @@ STUB
     || die "could not commit the fixture target in $TMP/r6"
   OUT="$(cd "$TMP/r6" && env "PATH=$STUBBIN:$PATH" CODEX_AUTH_FILE="$AUTH_OK" PLUGIN_MOUNT="$MOUNT" bash "$SCRIPT" --override 2>/dev/null)"; RC=$?
   if [[ $RC -eq 0 ]] && jq -e '.ok == true and .override == true' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "override clean: RC=$RC OUT=$OUT"; fi
+
+  # 11. --web: the launch-readiness templates and targets join every check
+  webrun() { OUT="$(cd "$1" && env "PATH=$STUBBIN:$PATH" CODEX_AUTH_FILE="$AUTH_OK" PLUGIN_MOUNT="${WEB_MOUNT:-$MOUNT}" bash "$SCRIPT" "${@:2}" 2>/dev/null)"; RC=$?; }
+  NOWEB="$TMP/mount-noweb"; mkmount "$NOWEB" || die "could not build the fixture mount at $NOWEB"
+  rm "$NOWEB/skills/onboard-repo/templates/launch-readiness.sh"
+  mkrepo "$TMP/r11a"; WEB_MOUNT="$NOWEB" webrun "$TMP/r11a" --web
+  noweb_ok=0; [[ $RC -eq 1 ]] && has_failure templates-present && grep -q 'launch-readiness.sh' <<<"$OUT" && noweb_ok=1
+  WEB_MOUNT="$NOWEB" webrun "$TMP/r11a"; plain_ok=0; [[ $RC -eq 0 ]] && plain_ok=1
+  mkrepo "$TMP/r11b"; mkdir -p "$TMP/r11b/.github/launch-readiness"; printf 'x\n' > "$TMP/r11b/.github/launch-readiness/check.sh"
+  webrun "$TMP/r11b" --web; present_ok=0; [[ $RC -eq 1 ]] && has_failure targets-absent && present_ok=1
+  webrun "$TMP/r11b" --web --override; dirty_ok=0; [[ $RC -eq 1 ]] && has_failure targets-clean && dirty_ok=1
+  { git -C "$TMP/r11b" add -A && git -C "$TMP/r11b" -c user.email=t@t -c user.name=t commit -q -m add; } || die "could not commit the fixture in $TMP/r11b"
+  webrun "$TMP/r11b" --web --override; clean_ok=0; [[ $RC -eq 0 ]] && jq -e '.ok == true' <<<"$OUT" >/dev/null 2>&1 && clean_ok=1
+  if (( noweb_ok && plain_ok && present_ok && dirty_ok && clean_ok )); then pass; else fail "web: noweb=$noweb_ok plain=$plain_ok present=$present_ok dirty=$dirty_ok clean=$clean_ok"; fi
 
   # 9. not a git repo
   mkdir -p "$TMP/r9" || die "could not create $TMP/r9"

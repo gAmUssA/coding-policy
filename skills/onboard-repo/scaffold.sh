@@ -14,9 +14,12 @@
 # Every target is snapshotted before any write and restored if a later write
 # fails, so a partial run never leaves a half-written reviewer.
 #
-# Usage: scaffold.sh [--override]
+# Usage: scaffold.sh [--override] [--web]
 #   --override   overwrite existing targets (upgrade). Install mode refuses
 #                when any target already exists.
+#   --web        also scaffold the static launch-readiness gate for a web repo:
+#                  .github/workflows/launch-readiness.yml
+#                  .github/launch-readiness/check.sh
 # Env:   PLUGIN_MOUNT   installed plugin root (default
 #                       .tessl/plugins/gamussa/coding-policy; tests override)
 # Out:   one JSON object on stdout:
@@ -28,10 +31,12 @@
 set -euo pipefail
 
 OVERRIDE_MODE=0
+WEB_MODE=0
 for arg in "$@"; do
   case "$arg" in
     --override) OVERRIDE_MODE=1 ;;
-    *) echo "error: unknown argument '$arg' (only --override is recognized)" >&2; exit 2 ;;
+    --web) WEB_MODE=1 ;;
+    *) echo "error: unknown argument '$arg' (only --override and --web are recognized)" >&2; exit 2 ;;
   esac
 done
 
@@ -49,6 +54,12 @@ MANIFEST=(
   "mask-secrets.sh:.github/codex-review/mask-secrets.sh"
   "assert-no-secret-leak.sh:.github/codex-review/assert-no-secret-leak.sh"
 )
+if (( WEB_MODE == 1 )); then
+  MANIFEST+=(
+    "launch-readiness.yml.md:.github/workflows/launch-readiness.yml"
+    "launch-readiness.sh:.github/launch-readiness/check.sh"
+  )
+fi
 
 SNAP_DIR=""
 cleanup() {

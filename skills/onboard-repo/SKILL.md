@@ -2,12 +2,14 @@
 name: onboard-repo
 description: >
   Bootstrap a consumer repo onto gamussa/coding-policy: install the plugin at `latest`,
-  gitignore tessl's generated artifacts, scaffold the Codex policy-review workflow,
+  gitignore tessl's generated artifacts, scaffold the Codex policy-review workflow
+  (and, for a web site repo, a static launch-readiness gate with --web),
   set the CODEX_AUTH_JSON secret, then commit and ship via the
   release skill. Use when the user wants to add, install, enable, scaffold, set up, wire
   up, or enroll coding-policy / an automated policy review / a PR reviewer in a repo.
   Also use to upgrade or refresh the reviewer files in a repo that already has them
-  (override mode: "upgrade", "update", "refresh", "--override").
+  (override mode: "upgrade", "update", "refresh", "--override"). Also use to add
+  a launch-readiness, pre-launch or web-site PR check to a web repo ("--web").
 ---
 
 # Onboard Repo Skill
@@ -27,6 +29,8 @@ Scripts run from the plugin mount inside the consumer: `.tessl/plugins/gamussa/c
 bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/preflight.sh            # install
 bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/preflight.sh --override # upgrade
 ```
+
+A web repo adds `--web` to every preflight and scaffold call.
 
 Checks git worktree, `origin`, GitHub CLI auth, the Codex ChatGPT credential at `~/.codex/auth.json`, the installed templates, and target-file state. Returns `{"ok": bool, "override": bool, "failures": [...], "warnings": [...]}`.
 
@@ -50,7 +54,11 @@ bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/scaffold.sh       
 bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/scaffold.sh --override # upgrade
 ```
 
-Writes `.github/workflows/review-codex.yml` and `.github/codex-review/{prompt.md,schema.json,post-review.sh,mask-secrets.sh,assert-no-secret-leak.sh}` from the plugin's templates. Install mode refuses any pre-existing target; upgrade mode overwrites and restores every target if a write fails. A pre-existing `.github/copilot-instructions.md` is not a target and stays untouched. Emits `{"state": "scaffolded|no-op", "files": [...]}`. Proceed immediately to Step 4.
+Writes `.github/workflows/review-codex.yml` and `.github/codex-review/{prompt.md,schema.json,post-review.sh,mask-secrets.sh,assert-no-secret-leak.sh}` from the plugin's templates. Install mode refuses any pre-existing target; upgrade mode overwrites and restores every target if a write fails. A pre-existing `.github/copilot-instructions.md` is not a target and stays untouched. Emits `{"state": "scaffolded|no-op", "files": [...]}`.
+
+A repo that ships a web site adds `--web` to the same call. It also writes `.github/workflows/launch-readiness.yml` and `.github/launch-readiness/check.sh`: static PR-time checks on the built site. Set `BUILD_COMMAND` and `WEB_ROOT` in the workflow to the repo's build and its built output directory. The script header `skills/onboard-repo/templates/launch-readiness.sh` carries the contract.
+
+Proceed immediately to Step 4.
 
 ## Step 4 — Set the Reviewer Secret
 
