@@ -23,9 +23,10 @@ and never edits a file. `<cmd>` below is
 
 Runs at Step 5, after the developer is spawned, with the checkout at the base from Step 2.
 
-1. `<cmd> spawn --task <task> --role <design|architect> --agent <pick of `suggest --task <task> --role <role>`> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
-2. Fill `skills/rex-teamlead/templates/brief-designer.md` or `brief-architect.md` with mode `spec`, then `<cmd> assign --task <task> --role <role> --brief <file>`
-3. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route it as Step 8 routes the developer's, with the correction brief going to the adviser through `<cmd> assign --task <task> --role <role> --brief <file>` and never to the developer
+1. `<cmd> suggest --task <task> --role <design|architect>`; `no_agent` means no installed kind can take the role: install one, or drop an `--avoid`
+2. `<cmd> spawn --task <task> --role <design|architect> --agent <pick> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
+3. Fill `skills/rex-teamlead/templates/brief-designer.md` or `brief-architect.md` with mode `spec`, then `<cmd> assign --task <task> --role <role> --brief <file>`
+4. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route it as Step 8 routes the developer's, with the correction brief going to the adviser through `<cmd> assign --task <task> --role <role> --brief <file>` and never to the developer
 4. Cite the report's path in the Step 6 developer brief, and restate each requirement the developer must meet
 
 The spec adviser stays seated until Step 23 closes the round; `down --role` before then needs a saved retrospective (Step 22).
@@ -36,7 +37,7 @@ A spec report carries no verdict and no `reviewed:` line; the lead reads it and 
 
 Runs beside Steps 11 to 15, on the same candidate and the same checks.
 
-1. Spawn `design-<n>` or `architect-<n>` as above with `--ref <candidate>`; handle `not_ready`, `agent_failed` and `not_independent` as Step 11 does
+1. Run `suggest`, then spawn `design-<n>` or `architect-<n>` as above with `--ref <candidate>`; handle `not_ready`, `agent_failed` and `not_independent` as Step 11 does
 2. Fill the brief with mode `review`, the candidate and the base from Step 2, then `<cmd> assign --task <task> --role <role> --brief <file>`; a failed `assign` is routed as Step 7 routes it, minus `--fix` and `fix_exhausted`
 3. `<cmd> wait --task <task> --role <role>`; `blocked`, `timeout`, `error` and an undelivered report are routed as Step 8 routes the developer's, with the correction brief going to the adviser through `assign --role <role>`
 4. `<cmd> verdict --task <task> --role <role> --candidate <candidate>`; `review_mismatch` or `no_verdict` sends the adviser one correction brief through step 2, and `candidate_mismatch` means the developer's branch moved: seat the next role number on the new tip

@@ -18,12 +18,13 @@ never reused for a later candidate: its checkout stays at the commit it started 
 
 ## Sequence
 
-1. `<cmd> spawn --task <task> --role <investigator> --agent <pick of `suggest --task <task> --role <role>`> --ref <candidate> --read-only`
-2. Fill `skills/rex-teamlead/templates/brief-specialist.md` with the question "why is this loop not converging, and what must change", then `<cmd> assign --task <task> --role <investigator> --brief <file>`
-3. `<cmd> wait --task <task> --role <investigator>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 8 routes the developer's
-4. `<cmd> spawn --task <task> --role <judge> --agent <pick of `suggest --task <task> --role <role>`> --ref <candidate> --read-only --effort <level>`, where `<level>` is at or above `JUDGE_EFFORT_FLOOR` on the agent's `EFFORT_LEVELS` scale (both in `skills/rex-teamlead/rexlead/team.py`); the spawn refuses a judge below it, and `launch` in its answer is the argv the agent started with
-5. Fill `skills/rex-teamlead/templates/brief-judge.md` with the task, the candidate, the investigator report path, the open findings and the `diagnoses` from `status`; then `<cmd> assign --task <task> --role <judge> --brief <file>`
-6. `<cmd> wait --task <task> --role <judge>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 8 routes the developer's
+1. `<cmd> suggest --task <task> --role <investigator>`; `no_agent` means no installed kind can take the role: install one, or drop an `--avoid`
+2. `<cmd> spawn --task <task> --role <investigator> --agent <pick> --ref <candidate> --read-only`
+3. Fill `skills/rex-teamlead/templates/brief-specialist.md` with the question "why is this loop not converging, and what must change", then `<cmd> assign --task <task> --role <investigator> --brief <file>`
+4. `<cmd> wait --task <task> --role <investigator>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 8 routes the developer's
+5. `<cmd> suggest --task <task> --role <judge>`, then `<cmd> spawn --task <task> --role <judge> --agent <pick> --ref <candidate> --read-only --effort <level>`, where `<level>` is at or above `JUDGE_EFFORT_FLOOR` on the agent's `EFFORT_LEVELS` scale (both in `skills/rex-teamlead/rexlead/team.py`); the spawn refuses a judge below it, and `launch` in its answer is the argv the agent started with
+6. Fill `skills/rex-teamlead/templates/brief-judge.md` with the task, the candidate, the investigator report path, the open findings and the `diagnoses` from `status`; then `<cmd> assign --task <task> --role <judge> --brief <file>`
+7. `<cmd> wait --task <task> --role <judge>`; on `delivered: true`, read its report in full, otherwise route the result as SKILL.md Step 8 routes the developer's
 7. `<cmd> diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>`; a repeated call returns the recorded ruling with `replayed: true`
 
 ## After a Remedy

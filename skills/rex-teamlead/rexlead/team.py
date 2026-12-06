@@ -1885,11 +1885,16 @@ class Team:
                 eligible.append(kind)
                 continue
             excluded.append({"agent": kind, "reason": reason})
+        held = record["workers"].get(role, {}).get("agent")
+        if held is not None:
+            # A seated role reconnects only to its own kind: `spawn` refuses another with `role_taken`.
+            ranked = sorted(AGENTS, key=lambda kind: (kind != held, seats[kind], kind))
+            return {"task": task, "role": role, "pick": held, "seated": True, "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked if kind in eligible or kind == held], "excluded": excluded}
         if not eligible:
             raise TeamError("no_agent", "no agent can take {}: {} — install another agent, or drop an `--avoid`".format(role, "; ".join("{} {}".format(e["agent"], e["reason"]) for e in excluded)))
         start = int(hashlib.sha256("{}:{}".format(task, role).encode()).hexdigest(), 16) % len(eligible)
         ranked = sorted(eligible, key=lambda kind: (seats[kind], (eligible.index(kind) - start) % len(eligible)))
-        return {"task": task, "role": role, "pick": ranked[0], "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked], "excluded": excluded}
+        return {"task": task, "role": role, "pick": ranked[0], "seated": False, "candidates": [{"agent": kind, "seats": seats[kind]} for kind in ranked], "excluded": excluded}
 
     def status(self, task):
         record = self.store.load(task)

@@ -1809,14 +1809,20 @@ class SuggestTest(Fixture):
         self.assertNotEqual(out["pick"], "codex")
         self.assertEqual([c["seats"] for c in out["candidates"]], sorted(c["seats"] for c in out["candidates"]))
 
-    def test_a_seated_roles_own_kind_counts_as_a_seat(self):
+    def test_a_seated_role_counts_its_own_seat_and_picks_the_held_kind_for_the_retry(self):
         fake = FakeRex()
         self.spawned(fake)
         ref = git_out("rev-parse", "HEAD", cwd=self.repo)
-        before = {c["agent"]: c["seats"] for c in self.suggest(fake, "review")[1]["candidates"]}
-        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", ref, "--read-only")[0], 0)
-        after = {c["agent"]: c["seats"] for c in self.suggest(fake, "review")[1]["candidates"]}
-        self.assertEqual(after["codex"], before["codex"] + 1)
+        before = self.suggest(fake, "review")[1]
+        self.assertFalse(before["seated"])
+        seats = {c["agent"]: c["seats"] for c in before["candidates"]}
+        held = next(c["agent"] for c in before["candidates"] if c["agent"] != before["pick"])
+        self.assertEqual(self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", held, "--ref", ref, "--read-only")[0], 0)
+        after = self.suggest(fake, "review")[1]
+        self.assertEqual((after["pick"], after["seated"]), (held, True))
+        self.assertEqual({c["agent"]: c["seats"] for c in after["candidates"]}[held], seats[held] + 1)
+        code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", after["pick"], "--ref", ref, "--read-only")
+        self.assertEqual((code, out["reused"]), (0, True))
 
     def test_uninstalled_and_avoided_kinds_are_excluded_with_a_reason(self):
         fake = FakeRex()
