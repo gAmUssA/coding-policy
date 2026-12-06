@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 1.19.4 — 2026-12-06
+
+### Fixed
+
+- A Rex standup test pins the confirmation waits to their shares of `--timeout` (a quarter of what is left, then nothing once it is spent) by recording the budget handed to the real `Rex.wait_status`.
+
 ## 1.19.3 — 2026-12-05
 
 ### Fixed
