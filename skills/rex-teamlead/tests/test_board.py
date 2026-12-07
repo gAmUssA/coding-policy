@@ -16,7 +16,6 @@ import io
 import json
 import os
 import re
-import resource
 import shutil
 import stat
 import subprocess
@@ -275,26 +274,28 @@ class Records(BoardCase):
         self.assertIn("duplicate key", rows["dup"]["error"]["message"])
         self.assertIsNone(rows["good"]["error"])
 
-    def test_a_duplicate_last_key_of_a_large_record_is_found_in_one_pass(self):
-        # An OS CPU limit, not a clock: one pass over PAD_KEYS keys stays far under CPU_LIMIT_SEC, a quadratic scan far over.
-        PAD_KEYS, CPU_LIMIT_SEC = 200_000, 10
-        pad = ", ".join('"pad{:06d}": 0'.format(i) for i in range(PAD_KEYS))
-        text = json.dumps(record("dup", self.main_repo))[:-1] + ", " + pad + ', "pad{:06d}": 1}}'.format(PAD_KEYS - 1)
-        self.assertLess(len(text), boardmod.RECORD_MAX_BYTES)
-        (self.home / "dup.json").write_text(text)
-        self.put(record("good", self.main_repo))
+    def test_duplicate_detection_compares_each_key_a_bounded_number_of_times(self):
+        # Counts key equality tests: a single pass makes about one per key, a quadratic scan about KEYS squared.
+        KEYS, MAX_COMPARISONS = 2_000, 2_000
+        comparisons = [0]
 
-        def limit_cpu():
-            hard = resource.getrlimit(resource.RLIMIT_CPU)[1]
-            resource.setrlimit(resource.RLIMIT_CPU, (CPU_LIMIT_SEC, hard))
+        class Key(str):
+            # A fixed hash per distinct name, so the count does not depend on per-process string hash seeds.
+            def __hash__(self):
+                return int(self[1:])
 
-        done = subprocess.run(["bash", str(LAUNCHER), "board"], capture_output=True, text=True, check=False,
-                              env={**os.environ, "REX_TEAM_HOME": str(self.home)}, preexec_fn=limit_cpu)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        rows = self.tasks(json.loads(done.stdout))
-        self.assertEqual((rows["dup"]["stage"], rows["dup"]["error"]["code"]), ("unknown", "state_corrupt"))
-        self.assertIn("duplicate key 'pad{:06d}'".format(PAD_KEYS - 1), rows["dup"]["error"]["message"])
-        self.assertIsNone(rows["good"]["error"])
+            def __eq__(self, other):
+                comparisons[0] += 1
+                return str.__eq__(self, other)
+
+        pairs = [(Key("k{}".format(i)), i) for i in range(KEYS)] + [(Key("k{}".format(KEYS - 2)), "again")]
+        with self.assertRaisesRegex(ValueError, "duplicate key 'k{}'".format(KEYS - 2)):
+            boardmod._no_duplicates(pairs)
+        self.assertLessEqual(comparisons[0], MAX_COMPARISONS)
+        comparisons[0] = 0
+        unique = boardmod._no_duplicates(pairs[:-1])
+        self.assertLessEqual(comparisons[0], MAX_COMPARISONS)
+        self.assertEqual(sorted((str(key), value) for key, value in unique.items()), sorted(("k{}".format(i), i) for i in range(KEYS)))
 
     def test_unsafe_files_are_never_followed_or_read(self):
         target = self.tmp / "elsewhere.json"
