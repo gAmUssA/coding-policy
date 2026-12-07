@@ -13,19 +13,22 @@ from .errors import UsageError
 
 # A supported date, then a required T. Fixed width, so a basic time glued
 # on with "-", "W", or another digit does not reach fromisoformat.
-_DATE_THEN_T = re.compile(r"(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}-W\d{2}-\d|\d{4}W\d{2}\d)T")
+# Week dates may omit the day: YYYY-Www and YYYYWww.
+_DATE_THEN_T = re.compile(r"(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}-W\d{2}-\d|\d{4}-W\d{2}|\d{4}W\d{2}\d|\d{4}W\d{2})T")
+T_SEPARATOR_ERROR = "ISO-8601 timestamp must use a T between the date and the time"
 
 
 def parse_iso8601(value):
     """Parse an ISO-8601 timestamp whose date and time are separated by ``T``.
 
-    The date is ``YYYY-MM-DD``, ``YYYYMMDD``, ``YYYY-Www-D``, or ``YYYYWwwD``.
-    A trailing ``Z`` means UTC. ``datetime.fromisoformat`` checks the time
-    and the offset. A string that is not one of those dates followed by ``T``
-    raises ``ValueError``. A non-string raises ``AttributeError``.
+    The date is ``YYYY-MM-DD``, ``YYYYMMDD``, ``YYYY-Www-D``, ``YYYYWwwD``,
+    ``YYYY-Www``, or ``YYYYWww``. A trailing ``Z`` means UTC.
+    ``datetime.fromisoformat`` checks the time and the offset. A string that
+    is not one of those dates followed by ``T`` raises ``ValueError``. A
+    non-string raises ``AttributeError``.
     """
     if isinstance(value, str) and _DATE_THEN_T.match(value) is None:
-        raise ValueError("ISO-8601 timestamp must use a T between the date and the time")
+        raise ValueError(T_SEPARATOR_ERROR)
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
@@ -34,7 +37,9 @@ def _require_aware(value, label, parse):
         raise UsageError("{} needs its original ISO-8601 timestamp with timezone; recover the event evidence without rewriting assignment history.".format(label), {})
     try:
         parsed = parse(value)
-    except ValueError:
+    except ValueError as exc:
+        if str(exc) == T_SEPARATOR_ERROR:
+            raise UsageError("{} must use a T between the date and the time, for example 2026-10-14T12:00:00Z; recover the original event evidence.".format(label), {}) from None
         raise UsageError("{} must be an ISO-8601 timestamp with timezone; recover the original event evidence.".format(label), {}) from None
     if parsed.tzinfo is None:
         raise UsageError("{} needs an explicit timezone; preserve the original event time.".format(label), {})
@@ -49,8 +54,8 @@ def stored_timestamp(value, label):
     """Read a timestamp with the base ``fromisoformat`` rules.
 
     An older owner saved operator input unchanged, including a space separator.
-    New ``--now`` and ``at`` input in chronology, supervision, and preflight
-    still goes through ``timestamp``.
+    New ``--now`` and ``at`` input in supervision and preflight still goes
+    through ``parse_iso8601``. ``timestamp`` is the tested public strict reader.
     """
     return _require_aware(value, label, lambda item: datetime.fromisoformat(item.replace("Z", "+00:00")))
 

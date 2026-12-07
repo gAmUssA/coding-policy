@@ -16,7 +16,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .chronology import parse_iso8601
+from .chronology import T_SEPARATOR_ERROR, parse_iso8601
 from .errors import StateError, UsageError
 from .state import default_state_path, save_state, state_lock
 
@@ -27,7 +27,11 @@ DEFAULT_RECHECK_SECONDS = 30
 def _aware(value, parse):
     try:
         parsed = parse(value)
-    except (AttributeError, TypeError, ValueError):
+    except ValueError as exc:
+        if str(exc) == T_SEPARATOR_ERROR:
+            raise UsageError("Pass an ISO-8601 timestamp with a T between the date and the time, for example 2026-10-14T12:00:00Z.", {}) from None
+        raise UsageError("Pass an ISO timestamp with an explicit timezone.", {}) from None
+    except (AttributeError, TypeError):
         raise UsageError("Pass an ISO timestamp with an explicit timezone.", {}) from None
     if parsed.tzinfo is None:
         raise UsageError("Pass an ISO timestamp with an explicit timezone.", {})

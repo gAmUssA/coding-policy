@@ -450,14 +450,20 @@ class SupervisionTest(unittest.TestCase):
         parser = argparse.ArgumentParser()
         runtime.register_commands(parser.add_subparsers(dest="command", required=True), argparse.ArgumentParser(add_help=False))
         for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00",
+                    "2026-10-14t12:00:00Z",
                     "2026-10-14-120000-0400", "20261014W120000-0400", "202610141120000-0400"):
             args = parser.parse_args(["supervision-resume", "--now", bad])
-            with self.subTest(now=bad), self.assertRaises(UsageError):
+            with self.subTest(now=bad), self.assertRaisesRegex(UsageError, r"T between the date and the time, for example 2026-10-14T12:00:00Z"):
                 runtime.run_command(args, self.path, AT)
+        naive = parser.parse_args(["supervision-resume", "--now", "2026-10-14T12:00:00"])
+        with self.assertRaisesRegex(UsageError, "explicit timezone"):
+            runtime.run_command(naive, self.path, AT)
         cases = {
             "20261014T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026W423T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026-W42-3T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026W42T120000Z": datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc),
+            "2026-W42T12:00:00Z": datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc),
             "2026-10-14T12:00:00.5-04:00": datetime(2026, 10, 14, 12, 0, 0, 500000, tzinfo=timezone(timedelta(hours=-4))),
             "2026-10-14T12:00:00+00:00": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026-10-14T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),

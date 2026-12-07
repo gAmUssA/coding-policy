@@ -331,6 +331,7 @@ class BadArgumentsTest(PreflightCase):
 
     def test_a_non_t_separator_now_is_refused_and_canonical_forms_pass(self):
         for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00",
+                    "2026-10-14t12:00:00Z",
                     "2026-10-14-120000-0400", "20261014W120000-0400", "202610141120000-0400"):
             with self.subTest(now=bad):
                 argv = self.argv()
@@ -338,6 +339,7 @@ class BadArgumentsTest(PreflightCase):
                 self.assert_refused(argv, "ISO-8601 timestamp with a timezone")
         for good in ("2026-10-14T12:00:00+00:00", "2026-10-14T12:00:00Z",
                      "20261014T120000Z", "2026W423T120000Z", "2026-W42-3T12:00:00Z",
+                     "2026W42T120000Z", "2026-W42T12:00:00Z",
                      "2026-10-14T12:00:00.5-04:00"):
             with self.subTest(now=good):
                 argv = self.argv()

@@ -63,6 +63,7 @@ class ChronologyTests(unittest.TestCase):
         # New operator input stays strict. A value already stored in the
         # ledger is read by latest_assignment, covered separately.
         for bad in ("2026-10-14x12:00:00+00:00", "2026-10-14 12:00:00+00:00",
+                    "2026-10-14t12:00:00Z",
                     "2026-10-14-120000-0400", "20261014W120000-0400", "202610141120000-0400"):
             with self.subTest(at=bad), self.assertRaises(UsageError):
                 timestamp(bad, "Assignment chronology")
@@ -79,14 +80,18 @@ class ChronologyTests(unittest.TestCase):
             self.assertEqual(loaded["assignments"][0]["at"], space)
             self.assertEqual(path.read_text(encoding="utf-8").count(space), 1)
             self.assertEqual(latest_assignment(loaded["assignments"]), (0, loaded["assignments"][0]))
-        with self.assertRaises(UsageError):
+        with self.assertRaisesRegex(UsageError, r"must use a T between the date and the time, for example 2026-10-14T12:00:00Z"):
             timestamp(space, "Assignment chronology")
+        with self.assertRaisesRegex(UsageError, "needs an explicit timezone"):
+            timestamp("2026-10-14T12:00:00", "Assignment chronology")
         accepted = {
             "2026-10-14T12:00:00+00:00": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026-10-14T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "20261014T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026W423T120000Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
             "2026-W42-3T12:00:00Z": datetime(2026, 10, 14, 12, 0, tzinfo=timezone.utc),
+            "2026W42T120000Z": datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc),
+            "2026-W42T12:00:00Z": datetime(2026, 10, 12, 12, 0, tzinfo=timezone.utc),
             "2026-10-14T12:00:00.5-04:00": datetime(2026, 10, 14, 12, 0, 0, 500000, tzinfo=timezone(timedelta(hours=-4))),
         }
         for at, expected in accepted.items():
