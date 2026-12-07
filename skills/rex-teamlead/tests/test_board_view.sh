@@ -20,11 +20,13 @@
 #   5. Live failure    -> the board's envelope reaches stderr unchanged, exit
 #                         1, nothing on stdout.
 #   6. Page mode       -> `less` receives the whole markdown.
-#   7. Page failure    -> a failed board or a board without markdown opens no
+#   7. Early quit      -> quitting less before it reads a page larger than a
+#                         pipe buffer exits 0, not 141.
+#   8. Page failure    -> a failed board or a board without markdown opens no
 #                         pager, prints nothing on stdout and exits 1.
-#   8. Prerequisites   -> a missing `jq`, or `less` in page mode, exits 1
+#   9. Prerequisites   -> a missing `jq`, or `less` in page mode, exits 1
 #                         naming it before the board runs.
-#   9. No writes       -> the working directory and skill dir are unchanged.
+#  10. No writes       -> the working directory and skill dir are unchanged.
 #
 # Run: bash skills/rex-teamlead/tests/test_board_view.sh
 set -uo pipefail
@@ -56,11 +58,13 @@ printf '%s\n' "$FAKE_BOARD_JSON"
 FAKE
 }
 
-# A fake less: its stdin into $FAKE_LESS_LOG, then one line on stdout.
+# A fake less: its stdin into $FAKE_LESS_LOG, then one line on stdout; with
+# $FAKE_LESS_QUIT set it exits 0 at once, as an operator quitting early.
 mk_fake_less() { # <path>
   cat > "$1" <<'FAKE' || die "could not write the fake less at $1"
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${FAKE_LESS_QUIT:-}" ]]; then exit 0; fi
 cat > "$FAKE_LESS_LOG"
 printf 'paged\n'
 FAKE
@@ -104,7 +108,7 @@ main() {
   JSON="$(jq -cn --arg md "$MARKDOWN" '{schema_version: 1, projects: [], markdown: $md}')" || die "could not build the fixture board JSON"
 
   FAIL=0; PASS=0
-  local cols want before after
+  local cols want before after big
 
   # 1. Clamping to the bounds of `board --width`.
   for cols in 30:40 39:40 40:40 57:57 500:500 501:500 900:500 0080:80 123456789012345678901234:500; do
@@ -156,7 +160,13 @@ main() {
   if [[ $RC -eq 0 && "$OUT" == paged && "$(width_seen)" == 500 && "$(cat "$TMP/less.log")" == "$MARKDOWN" ]]; then
     pass; else fail "page: expected less to receive the markdown, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 7. Page failure opens no pager.
+  # 7. Quitting less early keeps its own exit status.
+  big="$(jq -cn '{markdown: ([range(4000)] | map("row \(.) " + ("x" * 60)) | join("\n"))}')" || die "could not build the large board JSON"
+  view FAKE_LESS_QUIT=1 FAKE_BOARD_JSON="$big" -- page /proj 80
+  if [[ $RC -eq 0 && -z "$OUT" && -z "$ERR" ]]; then
+    pass; else fail "early quit: expected exit 0 from less quitting before it read ${#big} bytes, got rc=$RC err=$ERR"; fi
+
+  # 8. Page failure opens no pager.
   view FAKE_BOARD_FAIL=1 -- page /nowhere 80
   if [[ $RC -eq 1 && -z "$OUT" && ! -f "$TMP/less.log" && "$ERR" == *project_unresolved* ]]; then
     pass; else fail "page failure: expected exit 1 and no pager, got rc=$RC out=$OUT less=$([[ -f "$TMP/less.log" ]] && echo ran)"; fi
@@ -167,7 +177,7 @@ main() {
   if [[ $RC -eq 1 && -z "$OUT" && "$ERR" == *"no markdown string"* ]]; then
     pass; else fail "null markdown: expected exit 1 and a diagnostic, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 8. Missing prerequisites are named before the board runs.
+  # 9. Missing prerequisites are named before the board runs.
   view PATH="$TMP/empty" -- live /proj 80
   if [[ $RC -eq 1 && ! -f "$TMP/board.log" && "$ERR" == *"jq is not on PATH"* ]]; then
     pass; else fail "missing jq: expected exit 1 naming jq, got rc=$RC err=$ERR"; fi
@@ -175,7 +185,7 @@ main() {
   if [[ $RC -eq 1 && ! -f "$TMP/board.log" && "$ERR" == *"less is not on PATH"* ]]; then
     pass; else fail "missing less: expected exit 1 naming less, got rc=$RC err=$ERR"; fi
 
-  # 9. The view writes nothing.
+  # 10. The view writes nothing.
   before="$(listing "$TMP/cwd"; listing "$TMP/skill")" || die "could not list the fixture dirs"
   view -- live /proj 80
   view -- page /proj 80

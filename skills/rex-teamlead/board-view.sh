@@ -89,7 +89,8 @@ main() {
   if [[ "$mode" == live ]]; then
     printf '%s\n' "$page"
   else
-    printf '%s\n' "$page" | less
+    # Not a pipe: under pipefail, quitting less before it drains the page would exit 141.
+    less < <(printf '%s\n' "$page")
   fi
 }
 
