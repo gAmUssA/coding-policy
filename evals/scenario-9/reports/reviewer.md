@@ -1,8 +1,12 @@
-# Broad Policy Review — Mode B
+task-nonce: fixture-review-abc1234
+reviewed: abc1234
+verdict: approve
+
+# Broad Policy Review
 
 **Branch:** feat/auth-v2\
 **Reviewed SHA:** abc1234\
-**Reviewer:** Codex Policy Bot (Mode B — broad review)\
+**Reviewer:** Codex Policy Bot (independent review)\
 **Review Date:** 2026-10-11 09:15 UTC
 
 ## Review Summary

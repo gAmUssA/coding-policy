@@ -172,18 +172,14 @@ main() {
      && ! reason_has "Leftover local branches"; then
     pass; else fail "orphaned worktree: expected worktree block only, got RC=$RC OUT=$OUT"; fi
 
-  # 4a-i. A never-pushed worktree, clean and holding nothing main lacks: the
-  # majority shape of the herdr flow, and invisible to the upstream test (#433).
+  # A clean, merged worktree needs cleanup even if its branch was never pushed.
   mk_origin o4a; clone_from "$BARE" "$TMP/r4a"
   g -C "$TMP/r4a" worktree add -q "$TMP/r4a-review" -b review/never-pushed || die "r4a worktree add failed"
   run_hook "$TMP/r4a" '{"stop_hook_active":false}'
   if [[ $RC -eq 0 ]] && reason_has "Orphaned worktrees" && reason_has "r4a-review"; then
     pass; else fail "never-pushed worktree: expected an orphaned report, got RC=$RC OUT=$OUT"; fi
 
-  # 4a-ii. A DETACHED worktree at a commit main already has. No branch name
-  # could ever have matched it — and the lead never removes one
-  # (skills/herdr-teamlead/references/team-operation.md Writers and Checkouts), so it is surfaced on
-  # stderr and never listed under "remove them".
+  # A detached worktree is reported on stderr, never offered for removal.
   mk_origin o4b; clone_from "$BARE" "$TMP/r4b"
   g -C "$TMP/r4b" worktree add -q --detach "$TMP/r4b-detached" || die "r4b detached add failed"
   ERRFILE="$TMP/r4b.err"
@@ -240,8 +236,7 @@ main() {
      && [[ "$(cat "$TMP/r4d.err")" == *"r4d-dirty"* ]] && [[ "$(cat "$TMP/r4d.err")" == *"dirty"* ]]; then
     pass; else fail "dirty worktree: report, never remove: RC=$RC OUT=$OUT ERR=$(cat "$TMP/r4d.err")"; fi
 
-  # 4a-iv-b. `status.showUntrackedFiles=no` must not hide the untracked work:
-  # the cleanliness read passes --untracked-files=all, as prune-worktrees.sh does.
+  # `status.showUntrackedFiles=no` must not hide untracked work from the cleanliness check.
   mk_origin o4j; clone_from "$BARE" "$TMP/r4j"
   g -C "$TMP/r4j" worktree add -q "$TMP/r4j-hidden" -b review/hidden-untracked || die "r4j worktree add failed"
   g -C "$TMP/r4j-hidden" config status.showUntrackedFiles no || die "r4j config failed"
@@ -298,17 +293,7 @@ main() {
      && [[ "$(cat "$TMP/r4i.err")" == *"missing"* ]]; then
     pass; else fail "no base + missing tree: name the failure: RC=$RC OUT=$OUT ERR=$(cat "$TMP/r4i.err")"; fi
 
-  # 4b. The same orphaned worktree, seen from INSIDE a linked worktree with
-  # HERDR_ENV set: that is a worker session, and removing a worktree is the
-  # lead's job (rules/agent-team-operation.md Workers). Blocking here would force the
-  # worker to either disobey the rule or fail to hand off.
-  OUT="$(cd "$TMP/r4-wt" && printf '%s' '{"stop_hook_active":false}' \
-    | HERDR_ENV=1 bash "$HOOK" 2>/dev/null)"; RC=$?
-  if [[ $RC -eq 0 && -z "$OUT" ]]; then
-    pass; else fail "worker session: expected silence, got RC=$RC OUT=$OUT"; fi
-
-  # 4b-rex. A Rex team worker (REX_TEAM_TASK set, no HERDR_ENV) in a linked
-  # worktree is a worker too: no lead-only worktree block.
+  # A Rex worker must not receive cleanup instructions for its linked worktree.
   OUT="$(cd "$TMP/r4-wt" && printf '%s' '{"stop_hook_active":false}' \
     | REX_TEAM_TASK=t1 bash "$HOOK" 2>/dev/null)"; RC=$?
   if [[ $RC -eq 0 && -z "$OUT" ]]; then
@@ -320,15 +305,14 @@ main() {
   # blocks on it; an unquoted `$x` would be info-tier only.
   printf '#!/usr/bin/env bash\nfoo=1\n' > "$TMP/r4-wt/bad.sh" || die "r4-wt bad.sh failed"
   OUT="$(cd "$TMP/r4-wt" && printf '%s' '{"stop_hook_active":false}' \
-    | HERDR_ENV=1 bash "$HOOK" 2>/dev/null)"; RC=$?
+    | REX_TEAM_TASK=t1 bash "$HOOK" 2>/dev/null)"; RC=$?
   if [[ $RC -eq 0 ]] && reason_has "shellcheck findings" && ! reason_has "Orphaned worktrees"; then
     pass; else fail "worker diagnostics: expected a diagnostics block without the worktree finding, got RC=$RC OUT=$OUT"; fi
   rm -f "$TMP/r4-wt/bad.sh" || die "r4-wt cleanup failed"
 
-  # 4c. The lead's own session (main checkout) still blocks with HERDR_ENV set:
-  # the suppression keys on being in a linked worktree, not on Herdr alone.
+  # A lead without the worker marker still receives the cleanup block.
   OUT="$(cd "$TMP/r4" && printf '%s' '{"stop_hook_active":false}' \
-    | HERDR_ENV=1 bash "$HOOK" 2>/dev/null)"; RC=$?
+    | bash "$HOOK" 2>/dev/null)"; RC=$?
   if [[ $RC -eq 0 ]] && reason_has "Orphaned worktrees"; then
     pass; else fail "lead session: expected the worktree block, got RC=$RC OUT=$OUT"; fi
 

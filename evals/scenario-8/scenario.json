@@ -1,1 +1,6 @@
-{ "description": "Standup script invocation and output protocol", "include": ["./inputs"] }
+{
+  "description": "Rex standup questions and non-interruption",
+  "include": [
+    "./inputs"
+  ]
+}

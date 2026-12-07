@@ -1,1 +1,6 @@
-{ "description": "HERDR_ENV routing and CP resolver pattern", "include": ["./inputs"] }
+{
+  "description": "Standalone routing and Rex saved attention",
+  "include": [
+    "./inputs"
+  ]
+}

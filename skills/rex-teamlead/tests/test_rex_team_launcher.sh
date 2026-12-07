@@ -18,7 +18,7 @@
 #   3. Exit passthrough-> the module's usage-error 2 reaches the caller.
 #   4. Missing module  -> exit 1 naming the reinstall command.
 #   5. Missing uv      -> exit 1 naming the uv install page.
-#   6. Setup envelope  -> launcher failures are Herdr's stderr JSON, code
+#   6. Setup envelope  -> launcher failures are structured stderr JSON, code
 #                         setup_error, even for a path holding a double quote.
 #   7. uv failure      -> uv's own unstructured failure becomes a setup_error
 #                         envelope with exit 1 and no stdout, and uv's text,

@@ -13,23 +13,10 @@
   "typeCheckingMode": "standard",
   "strict": [
     "hooks",
-    "scripts",
-    "skills/herdr-standup"
+    "scripts"
   ],
   "pythonVersion": "3.11",
   "executionEnvironments": [
-    {
-      "root": "skills/herdr-teamlead",
-      "extraPaths": [
-        "skills/herdr-teamlead"
-      ]
-    },
-    {
-      "root": "skills/herdr-standup",
-      "extraPaths": [
-        "skills/herdr-standup"
-      ]
-    },
     {
       "root": "skills/rex-teamlead",
       "extraPaths": [

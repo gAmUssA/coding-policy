@@ -1140,7 +1140,7 @@ class Team:
 
     @serialized
     def diagnose(self, task, role, assessment_role, sha):
-        """Record the judge's diagnosis of an exhausted fix loop (team-operation Judge Seat, diagnosis mode)."""
+        """Record the judge's diagnosis of an exhausted fix loop (state-schema.md Diagnoses)."""
         if not JUDGE_ROLE.fullmatch(role):
             raise UsageError("{} is not a judge: a judge role is `judge` or `judge-<n>`".format(role))
         if not INVESTIGATOR_ROLE.fullmatch(assessment_role):
@@ -1624,7 +1624,7 @@ class Team:
         return out
 
     def _retro_due(self, record):
-        """Whether a retrospective is due now: advisory, never a gate (team-operation Retrospectives, cadence).
+        """Whether a retrospective is due now: advisory, never a gate (state-schema.md Retrospective Cadence).
 
         Work with no retrospective yet is due at once; a team with no assignment has only its baseline to set."""
         assigned = any(worker["dispatches"] for worker in record["workers"].values())
