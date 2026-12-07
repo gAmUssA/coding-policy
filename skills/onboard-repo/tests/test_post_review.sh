@@ -54,7 +54,7 @@ run_main() { ( set -euo pipefail; main "$@" ); }
 t_pass() {
   local dir; dir=$(mktemp -d) || { bad "pass: mktemp -d failed"; return; }
   GH_CAPTURE="$dir/payload.json"; MOCK_422_ON_APPROVE=0
-  printf '{"summary":"Policy loaded: 23 rule files from gamussa/coding-policy. All rules pass.","findings":[]}' > "$dir/final.json" || fatal "cannot write $dir/final.json"
+  printf '{"summary":"Policy loaded: 30 rule files from gamussa/coding-policy. All rules pass.","findings":[]}' > "$dir/final.json" || fatal "cannot write $dir/final.json"
   local out; out=$(run_main owner repo 5 "$dir/final.json")
   local rc=$?
   [[ $rc -eq 0 ]]                                              || { bad "pass: exit 0 (rc=$rc)"; rm -rf "$dir"; return; }
@@ -79,7 +79,7 @@ t_pass() {
 t_pass_422_fallback() {
   local dir; dir=$(mktemp -d) || { bad "fallback: mktemp -d failed"; return; }
   GH_CAPTURE="$dir/payload.json"; MOCK_422_ON_APPROVE=1
-  printf '{"summary":"Policy loaded: 23 rule files from gamussa/coding-policy. Clean.","findings":[]}' > "$dir/final.json" || fatal "cannot write $dir/final.json"
+  printf '{"summary":"Policy loaded: 30 rule files from gamussa/coding-policy. Clean.","findings":[]}' > "$dir/final.json" || fatal "cannot write $dir/final.json"
   local out; out=$(run_main owner repo 5 "$dir/final.json" 2>/dev/null)
   local rc=$?
   MOCK_422_ON_APPROVE=0
@@ -95,7 +95,7 @@ t_blocking() {
   local dir; dir=$(mktemp -d) || fatal "mktemp -d failed"
   GH_CAPTURE="$dir/payload.json"
   cat > "$dir/final.json" <<'JSON' || fatal "cannot write $dir/final.json"
-{"summary":"Policy loaded: 23 rule files from rules/. One violation.",
+{"summary":"Policy loaded: 30 rule files from rules/. One violation.",
  "findings":[{"path":"skills/x/run.sh","line":3,"rule":"error-handling","severity":"blocking","message":"missing set -euo pipefail; add it at the top"}]}
 JSON
   local out; out=$(run_main owner repo 9 "$dir/final.json")
@@ -116,7 +116,7 @@ t_advisory_only() {
   local dir; dir=$(mktemp -d) || fatal "mktemp -d failed"
   GH_CAPTURE="$dir/payload.json"; MOCK_422_ON_APPROVE=0
   cat > "$dir/final.json" <<'JSON' || fatal "cannot write $dir/final.json"
-{"summary":"Policy loaded: 23 rule files from rules/. Style nit only.",
+{"summary":"Policy loaded: 30 rule files from rules/. Style nit only.",
  "findings":[{"path":"rules/foo.md","line":8,"rule":"context-artifacts","severity":"advisory","message":"em-dash clause attaches a rationale; drop it"}]}
 JSON
   local out; out=$(run_main owner repo 9 "$dir/final.json")
@@ -138,7 +138,7 @@ t_mixed() {
   local dir; dir=$(mktemp -d) || fatal "mktemp -d failed"
   GH_CAPTURE="$dir/payload.json"
   cat > "$dir/final.json" <<'JSON' || fatal "cannot write $dir/final.json"
-{"summary":"Policy loaded: 23 rule files from rules/. Mixed.",
+{"summary":"Policy loaded: 30 rule files from rules/. Mixed.",
  "findings":[
    {"path":"a.sh","line":1,"rule":"no-secrets","severity":"blocking","message":"hardcoded token; move to env"},
    {"path":"rules/b.md","line":2,"rule":"context-artifacts","severity":"advisory","message":"prefer a synonym"}]}
@@ -160,7 +160,7 @@ t_missing_severity_blocks() {
   local dir; dir=$(mktemp -d) || fatal "mktemp -d failed"
   GH_CAPTURE="$dir/payload.json"
   cat > "$dir/final.json" <<'JSON' || fatal "cannot write $dir/final.json"
-{"summary":"Policy loaded: 23 rule files from rules/. Unclassified finding.",
+{"summary":"Policy loaded: 30 rule files from rules/. Unclassified finding.",
  "findings":[{"path":"x.sh","line":1,"rule":"error-handling","message":"no severity field"}]}
 JSON
   local out; out=$(run_main owner repo 9 "$dir/final.json")
@@ -178,9 +178,9 @@ t_malformed_advisory_blocks() {
   dir=$(mktemp -d) || { bad "malformed-advisory: mktemp -d failed"; return; }
   GH_CAPTURE="$dir/payload.json"; MOCK_422_ON_APPROVE=0
   for payload in \
-    '{"summary":"Policy loaded: 23 rule files from rules/.","findings":[{"severity":"advisory"}]}' \
-    '{"summary":"Policy loaded: 23 rule files from rules/.","findings":[{"path":"a.md","line":2.5,"rule":"context-artifacts","severity":"advisory","message":"fractional line"}]}' \
-    '{"summary":"Policy loaded: 23 rule files from rules/.","findings":[{"path":"a.md","line":0,"rule":"context-artifacts","severity":"advisory","message":"zero line"}]}'; do
+    '{"summary":"Policy loaded: 30 rule files from rules/.","findings":[{"severity":"advisory"}]}' \
+    '{"summary":"Policy loaded: 30 rule files from rules/.","findings":[{"path":"a.md","line":2.5,"rule":"context-artifacts","severity":"advisory","message":"fractional line"}]}' \
+    '{"summary":"Policy loaded: 30 rule files from rules/.","findings":[{"path":"a.md","line":0,"rule":"context-artifacts","severity":"advisory","message":"zero line"}]}'; do
     printf '%s' "$payload" > "$dir/final.json" || fatal "cannot write $dir/final.json"
     rc=0; out=$(run_main owner repo 1 "$dir/final.json" 2>/dev/null) || rc=$?
     body=$(jq -r .body "$GH_CAPTURE")
@@ -191,7 +191,7 @@ t_malformed_advisory_blocks() {
     else bad "malformed advisory ($payload) -> REQUEST_CHANGES, listed under Blocking (rc=$rc, body=$body)"; fi
   done
   # mixed: one well-formed advisory stays advisory, the malformed one is blocking
-  printf '%s' '{"summary":"Policy loaded: 23 rule files from rules/.","findings":[
+  printf '%s' '{"summary":"Policy loaded: 30 rule files from rules/.","findings":[
     {"path":"a.md","line":3,"rule":"context-artifacts","severity":"advisory","message":"good nit"},
     {"path":"b.md","line":-1,"rule":"context-artifacts","severity":"advisory","message":"bad line"}]}' > "$dir/final.json" \
     || fatal "cannot write $dir/final.json"
@@ -217,7 +217,7 @@ t_cli_accepts_consumer_result() {
 cat > "$dir/posted.json"
 MOCK
   chmod +x "$dir/bin/gh" || fatal "cannot chmod $dir/bin/gh"
-  printf '%s' '{"summary":"Policy loaded: 29 rule files from .coding-policy/rules. Clean.","findings":[]}' > "$dir/final.json" \
+  printf '%s' '{"summary":"Policy loaded: 30 rule files from .coding-policy/rules. Clean.","findings":[]}' > "$dir/final.json" \
     || fatal "cannot write $dir/final.json"
   local out rc=0
   out=$(PATH="$dir/bin:$PATH" bash "$SCRIPT" owner repo 1 "$dir/final.json" 2>/dev/null) || rc=$?
@@ -263,7 +263,7 @@ t_not_a_result() {
 t_body_classifies_by_marker() {
   local dir; dir=$(mktemp -d) || { bad "marker: mktemp -d failed"; return; }
   GH_CAPTURE="$dir/payload.json"; MOCK_422_ON_APPROVE=0
-  printf '{"summary":"Policy loaded: 23 rule files from rules/. One nit.","findings":[{"path":"a.sh","line":1,"rule":"file-hygiene","message":"m","severity":"advisory"}]}' > "$dir/final.json" || fatal "cannot write $dir/final.json"
+  printf '{"summary":"Policy loaded: 30 rule files from rules/. One nit.","findings":[{"path":"a.sh","line":1,"rule":"file-hygiene","message":"m","severity":"advisory"}]}' > "$dir/final.json" || fatal "cannot write $dir/final.json"
   run_main owner repo 5 "$dir/final.json" >/dev/null || { bad "marker: post-review.sh failed"; rm -rf "$dir"; return; }
   local lanes cfg
   lanes="$(cd "$(dirname "$SCRIPT")/../../release" && pwd)/review-lanes.sh"

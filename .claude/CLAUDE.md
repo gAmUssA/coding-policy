@@ -11,6 +11,7 @@ This repo IS `gamussa/coding-policy`. The rule files below are the source-of-tru
 @../rules/ci-safety.md
 @../rules/no-secrets.md
 @../rules/code-formatting.md
+@../rules/code-comments.md
 @../rules/language-diagnostics.md
 @../rules/boy-scout.md
 @../rules/ship-on-green.md
