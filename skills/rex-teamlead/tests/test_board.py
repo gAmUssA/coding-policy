@@ -29,7 +29,6 @@ from rexlead import board as boardmod
 from rexlead import team as teammod
 
 NOW = dt.datetime(2026, 12, 7, 14, 32, 5, tzinfo=dt.timezone.utc)
-LAUNCHER = Path(_ROOT) / "rex-team.sh"
 VIEW = Path(_ROOT) / "board-view.sh"
 
 
