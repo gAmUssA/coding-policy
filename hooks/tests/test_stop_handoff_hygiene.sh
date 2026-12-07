@@ -236,8 +236,7 @@ main() {
      && [[ "$(cat "$TMP/r4d.err")" == *"r4d-dirty"* ]] && [[ "$(cat "$TMP/r4d.err")" == *"dirty"* ]]; then
     pass; else fail "dirty worktree: report, never remove: RC=$RC OUT=$OUT ERR=$(cat "$TMP/r4d.err")"; fi
 
-  # 4a-iv-b. `status.showUntrackedFiles=no` must not hide the untracked work:
-  # the cleanliness read passes --untracked-files=all, as prune-worktrees.sh does.
+  # `status.showUntrackedFiles=no` must not hide untracked work from the cleanliness check.
   mk_origin o4j; clone_from "$BARE" "$TMP/r4j"
   g -C "$TMP/r4j" worktree add -q "$TMP/r4j-hidden" -b review/hidden-untracked || die "r4j worktree add failed"
   g -C "$TMP/r4j-hidden" config status.showUntrackedFiles no || die "r4j config failed"

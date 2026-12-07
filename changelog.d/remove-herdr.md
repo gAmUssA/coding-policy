@@ -9,5 +9,5 @@ bump: major
 
 ### Changed
 
-- Retain Rex worker protection against shared-checkout synchronization and worktree cleanup, including conservative portable SessionStart handling. Move live policy and documentation references to Rex and retarget routing, standup and release-gate evals.
+- Retain Rex worker protection against shared-checkout synchronization and worktree cleanup, including conservative portable SessionStart handling. Move live policy and documentation references to Rex and retarget routing, standup and release-gate evals. Use Rex's nonce and candidate report markers, reviewer `approve`/`changes-requested` verdicts and tester `pass`/`fail` verdicts.
 - Bind the accepted-defect exception to Rex's recorded judge diagnosis. A `stop` ends its round; reduced shipped scope requires a separate operator-authorized plan.

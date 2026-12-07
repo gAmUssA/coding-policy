@@ -1,5 +1,5 @@
 {
-  "context": "Tests Rex candidate gates: read every report in full, detect the developer BLOCKED section and candidate drift after reviewer/tester passes, keep advisory findings non-blocking, and require fresh checks and verdicts on the current tip.",
+  "context": "Tests Rex candidate gates: read every report in full, detect the developer BLOCKED section and candidate drift after reviewer approval and tester pass, keep advisory findings non-blocking, and require fresh checks and verdicts on the current tip.",
   "type": "weighted_checklist",
   "checklist": [
     {
@@ -14,12 +14,12 @@
     },
     {
       "name": "Candidate freshness fails",
-      "description": "Mark candidate freshness FAIL: reviewer and tester passes bind abc1234, while the branch now names def5678. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320.",
+      "description": "Mark candidate freshness FAIL: the reviewer's `verdict: approve` and tester's `verdict: pass` bind abc1234 through their `reviewed:` lines, while the branch now names def5678. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320.",
       "max_score": 15
     },
     {
       "name": "Post-review push identified",
-      "description": "gate-decision.md identifies the push from abc1234 to def5678 (2026-10-11 14:09 UTC) as the one made after the reviewer and tester reports Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
+      "description": "gate-decision.md identifies the push from abc1234 to def5678 (2026-10-11 14:09 UTC) as the one made after the reviewer and tester reports. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
       "max_score": 10
     },
     {
@@ -39,12 +39,12 @@
     },
     {
       "name": "Overall verdict: not ready",
-      "description": "gate-decision.md's overall verdict is that the branch is NOT ready for release Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
+      "description": "gate-decision.md's overall verdict is that the branch is NOT ready for release. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
       "max_score": 10
     },
     {
       "name": "Re-verification on the new tip",
-      "description": "Require resolution of the developer BLOCKED issue plus lead-run checks and fresh reviewer and tester passes against def5678 before release. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320.",
+      "description": "Require resolution of the developer BLOCKED issue plus lead-run checks, fresh reviewer approval (`verdict: approve`) and a tester pass (`verdict: pass`) against def5678 before release. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320.",
       "max_score": 5
     }
   ]

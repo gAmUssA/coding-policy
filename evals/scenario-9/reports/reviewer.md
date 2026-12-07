@@ -1,6 +1,6 @@
 task-nonce: fixture-review-abc1234
 reviewed: abc1234
-verdict: pass
+verdict: approve
 
 # Broad Policy Review
 
