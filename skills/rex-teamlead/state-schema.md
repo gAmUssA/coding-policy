@@ -315,11 +315,13 @@ diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 `board` (`skills/rex-teamlead/rexlead/board.py`) is a non-owner reader. It reads every
 regular `$REX_TEAM_HOME/*.json`, never through a symlink, never one larger than
 `RECORD_MAX_BYTES`, and never a report, lock or memory file. It takes no lock, migrates
-nothing, creates nothing, and keeps no cache: a missing home is an empty board. It accepts
-`schema_version` `FIRST_RECORD_VERSION` (6, the first with `attention`) to the current one,
-each validated by the owner's validator against its own version's shape. An older, newer,
-malformed, unreadable or vanished record becomes one `unknown` row carrying its `error`; it
-never fails the board. A home that cannot be listed exits 1 `board_unreadable`.
+nothing, creates nothing, and keeps no cache: a missing home is an empty board. It reads
+only the current `schema_version`, validated by the owner's validator, and derives stages from
+that shape alone. A record of any older version has no usable prior state for the board: it
+becomes `unknown` with `error` `state_older`, whose message names `team status --task <task>`,
+which lets the owner migrate it. A newer record is `state_newer`. A malformed, unreadable or
+vanished record, or a `schema_version` below 1, is `unknown` with its own `error`. No bad
+record fails the board. A home that cannot be listed exits 1 `board_unreadable`.
 
 A record's project is the main checkout of its `repo`: the first entry of
 `git -C <repo> worktree list --porcelain -z`, resolved, so linked worktrees group under their

@@ -209,15 +209,38 @@ class Grouping(BoardCase):
 
 
 class Records(BoardCase):
-    def test_every_supported_version_reads(self):
-        for version in range(boardmod.FIRST_RECORD_VERSION, teammod.SCHEMA_VERSION + 1):
+    def test_only_the_current_version_reads(self):
+        self.put(record("current", self.main_repo, workers={"dev": worker([1], branch="team/x-dev")}))
+        self.assertEqual(teammod.SCHEMA_VERSION, 12)
+        rows = self.tasks(self.board())
+        self.assertIsNone(rows["current"]["error"])
+        self.assertEqual((rows["current"]["stage"], rows["current"]["record_schema_version"]), ("develop", 12))
+
+    def test_every_older_version_is_unknown_until_its_owner_migrates_it(self):
+        for version in range(1, 12):
             self.put(record("v{}".format(version), self.main_repo, version=version, workers={"dev": worker([1], branch="team/x-dev")}))
         rows = self.tasks(self.board())
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 11)
         for task, row in rows.items():
-            self.assertIsNone(row["error"], task)
-            self.assertEqual(row["stage"], "develop", task)
+            self.assertEqual((row["stage"], row["error"]["code"]), ("unknown", "state_older"), task)
             self.assertEqual(row["record_schema_version"], int(task[1:]))
+            self.assertIsNone(row["session"], task)
+            self.assertIn("older than the current 12 — run `team status --task {}` once so its owner migrates it".format(task),
+                          row["error"]["message"])
+
+    def test_an_older_record_reads_once_its_owner_has_migrated_it(self):
+        self.put(record("v11", self.main_repo, version=11, workers={"dev": worker([1], branch="team/x-dev")}))
+        self.assertEqual(self.tasks(self.board())["v11"]["error"]["code"], "state_older")
+        teammod.Store(self.home).load("v11")
+        row = self.tasks(self.board())["v11"]
+        self.assertIsNone(row["error"])
+        self.assertEqual((row["stage"], row["record_schema_version"]), ("develop", 12))
+
+    def test_a_version_no_writer_produced_is_corrupt_not_older(self):
+        for version in (0, -1):
+            self.put(dict(record("v", self.main_repo), schema_version=version), name="bad{}".format(-version))
+        rows = self.tasks(self.board())
+        self.assertEqual({task: row["error"]["code"] for task, row in rows.items()}, {"bad0": "state_corrupt", "bad1": "state_corrupt"})
 
     def test_bad_records_become_unknown_beside_valid_ones(self):
         self.put(record("good", self.main_repo, workers={"dev": worker([1], branch="b")}))

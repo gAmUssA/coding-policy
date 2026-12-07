@@ -27,8 +27,6 @@ from pathlib import Path
 
 BOARD_SCHEMA_VERSION = 1
 SETTINGS_SCHEMA_VERSION = 1
-#: The earliest record version the board reads: the first with the `attention` list.
-FIRST_RECORD_VERSION = 6
 #: A record or settings file larger than this is not read.
 RECORD_MAX_BYTES = 16 * 1024 * 1024
 SETTINGS_MAX_BYTES = 64 * 1024
@@ -134,7 +132,7 @@ def parse_json(data, path, strict_keys):
 
 
 def read_record(path, task, validate, current):
-    """`(record, None)` for a record of a version the board reads, else `(hint, Unknown)`: `hint` is the parsed object or None."""
+    """`(record, None)` for a record of the current version `current`, else `(hint, Unknown)`: `hint` is the parsed object or None."""
     try:
         data = read_regular(path, RECORD_MAX_BYTES)
     except FileNotFoundError:
@@ -152,10 +150,13 @@ def read_record(path, task, validate, current):
         return record, Unknown("state_corrupt", "{} has no integer schema_version — restore it, or remove it and run `team up` again".format(path))
     if version > current:
         return record, Unknown("state_newer", "{} has schema_version {}, newer than this plugin reads ({}) — update coding-policy".format(path, version, current))
-    if version < FIRST_RECORD_VERSION:
-        return record, Unknown("state_older", "{} has schema_version {}, older than the board reads ({}) — run `team status --task {}` once to migrate it".format(path, version, FIRST_RECORD_VERSION, task))
+    if version < 1:
+        return record, Unknown("state_corrupt", "{} has schema_version {}, which no writer produced — restore it, or remove it and run `team up` again".format(path, version))
+    if version < current:
+        # A non-owner reader never migrates: an older record has no usable prior state until its owner upgrades it.
+        return record, Unknown("state_older", "{} has schema_version {}, older than the current {} — run `team status --task {}` once so its owner migrates it".format(path, version, current, task))
     try:
-        problem = validate(record, version)
+        problem = validate(record, current)
     except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
         problem = "its fields are not in the documented shape"
     if problem is None and record.get("task") != task:

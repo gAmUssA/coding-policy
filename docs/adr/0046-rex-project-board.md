@@ -22,9 +22,11 @@ snapshot with a plain-text projection.
 
 Add `board`, a read-only command that derives each task's stage from its record alone,
 never migrating, locking or writing, and groups tasks by the main checkout that
-`git worktree list` names. One unusable record or settings file degrades only its own row
-or project. The board emits versioned JSON with a plain-text `markdown` projection no wider
-than `--width`; the terminal view is external `watch` plus `jq` over that JSON, not a TUI.
+`git worktree list` names. As a non-owner reader it reads only the current record
+`schema_version`; an older record is `unknown` until its owner migrates it. One unusable
+record or settings file degrades only its own row or project. The board emits versioned
+JSON with a plain-text `markdown` projection no wider than `--width`; the terminal view is
+external `watch` plus `jq` over that JSON, not a TUI.
 Each repository's operator-authored `.rex-team/board.json`, read from the main checkout's
 working copy, renames, reorders and combines the six fixed stages into display columns and
 defines nothing else. Unknown stays unknown. Contracts: `skills/rex-teamlead/state-schema.md`
@@ -33,8 +35,9 @@ Board and `skills/rex-teamlead/references/board-settings.md`. This complements A
 
 ## Consequences
 
-The board adds no record field and no ledger event, so it reads every existing record and
-cannot drift from a stored stage. Its stages are last recorded activity, not live state: a
+The board adds no record field and no ledger event, so it cannot drift from a stored stage.
+Every record schema bump turns older records into `unknown` rows until the owner runs on
+them (`team status --task <task>`), and the board never derives a stage from an older shape. Its stages are last recorded activity, not live state: a
 closed round shows as unknown, and `gate` reports recorded evidence, not a release decision.
 A web page later consumes the same JSON and escapes for HTML itself. New semantic stages,
 per-command checks, release evidence and backlog need a later settings version, which must
