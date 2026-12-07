@@ -140,7 +140,7 @@ def read_record(path, task, validate, current):
     except Unknown as problem:
         return None, problem
     try:
-        record = parse_json(data, path, strict_keys=False)
+        record = parse_json(data, path, strict_keys=True)
     except Unknown as problem:
         return None, Unknown("state_corrupt", problem.message + " — restore it, or remove it and run `team up` again")
     if not isinstance(record, dict):
@@ -163,10 +163,21 @@ def read_record(path, task, validate, current):
     return record, None
 
 
+#: Variables that make git use another repository than the `-C` path names.
+GIT_REPOSITORY_VARIABLES = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY",
+                            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_NAMESPACE")
+
+
+def git_env():
+    """This process's environment for git, without repository selection, with optional locks and prompts off."""
+    env = {name: value for name, value in os.environ.items() if name not in GIT_REPOSITORY_VARIABLES}
+    return {**env, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+
+
 def run_git(repo, *args):
     try:
         done = subprocess.run(["git", "-C", repo, *args], capture_output=True, check=False, timeout=GIT_TIMEOUT_SEC,
-                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"})
+                              env=git_env())
     except subprocess.TimeoutExpired:
         raise Unknown("git_timeout", "git did not list the worktrees of {} within {} s".format(repo, GIT_TIMEOUT_SEC)) from None
     except OSError as exc:
@@ -319,9 +330,11 @@ def derive(record):
         last = writer["dispatches"][-1] if writer["dispatches"] else None
         if (check and check["verdict"] == "pass" and review is not None and review["verdict"] == "approve"
                 and test is not None and test["verdict"] == "pass"
-                and last is not None and parse_utc(last["sent_at"]) <= parse_utc(check["checked_at"])):
-            moment = max(parse_utc(check["checked_at"]), parse_utc(review["at"]), parse_utc(test["at"]))
-            return "gate", iso(moment), "{} passed its checks, review approved and tests passed on its candidate".format(role), signals
+                and last is not None):
+            evidence = (parse_utc(check["checked_at"]), parse_utc(review["at"]), parse_utc(test["at"]))
+            # A ledger `at` is the first time of a run of identical entries, never later than the fact: this errs toward no gate.
+            if parse_utc(last["sent_at"]) <= min(evidence):
+                return "gate", iso(max(evidence)), "{} passed its checks, review approved and tests passed on its candidate".format(role), signals
     observations = []
     for role, worker in sorted(record["workers"].items()):
         if not worker["dispatches"]:
@@ -384,7 +397,9 @@ def collect(home, validate, current, now, project=None):
     selected = None
     if project is not None:
         try:
-            selected = main_checkout(str(Path(project).absolute()))
+            target = Path(project).absolute()
+            # A file names the checkout of the directory that holds it.
+            selected = main_checkout(str(target.parent if target.is_file() else target))
         except Unknown as problem:
             raise BoardError("project_unresolved", "--project {} does not resolve to a main checkout: {} — pass a path inside a git checkout".format(project, problem.message)) from None
     resolved = {}
@@ -499,10 +514,11 @@ def short_time(stamp):
     return parse_utc(stamp).strftime("%m-%d %H:%MZ") if stamp else "-"
 
 
-def render_task(row, width):
+def render_task(row, width, combined=False):
     glyph = "[x]" if row["error"] else GLYPHS[row["stage"]]
     lines = pair("{} {}".format(glyph, row["task"]), short_time(row["stage_at"]) if row["stage_at"] else "", width)
-    facts = ["attn:{}".format(row["open_attention"])] if row["stage"] == "needs-human" else []
+    facts = ["stage:{}".format(row["stage"])] if combined else []
+    facts += ["attn:{}".format(row["open_attention"])] if row["stage"] == "needs-human" else []
     facts += ["chk:{}".format(row["check"] or "-"), "rev:{}".format(row["review"] or "-"), "test:{}".format(row["test"] or "-")]
     detail = [] if row["error"] else wrap(" ".join(facts), width - 4)
     if row["stage"] in ("unknown", "needs-human"):
@@ -534,7 +550,7 @@ def render_project(project, generated_at, width):
             continue
         lines += wrap("{} ({})".format(column["label"].upper(), len(rows)), width, "  ")
         for row in rows:
-            lines += render_task(row, width)
+            lines += render_task(row, width, len(column["includes"]) > 1)
         lines.append("-" * width)
     if not project["tasks"]:
         lines += wrap("No task records for this project.", width)

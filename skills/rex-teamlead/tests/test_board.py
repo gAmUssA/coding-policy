@@ -15,6 +15,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -29,10 +30,16 @@ from rexlead import team as teammod
 
 NOW = dt.datetime(2026, 12, 7, 14, 32, 5, tzinfo=dt.timezone.utc)
 LAUNCHER = Path(_ROOT) / "rex-team.sh"
-#: The command references/board.md documents after `watch --exec --no-color --errexit`.
-WATCHED = ["bash", "-o", "pipefail", "-c",
-           'w=${COLUMNS:-80}; if [ "$w" -lt 40 ]; then w=40; fi; bash "$1" board --project "$2" --width "$w" | jq -er .markdown',
-           "board"]
+#: The script references/board.md documents for `watch --exec --no-color --errexit bash -o pipefail -c`, read from the reference itself.
+def documented_watch_script():
+    found = re.search(r"'(w=\$\{COLUMNS[^']*)'", (Path(_ROOT) / "references" / "board.md").read_text())
+    if found is None:
+        raise AssertionError("references/board.md no longer documents the watch script `'w=${COLUMNS...'`")
+    return found.group(1)
+
+
+WATCH_SCRIPT = documented_watch_script()
+WATCHED = ["bash", "-o", "pipefail", "-c", WATCH_SCRIPT, "board"]
 CONTROL = ("\x1b", "\x07", "\x9b", "‮", " ", "\x00")
 
 
@@ -171,6 +178,20 @@ class Grouping(BoardCase):
         code, out, err = self.run_board("--project", "/x\u0000y")
         self.assertEqual((code, out, json.loads(err)["error"]["code"]), (1, "", "project_unresolved"))
 
+    def test_git_repository_variables_in_the_environment_never_redirect_grouping(self):
+        other = make_repo(self.tmp / "other")
+        linked = self.tmp / "wt" / "proj-dev"
+        git("worktree", "add", "-q", "-b", "team/a-dev", str(linked), cwd=self.main_repo)
+        self.put(record("a", self.main_repo))
+        self.put(record("b", str(linked)))
+        leaked = {"GIT_DIR": os.path.join(other, ".git"), "GIT_COMMON_DIR": os.path.join(other, ".git"),
+                  "GIT_WORK_TREE": other, "GIT_INDEX_FILE": os.path.join(other, ".git", "index")}
+        for name, value in leaked.items():
+            with self.subTest(name), mock.patch.dict(os.environ, {name: value}):
+                self.assertEqual([p["repo"] for p in self.board()["projects"]], [self.main_repo])
+        with mock.patch.dict(os.environ, leaked):
+            self.assertEqual([p["repo"] for p in self.board()["projects"]], [self.main_repo])
+
     def test_a_bare_repository_is_unresolved(self):
         bare = self.tmp / "bare.git"
         git("init", "-q", "--bare", str(bare))
@@ -212,6 +233,15 @@ class Records(BoardCase):
         self.assertIn("update coding-policy", rows["newer"]["error"]["message"])
         # A bad record with a readable repo still groups by it.
         self.assertEqual(len(self.board()["projects"]), 2)
+
+    def test_a_record_with_a_duplicate_key_is_unknown(self):
+        text = json.dumps(record("dup", self.main_repo))
+        (self.home / "dup.json").write_text(text[:-1] + ', "schema_version": 12}')
+        self.put(record("good", self.main_repo))
+        rows = self.tasks(self.board())
+        self.assertEqual((rows["dup"]["stage"], rows["dup"]["error"]["code"]), ("unknown", "state_corrupt"))
+        self.assertIn("duplicate key", rows["dup"]["error"]["message"])
+        self.assertIsNone(rows["good"]["error"])
 
     def test_unsafe_files_are_never_followed_or_read(self):
         target = self.tmp / "elsewhere.json"
@@ -303,6 +333,13 @@ class Stages(BoardCase):
         row = self.gated([verdict("review", "c1", "approve", 7), verdict("test", "c1", "pass", 9)])
         self.assertEqual((row["stage"], row["stage_at"]), ("gate", "2026-12-07T12:09:00+00:00"))
         self.assertEqual((row["check"], row["check_candidate"], row["review"], row["test"]), ("pass", "c1", "approve", "pass"))
+
+    def test_a_verdict_older_than_the_writers_latest_assignment_does_not_gate(self):
+        # Approved at :03, assigned at :04, checked at :05, tested at :09: the approval predates the attempt.
+        row = self.gated([verdict("review", "c1", "approve", 3), verdict("test", "c1", "pass", 9)], dev_dispatches=(4,))
+        self.assertEqual(row["stage"], "test")
+        row = self.gated([verdict("review", "c1", "approve", 7), verdict("test", "c1", "pass", 2)], dev_dispatches=(3,))
+        self.assertEqual(row["stage"], "test")
 
     def test_a_later_non_passing_verdict_removes_the_gate(self):
         row = self.gated([verdict("review", "c1", "approve", 7), verdict("test", "c1", "pass", 9), verdict("review-2", "c1", "changes-requested", 10)])
@@ -424,6 +461,19 @@ class Rendering(BoardCase):
         self.assertIn("UNKNOWN (1)", lines)
         self.assertIn("[?] closed", lines)
 
+    def test_a_row_in_a_combined_column_names_its_stage(self):
+        (Path(self.main_repo) / ".rex-team").mkdir()
+        (Path(self.main_repo) / ".rex-team" / "board.json").write_text(json.dumps(Settings.VALID))
+        check = {"candidate": "c1", "verdict": "pass", "checked_at": at(5)}
+        self.put(record("checking", self.main_repo, workers={"dev": worker([1], branch="b", check=check)}))
+        self.put(record("fixing", self.main_repo, workers={"dev": worker([1, 8], branch="b", check=check)}))
+        lines = self.board("--width", "44")["markdown"].splitlines()
+        self.assertEqual(lines[lines.index("BUILD (2)") + 2].split()[0], "stage:check")
+        self.assertEqual(lines[lines.index("BUILD (2)") + 4].split()[0], "stage:develop")
+        # A single-stage column already names the stage.
+        (Path(self.main_repo) / ".rex-team" / "board.json").unlink()
+        self.assertNotIn("stage:", self.board("--width", "44")["markdown"])
+
     def test_width_bounds_are_usage_errors(self):
         for width in ("39", "501"):
             code, out, err = self.run_board("--width", width)
@@ -466,6 +516,11 @@ class Filtering(BoardCase):
         self.assertEqual([(p["repo"], p["tasks"]) for p in result["projects"]], [(self.main_repo, [])])
         self.assertIn("No task records for this project.", result["markdown"])
 
+    def test_a_file_names_its_directory_project(self):
+        inside = Path(self.main_repo) / "notes.txt"
+        inside.write_text("x")
+        self.assertEqual([p["repo"] for p in self.board("--project", str(inside))["projects"]], [self.main_repo])
+
     def test_an_unresolvable_project_fails(self):
         code, out, err = self.run_board("--project", str(self.tmp / "nowhere"))
         self.assertEqual((code, out), (1, ""))
@@ -485,6 +540,9 @@ class Terminal(BoardCase):
         narrow = subprocess.run(WATCHED + [str(LAUNCHER), self.main_repo], capture_output=True, text=True, env=dict(env, COLUMNS="30"), check=False)
         self.assertEqual(narrow.returncode, 0, narrow.stderr)
         self.assertEqual(max(map(len, narrow.stdout.splitlines())), 40)
+        wide = subprocess.run(WATCHED + [str(LAUNCHER), self.main_repo], capture_output=True, text=True, env=dict(env, COLUMNS="900"), check=False)
+        self.assertEqual(wide.returncode, 0, wide.stderr)
+        self.assertEqual(max(map(len, wide.stdout.splitlines())), 500)
 
     def test_a_failed_board_fails_the_watched_command(self):
         env = {**os.environ, "REX_TEAM_HOME": str(self.home), "COLUMNS": "80"}

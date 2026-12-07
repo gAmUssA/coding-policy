@@ -323,7 +323,9 @@ never fails the board. A home that cannot be listed exits 1 `board_unreadable`.
 
 A record's project is the main checkout of its `repo`: the first entry of
 `git -C <repo> worktree list --porcelain -z`, resolved, so linked worktrees group under their
-main checkout and separate clones stay apart. A bad record whose JSON still names a `repo`
+main checkout and separate clones stay apart. Git runs without the repository-selecting
+variables (`GIT_REPOSITORY_VARIABLES` in `rexlead/board.py`), so the caller's environment never
+groups a record under another repository. A bad record whose JSON still names a `repo`
 groups by it. A `repo` git cannot list (gone, bare, not a repository, `GIT_TIMEOUT_SEC`
 exceeded) goes to the unresolved project, `repo: null`, named `Unknown project`, sorted last.
 Columns come from the main checkout's `.rex-team/board.json`
@@ -348,7 +350,8 @@ Task row: `task` (the file name's stem), `record_schema_version`, `session`, `st
 recorded verdict), `check_candidate`, `review` and `test` (the latest ledger verdict, by ledger
 position, from a `review`/`review-<n>` or `test`/`test-<n>` role on `check_candidate`), and `error`
 (`{code, message}` for a record the board cannot use, else null). A row with an `error` carries
-no `session`, counts or verdicts.
+no `session`, counts or verdicts. A record with a duplicate JSON key is unusable, although
+the owner's own reader keeps the last value.
 
 Stage, from the record alone, never from Rex, a report or a guess, first match wins:
 
@@ -357,7 +360,9 @@ Stage, from the record alone, never from Rex, a report or a guess, first match w
 3. No workers (a closed round keeps only ledger, attention and retros): `unknown`.
 4. Exactly one writer whose `check` is `pass`, whose candidate has the latest review verdict
    `approve` and the latest test verdict `pass`, and whose latest assignment is not newer than
-   the check: `gate`, at the newest of the three facts.
+   any of the three: `gate`, at the newest of the three facts. A ledger `at` is the first time of
+   a run of identical entries, so a repeated verdict after a newer assignment keeps the earlier
+   time and shows an earlier stage, never a false `gate`.
 5. Otherwise the newest observation: a writer's latest assignment is `develop`, its `check` at or
    after that assignment is `check`, a `review`/`review-<n>` assignment is `review`, a
    `test`/`test-<n>` assignment is `test`, and any other role's assignment is `unknown` (an

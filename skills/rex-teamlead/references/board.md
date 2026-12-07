@@ -9,7 +9,7 @@ grouped by project. The JSON contract, the stage rules and the record reading ru
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh board [--project <path>] [--width <cells>]
 ```
 
-- `--project` takes any path inside a checkout, a linked worktree included, and keeps that project plus the unresolved project; exit 1 `project_unresolved` when it names no checkout
+- `--project` takes any path inside a checkout, a linked worktree included, and keeps that project plus the unresolved project; a file stands for the directory that holds it; exit 1 `project_unresolved` when it names no checkout
 - `--width` is the cell width of `markdown`, 40 to 500, default 80; exit 2 outside it
 - Exit 0 for a collected board, degraded rows and invalid settings included; exit 1 `board_unreadable` when `$REX_TEAM_HOME` exists but cannot be listed
 
@@ -28,14 +28,21 @@ checkout:
 ```bash
 rex run -s "$PROJECT_SESSION" --shell=none --focus=false --json --label "board · <project>" -- \
   watch --exec --no-color --errexit bash -o pipefail -c \
-  'w=${COLUMNS:-80}; if [ "$w" -lt 40 ]; then w=40; fi; bash "$1" board --project "$2" --width "$w" | jq -er .markdown' \
+  'w=${COLUMNS:-80}; if [ "$w" -lt 40 ]; then w=40; elif [ "$w" -gt 500 ]; then w=500; fi; bash "$1" board --project "$2" --width "$w" | jq -er .markdown' \
   board "$TEAM" "$PROJECT"
 ```
 
-- `watch` exports the pane's `COLUMNS` to the command on every run, a resize included; the script floors it at 40, so a narrower pane wraps instead of failing
+- `watch` exports the pane's `COLUMNS` to the command on every run, a resize included; the script holds it within 40 to 500, the bounds of `--width`, so a narrower pane wraps and a wider one leaves space instead of failing
 - `TEAM` and `PROJECT` travel as arguments `$1` and `$2`, never inside the script text
 - `watch` reruns every two seconds and every run rereads the records and settings; the header carries the snapshot time
 - `--errexit` stops on a failed run, so a broken board never keeps showing an old snapshot
 - Ctrl-C stops the view and touches no worker
+- `watch` shows only what fits the pane and cannot scroll: rows past the bottom are clipped, though the pinned needs-human line stays near the top. Read the whole snapshot once in a pager:
+
+```bash
+bash "$TEAM" board --project "$PROJECT" --width "${COLUMNS:-80}" | jq -r .markdown | less
+```
+
+- A column combining several stages names each row's recorded stage (`stage:check`)
 - `--shell=none` starts `watch` without a login shell's environment: when `watch`, `jq` or `uv` is not on Rex's own `PATH`, give their absolute paths or drop `--shell=none`
 - Open the tab in the operator's project session, not a `team-<task>` session; `board` itself never opens, labels or closes a tab
