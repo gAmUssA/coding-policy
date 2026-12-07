@@ -3,7 +3,8 @@
 import copy
 
 from . import attention
-from .chronology import timestamp
+# Strict T is only for new input in chronology, supervision, and preflight.
+from .chronology import stored_timestamp as timestamp
 from .errors import UsageError
 
 

@@ -16,6 +16,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .chronology import T_SEPARATOR_ERROR, parse_iso8601
 from .errors import StateError, UsageError
 from .state import default_state_path, save_state, state_lock
 
@@ -23,14 +24,32 @@ SCHEMA_VERSION = 1
 DEFAULT_RECHECK_SECONDS = 30
 
 
-def timestamp(value):
+def _aware(value, parse):
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (AttributeError, TypeError, ValueError):
+        parsed = parse(value)
+    except ValueError as exc:
+        if str(exc) == T_SEPARATOR_ERROR:
+            raise UsageError("Pass an ISO-8601 timestamp with a T between the date and the time, for example 2026-10-14T12:00:00Z.", {}) from None
+        raise UsageError("Pass an ISO timestamp with an explicit timezone.", {}) from None
+    except (AttributeError, TypeError):
         raise UsageError("Pass an ISO timestamp with an explicit timezone.", {}) from None
     if parsed.tzinfo is None:
         raise UsageError("Pass an ISO timestamp with an explicit timezone.", {})
     return parsed
+
+
+def timestamp(value):
+    return _aware(value, parse_iso8601)
+
+
+def stored_timestamp(value):
+    """Read a timestamp with the base ``fromisoformat`` rules.
+
+    An older owner saved ``--now`` unchanged, including a space separator.
+    A newly submitted ``recheck_at`` uses this reader. New ``--now`` and
+    ``at`` still go through ``timestamp``.
+    """
+    return _aware(value, lambda item: datetime.fromisoformat(item.replace("Z", "+00:00")))
 
 
 def text(value, label):
@@ -121,33 +140,33 @@ def load(state_path):
                     or saved_binding["state_path"] != str(canonical(state_path))
                     or type(saved_binding["generation"]) is not int or saved_binding["generation"] < 1):
                 raise ValueError("invalid bound lead identity")
-            timestamp(saved_binding["at"])
+            stored_timestamp(saved_binding["at"])
         ids = set()
         for row in data["members"]:
             validate_member(row["assignment"])
             if row["id"] != row["assignment"]["id"] or row["id"] in ids or type(row["active"]) is not bool:
                 raise ValueError("invalid enrollment identity")
             ids.add(row["id"])
-            timestamp(row["at"])
+            stored_timestamp(row["at"])
             if not isinstance(row["observed"], dict) or not isinstance(row["refinements"], list):
                 raise ValueError("invalid observation cursor")
             for refinement in row["refinements"]:
                 if not isinstance(refinement, dict) or refinement.get("schema_version") != 1:
                     raise ValueError("invalid identity refinement")
-                timestamp(refinement["at"])
+                stored_timestamp(refinement["at"])
                 validate_member({**row["assignment"], **{key: refinement[key] for key in ("pane_id", "native_session")}})
             if row["active"] != (row["resolution"] is None):
                 raise ValueError("enrollment resolution differs from active flag")
             if row["resolution"] is not None:
                 if row["resolution"].get("schema_version") != 1:
                     raise ValueError("invalid resolution schema")
-                timestamp(row["resolution"]["at"])
+                stored_timestamp(row["resolution"]["at"])
                 text(row["resolution"]["outcome"], "resolution outcome")
                 validate_receipts(row["resolution"]["evidence"])
         for seq, row in enumerate(data["events"], 1):
             if type(row["seq"]) is not int or row["seq"] != seq or row["id"] != "event-{}".format(seq) or not isinstance(row["data"], dict):
                 raise ValueError("invalid event sequence")
-            timestamp(row["at"])
+            stored_timestamp(row["at"])
             text(row["kind"], "event kind")
             if row["member"] is not None and row["member"] not in ids:
                 raise ValueError("event references unknown member")
@@ -160,10 +179,10 @@ def load(state_path):
             if (not isinstance(row["input_digest"], str) or len(row["input_digest"]) != 64
                     or any(char not in "0123456789abcdef" for char in row["input_digest"])):
                 raise ValueError("invalid acknowledgement input identity")
-            timestamp(row["at"])
+            stored_timestamp(row["at"])
             if type(row["pending"]) is not bool or row["pending"] != (row["recheck_at"] is not None):
                 raise ValueError("invalid pending recheck")
-            if row["recheck_at"] is not None and timestamp(row["recheck_at"]) < timestamp(row["at"]):
+            if row["recheck_at"] is not None and stored_timestamp(row["recheck_at"]) < stored_timestamp(row["at"]):
                 raise ValueError("recheck must follow acknowledgement")
             validate_receipts(row["evidence"])
         for row in data["holds"]:
@@ -173,9 +192,9 @@ def load(state_path):
             text(row["resume_condition"], "resume condition")
             text(row["id"], "hold id")
             text(row["members"], "hold members digest")
-            timestamp(row["at"])
+            stored_timestamp(row["at"])
             if row["resumed_at"] is not None:
-                timestamp(row["resumed_at"])
+                stored_timestamp(row["resumed_at"])
             if not isinstance(row["dispositions"], list):
                 raise ValueError("invalid hold dispositions")
             for disposition in row["dispositions"]:
@@ -186,8 +205,8 @@ def load(state_path):
         for row in data["watchers"]:
             if row["status"] not in ("running", "stopped") or not isinstance(row["process"], dict):
                 raise ValueError("invalid watcher")
-            timestamp(row["heartbeat"])
-            timestamp(row["deadline"])
+            stored_timestamp(row["heartbeat"])
+            stored_timestamp(row["deadline"])
             if type(row["process"]["pid"]) is not int or row["process"]["pid"] <= 0:
                 raise ValueError("invalid process")
             text(row["process"]["identity"], "process identity")
@@ -304,7 +323,7 @@ def acknowledge(state_path, record, at):
                 if prior["input_digest"] != row["input_digest"]:
                     raise UsageError("Event already has a different handled outcome; preserve its acknowledgement.", {})
             else:
-                if row["recheck_at"] is not None and timestamp(row["recheck_at"]) < timestamp(at):
+                if row["recheck_at"] is not None and stored_timestamp(row["recheck_at"]) < timestamp(at):
                     raise UsageError("A pending observation recheck_at must not precede its acknowledgement time.", {})
                 row["evidence"] = evidence(row["evidence"])
                 if row["pending"] and row["recheck_at"] is None:

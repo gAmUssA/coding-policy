@@ -81,8 +81,8 @@ def health(data, at, probe=process_identity):
     if actual != row["process"]:
         return {"state": "dead", "watcher": row["id"]}
     now = store.timestamp(at)
-    age = (now - store.timestamp(row["heartbeat"])).total_seconds()
-    if age < 0 or age > HEARTBEAT_GRACE or now > store.timestamp(row["deadline"]):
+    age = (now - store.stored_timestamp(row["heartbeat"])).total_seconds()
+    if age < 0 or age > HEARTBEAT_GRACE or now > store.stored_timestamp(row["deadline"]):
         return {"state": "unresponsive", "watcher": row["id"]}
     return {"state": "live", "watcher": row["id"], "heartbeat": row["heartbeat"], "process": actual}
 
@@ -190,7 +190,7 @@ def sweep(state_path, client, at, watcher_id):
         rechecked = {row["data"].get("event") for row in current["events"] if row["kind"] == "recheck_due"}
         for acknowledgement in current["acknowledgements"]:
             due = acknowledgement["recheck_at"]
-            if due is None or acknowledgement["event"] in rechecked or store.timestamp(at) < store.timestamp(due):
+            if due is None or acknowledgement["event"] in rechecked or store.timestamp(at) < store.stored_timestamp(due):
                 continue
             original = next(row for row in current["events"] if row["id"] == acknowledgement["event"])
             if original["member"] is not None and not any(row["id"] == original["member"] and row["active"] for row in current["members"]):
@@ -238,7 +238,7 @@ def watch(state_path, client, at, *, clock, sleeper, probe=process_identity,
             if not any(row["active"] for row in current["members"]):
                 reason = "no_active_members"
                 break
-            remaining = (store.timestamp(watcher["deadline"]) - store.timestamp(clock())).total_seconds()
+            remaining = (store.stored_timestamp(watcher["deadline"]) - store.timestamp(clock())).total_seconds()
             if remaining <= 0:
                 reason = "deadline"
                 break

@@ -7,7 +7,8 @@ from datetime import timezone
 from pathlib import Path
 from typing import NoReturn
 
-from .chronology import timestamp
+# Strict T is only for new input in chronology, supervision, and preflight.
+from .chronology import stored_timestamp as timestamp
 from .errors import StateError, UsageError
 from .state import save_state, state_lock
 

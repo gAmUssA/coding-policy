@@ -11,7 +11,7 @@ from pathlib import Path
 from fnmatch import fnmatchcase
 
 from .errors import UsageError
-from .chronology import latest_assignment, timestamp
+from .chronology import latest_assignment, stored_timestamp
 from . import recovery as ledger
 
 
@@ -114,7 +114,7 @@ def import_attempt(store, assignments, data, at):
         raise UsageError("Historical correction must be an object; follow dispatch-recovery.md.", {})
     task = ledger.task_record(store, ledger.text(data.get("task"), "task"))
     _attempt_input(data, task)
-    if timestamp(data["occurred_at"], "occurred_at") > timestamp(at, "import time"):
+    if stored_timestamp(data["occurred_at"], "occurred_at") > stored_timestamp(at, "import time"):
         raise UsageError("A historical correction cannot occur after its import time.", {})
     receipts, bodies = {}, {}
     for key in ("authorization_evidence", "transport_evidence"):
@@ -142,7 +142,7 @@ def import_attempt(store, assignments, data, at):
                          "Move the unchanged initial brief to one other provider at the same number, then import the correction that follows that work.", {})
     if previous is None or data["fix_round"] != ledger.confirmed_fix(assignments, data["task"], store) + 1:
         raise UsageError("Import only the actual next missing completed correction after its canonical developer history; do not skip or reuse a count.", {})
-    if timestamp(data["occurred_at"], "occurred_at") <= timestamp(assignments[previous]["at"], "preceding developer time"):
+    if stored_timestamp(data["occurred_at"], "occurred_at") <= stored_timestamp(assignments[previous]["at"], "preceding developer time"):
         raise UsageError("The imported correction does not provably follow its preceding developer attempt; resolve the chronology.", {})
     if any(row["status"] in ledger.PENDING_STATUSES and (row["task"] == data["task"] or row["agent"] == data["agent"])
            for row in store["dispatches"]):
@@ -216,7 +216,7 @@ def _release_input(data, assignments):
         if fresh["kind"] not in ("id", "path"):
             raise UsageError("Fresh session kind must be id or path from native evidence.", {})
         ledger.text(fresh["value"], "fresh native session")
-    if not timestamp(assignments[previous]["at"], "developer time") <= timestamp(data["cleared_at"], "cleared_at") <= timestamp(row["at"], "release time"):
+    if not stored_timestamp(assignments[previous]["at"], "developer time") <= stored_timestamp(data["cleared_at"], "cleared_at") <= stored_timestamp(row["at"], "release time"):
         raise UsageError("The verified clear must fall between the preceding developer and release assignments.", {})
     original = assignments[previous].get("context_session")
     if original and fresh and all(original.get(key) == fresh[key] for key in ("kind", "value")):
@@ -227,7 +227,7 @@ def _release_input(data, assignments):
 def record_release_clear(store, assignments, data, at, observed_session):
     previous = _release_input(data, assignments)
     ledger.task_record(store, data["task"])
-    if timestamp(at, "record time") < timestamp(assignments[data["assignment_index"]]["at"], "release time"):
+    if stored_timestamp(at, "record time") < stored_timestamp(assignments[data["assignment_index"]]["at"], "release time"):
         raise UsageError("A release clear cannot be recorded before its successful release assignment.", {})
     evidence, body = ledger.receipt(data["evidence"])
     if data["fresh_session"] is not None and data["fresh_session"]["value"] not in body:

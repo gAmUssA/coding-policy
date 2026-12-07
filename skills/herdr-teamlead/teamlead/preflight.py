@@ -27,11 +27,11 @@ import json
 import os
 import re
 import subprocess
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 from . import retrospective_runtime, triggers
+from .chronology import parse_iso8601
 from .errors import TeamLeadError, UsageError
 
 PREFLIGHT_SCHEMA_VERSION = 1
@@ -93,7 +93,7 @@ def validate(args):
         raise UsageError("--head and --planned classify against a base; pass the task's recorded --base.", {})
     if args.now is not None:
         try:
-            parsed = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
+            parsed = parse_iso8601(args.now)
         except ValueError:
             parsed = None
         if parsed is None or parsed.tzinfo is None:

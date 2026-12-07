@@ -167,6 +167,32 @@ is_shipped() {
   return 1
 }
 
+# entry_mode <ref> <path>: print the git mode of path at ref (100644, 100755,
+# 040000, 120000, ...), or nothing when the path is absent. `git ls-tree`
+# names the entry itself for a blob and for a tree, so a directory does not
+# read as missing. `:(top)` reads path from the repository root; a plain
+# pathspec is relative to the current directory and would miss a deletion
+# run from a subdirectory. Returns 2 on a git failure or an unexpected listing.
+entry_mode() {
+  local ref="$1" path="$2" line got mode
+  line=$(git ls-tree --full-name "$ref" -- ":(top)${path}") \
+    || { echo "error: cannot read the tree entry for ${path} at ${ref} — fetch full history (fetch-depth: 0) and re-run" >&2; return 2; }
+  if [[ -z "$line" ]]; then
+    return 0
+  fi
+  if [[ "$line" == *$'\n'* ]]; then
+    echo "error: ${path} at ${ref} is not a single tree entry — restore it as a regular file (mode 100644 or 100755)" >&2
+    return 2
+  fi
+  got="${line##*$'\t'}"
+  if [[ "$got" != "$path" ]]; then
+    echo "error: tree listing for ${path} at ${ref} named '${got}' — fetch full history (fetch-depth: 0) and re-run" >&2
+    return 2
+  fi
+  mode="${line%% *}"
+  printf '%s' "$mode"
+}
+
 # manifest_version <ref> <path>: print the manifest's version at ref; empty
 # when the file is absent there. Returns 2 when the file is present but not JSON.
 manifest_version() {
@@ -251,10 +277,21 @@ main() {
     fi
   done
 
-  local kept
+  # `git cat-file -e` is true for a tree too. Only a regular file counts:
+  # the publish workflow reads these paths as files.
+  local kept mode base_mode
   for kept in CHANGELOG.md "$FRAGMENT_README"; do
-    if git cat-file -e "${mb}:${kept}" 2>/dev/null && ! git cat-file -e "${head}:${kept}" 2>/dev/null; then
-      errors+=("${kept}: the PR deletes it — restore it; the publish workflow needs it to assemble the release")
+    mode=$(entry_mode "$head" "$kept") || return 2
+    if [[ "$mode" == "100644" || "$mode" == "100755" ]]; then
+      continue
+    fi
+    if [[ -z "$mode" ]]; then
+      base_mode=$(entry_mode "$mb" "$kept") || return 2
+      if [[ -n "$base_mode" ]]; then
+        errors+=("${kept}: the PR deletes it — restore it; the publish workflow needs it to assemble the release")
+      fi
+    else
+      errors+=("${kept}: mode ${mode} is not a regular file — restore it as a regular file (mode 100644 or 100755); the publish workflow reads it as a file")
     fi
   done
 

@@ -12,9 +12,9 @@ import json
 from fnmatch import fnmatchcase
 
 from . import recovery as ledger
-from .chronology import assignment_after, latest_assignment
+from .chronology import assignment_after, latest_assignment, stored_timestamp
 from .errors import UsageError
-from .historical import fields, timestamp
+from .historical import fields
 
 
 def _assignment(assignments, index):
@@ -135,7 +135,7 @@ def record_role_clear(store, assignments, data, at, observed_session):
         raise UsageError("This developer attempt is no longer the preceding correction; never reuse a consumed attempt or stale recovery.", {})
     if data["assignment_index"] in ledger.refused_developer_indices(data["task"], store):
         raise UsageError("That developer dispatch bore no work (a provider refusal or a recovered no_work stall), so no correction follows it; send its unchanged brief again at the same number instead.", {})
-    if timestamp(at, "recovery time") < timestamp(clear["at"], "clearing time"):
+    if stored_timestamp(at, "recovery time") < stored_timestamp(clear["at"], "clearing time"):
         raise UsageError("Recovery cannot precede the clearing assignment; preserve the actual observation times.", {})
     if any(row["task"] == data["task"] and row["next_fix"] == data["next_fix"] for row in store["role_clearances"]):
         raise UsageError("This correction already has a role-clear recovery; reuse its original identity and bounds.", {})
@@ -191,7 +191,7 @@ def validate_history(store, assignments):
         if row["clear_authority"] != authority:
             raise UsageError("Role-clear authorization disagrees with its original decision; preserve the recorded authority.", {})
         fields(row["receipts"], "clear authorization", "Role-clear evidence receipts")
-        if timestamp(row["at"], "role-clear receipt time") < timestamp(clear["at"], "clearing time"):
+        if stored_timestamp(row["at"], "role-clear receipt time") < stored_timestamp(clear["at"], "clearing time"):
             raise UsageError("Role-clear receipt predates the clearing assignment; restore the recorded chronology.", {})
         ledger.validate_receipt(row["receipts"]["clear"])
         if "task" not in data["clearing_authorization"]:
