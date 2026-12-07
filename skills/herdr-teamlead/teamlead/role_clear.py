@@ -14,7 +14,7 @@ from fnmatch import fnmatchcase
 from . import recovery as ledger
 from .chronology import assignment_after, latest_assignment, stored_timestamp
 from .errors import UsageError
-from .historical import fields, timestamp
+from .historical import fields
 
 
 def _assignment(assignments, index):
@@ -135,7 +135,7 @@ def record_role_clear(store, assignments, data, at, observed_session):
         raise UsageError("This developer attempt is no longer the preceding correction; never reuse a consumed attempt or stale recovery.", {})
     if data["assignment_index"] in ledger.refused_developer_indices(data["task"], store):
         raise UsageError("That developer dispatch bore no work (a provider refusal or a recovered no_work stall), so no correction follows it; send its unchanged brief again at the same number instead.", {})
-    if timestamp(at, "recovery time") < stored_timestamp(clear["at"], "clearing time"):
+    if stored_timestamp(at, "recovery time") < stored_timestamp(clear["at"], "clearing time"):
         raise UsageError("Recovery cannot precede the clearing assignment; preserve the actual observation times.", {})
     if any(row["task"] == data["task"] and row["next_fix"] == data["next_fix"] for row in store["role_clearances"]):
         raise UsageError("This correction already has a role-clear recovery; reuse its original identity and bounds.", {})

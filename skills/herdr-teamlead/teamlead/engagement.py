@@ -89,14 +89,14 @@ def validate_assessments(state):
 def record_assessment(state, state_path, data, at):
     """Append a lead assessment bound to a delivered enrollment's report bytes."""
     _input(data)
-    supervision.timestamp(at)
+    supervision.stored_timestamp(at)
     prior = next((row for row in state["specialist_assessments"] if row["id"] == data["id"]), None)
     if prior is not None:
         if any(prior[key] != data[key] for key in INPUT_FIELDS):
             raise UsageError("Assessment identity already names different input; record a new assessment without rewriting prior evidence.", {})
         return prior
     dispatch, index = _dispatch(state, data["dispatch"])
-    if supervision.timestamp(at) < supervision.stored_timestamp(state["assignments"][index]["at"]):
+    if supervision.stored_timestamp(at) < supervision.stored_timestamp(state["assignments"][index]["at"]):
         raise UsageError("Assessment cannot predate dispatch; use the actual assessment time.", {})
     fleet = supervision.load(state_path)
     member = next((row for row in fleet["members"] if row["id"] == data["dispatch"]), None)

@@ -46,10 +46,11 @@ def timestamp(value, label):
 
 
 def stored_timestamp(value, label):
-    """Read a timestamp this owner already stored.
+    """Read a timestamp with the base ``fromisoformat`` rules.
 
     An older owner saved operator input unchanged, including a space separator.
-    New input still goes through ``timestamp``.
+    New ``--now`` and ``at`` input in chronology, supervision, and preflight
+    still goes through ``timestamp``.
     """
     return _require_aware(value, label, lambda item: datetime.fromisoformat(item.replace("Z", "+00:00")))
 

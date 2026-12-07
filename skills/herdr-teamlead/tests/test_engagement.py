@@ -207,9 +207,9 @@ class EngagementTest(unittest.TestCase):
         self.assertEqual(loaded["specialist_assessments"][0]["at"], space_assessment)
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(latest_assignment(loaded["assignments"]), (0, loaded["assignments"][0]))
-        with self.assertRaises(UsageError):
-            self.assess({**self.data, "id": "assessment-space"}, at=space_assessment)
-        self.assertEqual(len(self.state["specialist_assessments"]), 1)
+        recorded = self.assess({**self.data, "id": "assessment-space"}, at=space_assessment)
+        self.assertEqual(recorded["at"], space_assessment)
+        self.assertEqual(len(self.state["specialist_assessments"]), 2)
 
     def test_assessment_time_and_contribution_are_explicit(self):
         for contribution in ("maybe", "", None):

@@ -20,7 +20,7 @@ from typing import NoReturn
 
 from . import recovery as ledger
 from . import supervision
-from .chronology import latest_assignment, stored_timestamp, timestamp
+from .chronology import latest_assignment, stored_timestamp
 from .errors import HerdrError, UsageError
 from .herdr import error_code
 
@@ -203,7 +203,7 @@ def record(state_path, state, data, at, client):
         # The retry may already own the checkout; replay grants nothing new.
         return deepcopy(prior)
     row, _binding_row, evidence, worktree = _verify(state_path, state, data, client)
-    if timestamp(at, "No-work recovery") <= stored_timestamp(row["at"], "Original dispatch"):
+    if stored_timestamp(at, "No-work recovery") <= stored_timestamp(row["at"], "Original dispatch"):
         refuse("No-work recovery must follow its original dispatch.")
     result = {"schema_version": RECEIPT_VERSION, "id": row["id"], "task": row["task"], "at": at,
               "assignment_index": row["assignment_index"], "input": deepcopy(data),
@@ -309,7 +309,7 @@ def reserve(store, record_row, at):
     saved = next((item for item in receipts(store) if item["id"] == previous["id"]), None)
     if saved is None:
         return
-    if timestamp(at, "Retry reservation") < stored_timestamp(saved["at"], "No-work recovery"):
+    if stored_timestamp(at, "Retry reservation") < stored_timestamp(saved["at"], "No-work recovery"):
         refuse("The retry reservation must follow its recovery receipt.")
     if record_row.get("brief_identity") != previous.get("brief_identity"):
         refuse("A no-work retry sends the unchanged brief; only its report path may differ.")

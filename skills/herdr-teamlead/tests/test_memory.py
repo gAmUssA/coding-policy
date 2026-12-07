@@ -73,6 +73,33 @@ class MemoryTest(unittest.TestCase):
                 memory.show(self.state, AT)
         self.assertEqual(sorted(self.root.rglob("*")), before)
 
+    def _store_legacy(self, **fields):
+        self.record()
+        document = self.raw()
+        document["records"][0].update(fields)
+        self.write_raw(document)
+
+    def test_a_stored_space_separator_verification_still_loads_and_views(self):
+        verified = AT.replace("T", " ", 1)
+        self._store_legacy(last_verified_at=verified)
+        loaded = memory.load(self.state)
+        self.assertEqual(loaded["records"][0]["last_verified_at"], verified)
+        viewed = memory.list_lessons(self.state, LATER)["lessons"][0]
+        self.assertEqual(viewed["last_verified_at"], verified)
+        self.assertEqual(memory.show(self.state, LATER, "lesson-1")["record"]["last_verified_at"], verified)
+        self.assertEqual(self.raw()["records"][0]["last_verified_at"], verified)
+
+    def test_a_stored_space_separator_expiry_still_loads_and_views(self):
+        expires = EXPIRY.replace("T", " ", 1)
+        self._store_legacy(expires_at=expires)
+        loaded = memory.load(self.state)
+        self.assertEqual(loaded["records"][0]["expires_at"], expires)
+        viewed = memory.list_lessons(self.state, LATER)["lessons"][0]
+        self.assertEqual(viewed["expires_at"], expires)
+        self.assertFalse(viewed["expired"])
+        self.assertTrue(memory.list_lessons(self.state, EXPIRY)["lessons"][0]["expired"])
+        self.assertEqual(self.raw()["records"][0]["expires_at"], expires)
+
     def test_record_and_read_preserve_declared_verification(self):
         result = self.record()
         self.assertFalse(result["replayed"])
