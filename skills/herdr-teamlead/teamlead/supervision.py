@@ -39,10 +39,11 @@ def timestamp(value):
 
 
 def stored_timestamp(value):
-    """Read a timestamp this owner already stored.
+    """Read a timestamp with the base ``fromisoformat`` rules.
 
     An older owner saved ``--now`` unchanged, including a space separator.
-    New input still goes through ``timestamp``.
+    A newly submitted ``recheck_at`` uses this reader. New ``--now`` and
+    ``at`` still go through ``timestamp``.
     """
     return _aware(value, lambda item: datetime.fromisoformat(item.replace("Z", "+00:00")))
 
@@ -318,7 +319,7 @@ def acknowledge(state_path, record, at):
                 if prior["input_digest"] != row["input_digest"]:
                     raise UsageError("Event already has a different handled outcome; preserve its acknowledgement.", {})
             else:
-                if row["recheck_at"] is not None and timestamp(row["recheck_at"]) < timestamp(at):
+                if row["recheck_at"] is not None and stored_timestamp(row["recheck_at"]) < timestamp(at):
                     raise UsageError("A pending observation recheck_at must not precede its acknowledgement time.", {})
                 row["evidence"] = evidence(row["evidence"])
                 if row["pending"] and row["recheck_at"] is None:

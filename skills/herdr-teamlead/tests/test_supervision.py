@@ -177,6 +177,23 @@ class SupervisionTest(unittest.TestCase):
         self.ack(result)
         self.assertEqual(self.watch()["events"], [])
 
+    def test_a_space_separated_recheck_at_is_accepted_and_at_is_refused(self):
+        self.member()
+        self.emit()
+        space_recheck = "2026-09-02 12:00:00+00:00"
+        outcome = {"event": "event-1", "outcome": "The exact report checkpoint is still pending.",
+                   "evidence": [str(self.evidence)], "pending": True, "recheck_at": space_recheck}
+        result = store.acknowledge(self.path, {"through": 1, "outcomes": [outcome]}, AT)
+        self.assertEqual(result["acknowledged"], ["event-1"])
+        self.assertEqual(store.load(self.path)["acknowledgements"][0]["recheck_at"], space_recheck)
+        self.emit(kind="later")
+        with self.assertRaises(UsageError):
+            store.acknowledge(self.path, {"through": 2, "outcomes": [{
+                "event": "event-2", "outcome": "The exact report checkpoint is still pending.",
+                "evidence": [str(self.evidence)], "recheck_at": "2026-09-02T12:00:00+00:00"}]},
+                "2026-09-01 12:00:00+00:00")
+        self.assertEqual(len(store.load(self.path)["acknowledgements"]), 1)
+
     def test_recheck_before_ack_is_rejected_without_mutation(self):
         self.member()
         self.emit()
