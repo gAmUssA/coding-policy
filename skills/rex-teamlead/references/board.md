@@ -26,7 +26,7 @@ with `git worktree list -z`; an older Git leaves every task in the unresolved pr
 checkout:
 
 ```bash
-rex run -s "$PROJECT_SESSION" --shell=none --focus=false --json --label "board · <project>" -- \
+rex run -s "$PROJECT_SESSION" --shell=none --env REX_TEAM_HOME --focus=false --json --label "board · <project>" -- \
   watch --exec --no-color --errexit bash -o pipefail -c \
   'w=${COLUMNS:-80}; if [ "$w" -lt 40 ]; then w=40; elif [ "$w" -gt 500 ]; then w=500; fi; bash "$1" board --project "$2" --width "$w" | jq -er .markdown' \
   board "$TEAM" "$PROJECT"
@@ -34,15 +34,18 @@ rex run -s "$PROJECT_SESSION" --shell=none --focus=false --json --label "board �
 
 - `watch` exports the pane's `COLUMNS` to the command on every run, a resize included; the script holds it within 40 to 500, the bounds of `--width`, so a narrower pane wraps and a wider one leaves space instead of failing
 - `TEAM` and `PROJECT` travel as arguments `$1` and `$2`, never inside the script text
+- `--env REX_TEAM_HOME` copies your team home into the tab, which otherwise starts from Rex's environment and reads the default `~/.rex-team`; unset in your shell, it stays unset there
 - `watch` reruns every two seconds and every run rereads the records and settings; the header carries the snapshot time
 - `--errexit` stops on a failed run, so a broken board never keeps showing an old snapshot
 - Ctrl-C stops the view and touches no worker
 - `watch` shows only what fits the pane and cannot scroll: rows past the bottom are clipped, though the pinned needs-human line stays near the top. Read the whole snapshot once in a pager:
 
 ```bash
-bash "$TEAM" board --project "$PROJECT" --width "${COLUMNS:-80}" | jq -r .markdown | less
+bash -o pipefail -c 'w=$3; if [ "$w" -lt 40 ]; then w=40; elif [ "$w" -gt 500 ]; then w=500; fi; page=$(bash "$1" board --project "$2" --width "$w" | jq -er .markdown) && printf "%s\n" "$page" | less' board "$TEAM" "$PROJECT" "${COLUMNS:-80}"
 ```
 
+- Your shell expands `${COLUMNS:-80}` and passes it as `$3`: an interactive shell does not export `COLUMNS` to the commands it runs. The script holds it within 40 to 500 like the live view
+- A failed board opens no pager: its error stays on stderr and the command exits non-zero
 - A column combining several stages names each row's recorded stage (`stage:check`)
 - `--shell=none` starts `watch` without a login shell's environment: when `watch`, `jq` or `uv` is not on Rex's own `PATH`, give their absolute paths or drop `--shell=none`
 - Open the tab in the operator's project session, not a `team-<task>` session; `board` itself never opens, labels or closes a tab

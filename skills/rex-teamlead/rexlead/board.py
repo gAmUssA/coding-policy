@@ -108,9 +108,11 @@ def read_regular(path, limit):
 
 
 def _no_duplicates(pairs):
-    keys = [key for key, _ in pairs]
-    if len(keys) != len(set(keys)):
-        raise ValueError("duplicate key {!r}".format(next(k for k in keys if keys.count(k) > 1)))
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError("duplicate key {!r}".format(key))
+        seen.add(key)
     return dict(pairs)
 
 

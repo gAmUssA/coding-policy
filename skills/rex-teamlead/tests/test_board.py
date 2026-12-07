@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import resource
 import shutil
 import stat
 import subprocess
@@ -35,6 +36,14 @@ def documented_watch_script():
     found = re.search(r"'(w=\$\{COLUMNS[^']*)'", (Path(_ROOT) / "references" / "board.md").read_text())
     if found is None:
         raise AssertionError("references/board.md no longer documents the watch script `'w=${COLUMNS...'`")
+    return found.group(1)
+
+
+def documented_pager_line():
+    """The whole pager command line references/board.md documents, run as written with `TEAM`, `PROJECT` and `COLUMNS` set."""
+    found = re.search(r"^(bash -o pipefail -c 'w=\$3;.*)$", (Path(_ROOT) / "references" / "board.md").read_text(), re.M)
+    if found is None:
+        raise AssertionError("references/board.md no longer documents the pager line `bash -o pipefail -c 'w=$3;...`")
     return found.group(1)
 
 
@@ -241,6 +250,27 @@ class Records(BoardCase):
         rows = self.tasks(self.board())
         self.assertEqual((rows["dup"]["stage"], rows["dup"]["error"]["code"]), ("unknown", "state_corrupt"))
         self.assertIn("duplicate key", rows["dup"]["error"]["message"])
+        self.assertIsNone(rows["good"]["error"])
+
+    def test_a_duplicate_last_key_of_a_large_record_is_found_in_one_pass(self):
+        # An OS CPU limit, not a clock: one pass over PAD_KEYS keys stays far under CPU_LIMIT_SEC, a quadratic scan far over.
+        PAD_KEYS, CPU_LIMIT_SEC = 200_000, 10
+        pad = ", ".join('"pad{:06d}": 0'.format(i) for i in range(PAD_KEYS))
+        text = json.dumps(record("dup", self.main_repo))[:-1] + ", " + pad + ', "pad{:06d}": 1}}'.format(PAD_KEYS - 1)
+        self.assertLess(len(text), boardmod.RECORD_MAX_BYTES)
+        (self.home / "dup.json").write_text(text)
+        self.put(record("good", self.main_repo))
+
+        def limit_cpu():
+            hard = resource.getrlimit(resource.RLIMIT_CPU)[1]
+            resource.setrlimit(resource.RLIMIT_CPU, (CPU_LIMIT_SEC, hard))
+
+        done = subprocess.run(["bash", str(LAUNCHER), "board"], capture_output=True, text=True, check=False,
+                              env={**os.environ, "REX_TEAM_HOME": str(self.home)}, preexec_fn=limit_cpu)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        rows = self.tasks(json.loads(done.stdout))
+        self.assertEqual((rows["dup"]["stage"], rows["dup"]["error"]["code"]), ("unknown", "state_corrupt"))
+        self.assertIn("duplicate key 'pad{:06d}'".format(PAD_KEYS - 1), rows["dup"]["error"]["message"])
         self.assertIsNone(rows["good"]["error"])
 
     def test_unsafe_files_are_never_followed_or_read(self):
@@ -543,6 +573,22 @@ class Terminal(BoardCase):
         wide = subprocess.run(WATCHED + [str(LAUNCHER), self.main_repo], capture_output=True, text=True, env=dict(env, COLUMNS="900"), check=False)
         self.assertEqual(wide.returncode, 0, wide.stderr)
         self.assertEqual(max(map(len, wide.stdout.splitlines())), 500)
+
+    def test_the_documented_pager_line_reads_the_whole_board_at_any_pane_width(self):
+        self.put(record("t", self.main_repo, workers={"dev": worker([1], branch="b")}))
+        line = documented_pager_line()
+        env = {**os.environ, "REX_TEAM_HOME": str(self.home), "TEAM": str(LAUNCHER), "PROJECT": self.main_repo}
+        for columns, widest in (("30", 40), ("57", 57), ("900", 500)):
+            done = subprocess.run(["bash", "-c", line], capture_output=True, text=True, env=dict(env, COLUMNS=columns), check=False)
+            self.assertEqual((done.returncode, done.stderr), (0, ""), columns)
+            lines = done.stdout.splitlines()
+            self.assertTrue(lines[0].startswith("BOARD proj"), columns)
+            self.assertEqual(max(map(len, lines)), widest, columns)
+        failed = subprocess.run(["bash", "-c", line], capture_output=True, text=True,
+                                env=dict(env, COLUMNS="80", PROJECT=str(self.tmp / "nowhere")), check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(failed.stdout, "")
+        self.assertIn("project_unresolved", failed.stderr)
 
     def test_a_failed_board_fails_the_watched_command(self):
         env = {**os.environ, "REX_TEAM_HOME": str(self.home), "COLUMNS": "80"}
