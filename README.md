@@ -37,6 +37,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Choose 
 | CI | [ci-safety](rules/ci-safety.md) | Never skip tests, never smuggle CI edits, always watch CI to a terminal state |
 | Secrets | [no-secrets](rules/no-secrets.md) | No credentials in code; env vars or a secrets manager; `.env.example` |
 | Style | [code-formatting](rules/code-formatting.md) | Use the project's formatter; stack defaults when none exists; no style-plus-logic commits |
+| Style | [code-comments](rules/code-comments.md) | Preserve reasons and constraints; remove redundant comments; keep notes short and cleanup limited to comments |
 | Types | [language-diagnostics](rules/language-diagnostics.md) | Enable the language engine, never silence a finding without cause, gate CI at zero |
 | Discipline | [boy-scout](rules/boy-scout.md) | Leave it better than you found it; "pre-existing" is not a concept |
 | Discipline | [ship-on-green](rules/ship-on-green.md) | Green gate is the approval; asking is deciding not to ship; three objective exits only |

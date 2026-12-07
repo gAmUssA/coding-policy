@@ -37,7 +37,7 @@ with_files() {
 }
 
 t_clean_passes() {
-  local dir; dir=$(with_files '{"summary":"Policy loaded: 21 rule files from rules/. All good.","findings":[]}') || { bad "fixture setup failed"; return; }
+  local dir; dir=$(with_files '{"summary":"Policy loaded: 30 rule files from rules/. All good.","findings":[]}') || { bad "fixture setup failed"; return; }
   local rc=0; bash "$SCRIPT" "$dir/auth.json" "$dir/out.json" >/dev/null 2>&1 || rc=$?
   if [[ $rc -eq 0 ]]; then ok "clean output passes"; else bad "clean output passes (rc=$rc)"; fi
   rm -rf "$dir"
