@@ -11,7 +11,7 @@
 #   1. Native, last child silent -> every child's status arrives, joined in list
 #                                   order, as hookSpecificOutput (the shape
 #                                   `tessl hook run` reduced to nothing).
-#   2. Native environment        -> a child sees HERDR_ENV and SESSION_START_MODE=native.
+#   2. Native environment        -> a child sees REX_TEAM_TASK and SESSION_START_MODE=native.
 #   3. TESSL_AGENT=claude-code   -> silent, and no child runs.
 #   4. TESSL_AGENT=cursor        -> consensus {"additionalContext"}; children see
 #                                   SESSION_START_MODE=portable.
@@ -92,7 +92,7 @@ main() {
   command -v jq >/dev/null 2>&1 || die "jq required for these tests"
   TMP="$(mktemp -d -t session-start-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
-  unset TESSL_AGENT HERDR_ENV SESSION_START_MODE SESSION_START_HOOKS
+  unset TESSL_AGENT REX_TEAM_TASK SESSION_START_MODE SESSION_START_HOOKS
 
   # 1. Native, the last child silent: both statuses arrive, in order.
   mk_case c1
@@ -107,10 +107,10 @@ main() {
   # 2. The native entry keeps the session's environment.
   mk_case c2
   # shellcheck disable=SC2016 # expands inside the generated child, not here
-  child env.sh 'jq -n --arg c "Session-start status — herdr=${HERDR_ENV-unset} mode=${SESSION_START_MODE-unset}" '"'"'{additionalContext: $c}'"'"
-  run SESSION_START_HOOKS="env.sh" HERDR_ENV=1
-  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.hookSpecificOutput.additionalContext == "Session-start status — herdr=1 mode=native"' >/dev/null 2>&1; then
-    pass; else fail "native env: expected HERDR_ENV and native mode, got RC=$RC OUT=$OUT"; fi
+  child env.sh 'jq -n --arg c "Session-start status — rex=${REX_TEAM_TASK-unset} mode=${SESSION_START_MODE-unset}" '"'"'{additionalContext: $c}'"'"
+  run SESSION_START_HOOKS="env.sh" REX_TEAM_TASK=1
+  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.hookSpecificOutput.additionalContext == "Session-start status — rex=1 mode=native"' >/dev/null 2>&1; then
+    pass; else fail "native env: expected REX_TEAM_TASK and native mode, got RC=$RC OUT=$OUT"; fi
 
   # 3. Under tessl for claude-code the native entry already ran: silent, no child.
   mk_case c3

@@ -1,1 +1,6 @@
-{ "description": "Release gate four-condition audit", "include": ["./reports"] }
+{
+  "description": "Rex release gate: blockers and candidate freshness",
+  "include": [
+    "./reports"
+  ]
+}

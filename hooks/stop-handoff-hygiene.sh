@@ -70,44 +70,9 @@ in_list() { # <needle> <haystack...>
   return 1
 }
 
-# Is this session a Herdr WORKER rather than the lead?
-#
-# The team rules reserve the shared checkout and every worktree operation for
-# the lead: a worker "runs no git command against the shared checkout,
-# mutating or otherwise" and "never creates, moves, or removes a worktree"
-# (rules/agent-team-operation.md Workers). A hook that tells a
-# worker to fast-forward `main` or remove a worktree is instructing it to
-# break that rule -- which is exactly what happened in a live round, where the
-# worker reported the contradiction and then obeyed the hook.
-#
-# Herdr exports no lead/worker flag, so the role is derived from where the
-# session sits: the lead works in the shared checkout, every worker works in a
-# linked worktree. In a linked worktree `--git-dir` and `--git-common-dir`
-# resolve differently; in the main checkout they are the same.
-#
-# 0 = a team worker: any session with `REX_TEAM_TASK`, or a Herdr session
-# (`HERDR_ENV`) in a linked worktree (suppress lead-only advice), 1 = the lead, a standalone
-# agent, or anything this cannot determine. Fail open: a hook that goes silent
-# because a git command failed would be worse than one that speaks up.
-is_herdr_worker() {
-  # Rex sets REX_TEAM_TASK only on the workers it starts: the marker alone proves it.
-  [[ -z "${REX_TEAM_TASK:-}" ]] || return 0
-  [[ -n "${HERDR_ENV:-}" ]] || return 1
-
-  local git_dir common_dir rc=0
-  git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || rc=$?
-  if (( rc != 0 )); then
-    warn "git rev-parse --absolute-git-dir failed (exit ${rc}) — cannot tell a Herdr worker from the lead; treating this as the lead"
-    return 1
-  fi
-  rc=0
-  common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || rc=$?
-  if (( rc != 0 )); then
-    warn "git rev-parse --git-common-dir failed (exit ${rc}) — cannot tell a Herdr worker from the lead; treating this as the lead"
-    return 1
-  fi
-
-  [[ "$git_dir" != "$common_dir" ]]
+# Cleanup belongs to the lead; worker diagnostics still gate their own files.
+is_rex_worker() {
+  [[ -n "${REX_TEAM_TASK:-}" ]]
 }
 
 main() {
@@ -144,17 +109,8 @@ main() {
   fi
   [[ "$inside" == "true" ]] || return 0
 
-  # Branch and worktree cleanup is the lead's, never a worker's
-  # (rules/agent-team-operation.md Workers). Blocking a worker's
-  # stop over leftovers it is forbidden to remove would force it to either
-  # disobey the rule or fail to hand off. The lead's own teardown runs at the
-  # end of its round.
-  #
-  # ONLY that cleanup is suppressed. The diagnostics gate and the dirty-tree
-  # report apply to a worker's own changed files, which are its to fix
-  # (rules/language-diagnostics.md Gate It Deterministically) -- skipping them
-  # here would let a worker hand off findings nobody else is going to see.
-  if ! is_herdr_worker; then
+  # Workers cannot clean up worktrees, but must pass their own diagnostics.
+  if ! is_rex_worker; then
     collect_gone_branches
     collect_worktrees
 
@@ -170,11 +126,7 @@ main() {
     if [[ -z "$base" ]]; then
       warn "could not resolve origin's default branch — reporting only worktrees whose upstream is gone"
     fi
-    # `skills/herdr-teamlead/references/team-operation.md` Writers and Checkouts: the lead removes
-    # only a merged, clean worktree, and reports a dirty, unmerged, locked or
-    # detached one to the operator. So removal ALWAYS requires clean and
-    # contained -- a gone upstream is a reason to look, never a licence, since
-    # an upstream can vanish while its tree is dirty or ahead.
+    # Only clean, merged worktrees are removable; a gone upstream proves neither.
     local spent
     for (( i = 0; i < ${#wt_paths[@]}; i++ )); do
       b="${wt_branches[$i]}"; p="${wt_paths[$i]}"

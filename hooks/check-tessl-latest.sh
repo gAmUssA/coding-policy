@@ -32,7 +32,7 @@
 #           resolved-state file — warns to stderr AND emits the status, which
 #           names the degradation (rules/error-handling.md Shell Error Handling).
 #   mode  : SESSION_START_MODE=portable (set by hooks/session-start.sh under
-#           `tessl hook run`, which hides HERDR_ENV) means a Herdr worker cannot
+#           `tessl hook run`, which hides REX_TEAM_TASK) means a Rex worker cannot
 #           be ruled out: no `tessl update` runs, versions are reported as
 #           installed (never "latest"), and the status says why.
 #   env   : TESSL_LATEST_MANIFEST (manifest path, default tessl.json),
@@ -181,7 +181,7 @@ main() {
   done
 
   if (( update_failed )); then status+="; update failed: ${update_reason}"; fi
-  if (( skipped )); then status+="; not updated here: SessionStart ran through tessl, which hides the session's environment — run \`tessl update\` if this is not a Herdr worker session"; fi
+  if (( skipped )); then status+="; not updated here: SessionStart ran through tessl, which hides the session's environment — run \`tessl update\` if this is not a Rex worker session"; fi
 
   if (( ${#pinned[@]} > 0 )); then
     local pins="" firstp=1 p

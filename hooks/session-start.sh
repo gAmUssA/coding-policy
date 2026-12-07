@@ -5,8 +5,8 @@
 # Claude Code (`nativeHooks.claude-code`) and portable (`hooks`, run through
 # `tessl hook run`) for every other agent Tessl configures. `tessl hook run`
 # keeps only the LAST hook's output in a SessionStart group and hands a hook a
-# stripped environment without HERDR_ENV (probed on tessl 0.115.0), so one entry
-# that merges the statuses itself is the only way every status arrives.
+# stripped environment. The aggregator preserves every status and marks
+# portable sessions so children do not rely on absent worker markers.
 #
 # Modes, from TESSL_AGENT (set by `tessl hook run`, absent in a native entry):
 #   - unset           : native. Emit Claude Code's hookSpecificOutput payload.

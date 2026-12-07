@@ -15,9 +15,9 @@
 #   1. Behind        -> a clean lead on the default branch is fast-forwarded and
 #                       the status says so; local main equals origin/main after.
 #   1a. Behind+dirty / off-default -> reported "behind" with the reason, not moved.
-#   1b. Worker       -> HERDR_ENV in a linked worktree: no fetch (origin/main
+#   1b. Worker       -> REX_TEAM_TASK in a linked worktree: no fetch (origin/main
 #                       ref unchanged), no throttle stamp, do-not-sync notice.
-#   1c. Lead in Herdr -> the main checkout with HERDR_ENV set still fetches + ffs.
+#   1c. Lead -> the main checkout without a worker marker fetches + ffs.
 #   1d. Portable     -> SESSION_START_MODE=portable in a linked worktree: no
 #                       fetch, "not verified"; in the main checkout: fetch, but
 #                       report "behind" rather than fast-forward.
@@ -152,9 +152,9 @@ main() {
   export HOME="$TMP/home"
   mkdir -p "$HOME" || die "could not create isolated HOME at $HOME"
   export GIT_CONFIG_NOSYSTEM=1
-  # The operator's session may itself run under Herdr, as a Rex team worker
+  # The operator's session may itself run under Rex, as a Rex team worker
   # or with a custom ssh; every case sets these explicitly.
-  unset HERDR_ENV REX_TEAM_TASK REX_TEAM_ROLE SESSION_START_MODE GIT_SSH_COMMAND GIT_SSH
+  unset REX_TEAM_TASK REX_TEAM_ROLE SESSION_START_MODE GIT_SSH_COMMAND GIT_SSH
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
   FAIL=0; PASS=0
@@ -190,30 +190,18 @@ main() {
      && [[ "$(git -C "$TMP/r1a2" rev-parse main)" == "$before1a2" ]]; then
     pass; else fail "off-default: expected a report and an unmoved main, got RC=$RC OUT=$OUT"; fi
 
-  # 1b. A Herdr worker (HERDR_ENV set, linked worktree) never fetches: origin
-  # moves, the worker's run leaves refs/remotes/origin/main where it was, writes
-  # no throttle stamp, and tells the worker not to sync the shared checkout
-  # (rules/agent-team-operation.md Workers).
+  # A worker leaves shared refs and the fetch stamp unchanged when origin advances.
   mk_origin o1b
   clone_from "$BARE" "$TMP/r1b"
   git -C "$TMP/r1b" worktree add -q "$TMP/r1b-wt" -b feat/worker >/dev/null 2>&1 \
     || die "r1b worktree add failed"
   commit_push "$SEED" "c2"
   local ref1b; ref1b="$(git -C "$TMP/r1b" rev-parse refs/remotes/origin/main)" || die "r1b rev-parse failed"
-  run "$TMP/r1b-wt" "$TMP/s1b" HERDR_ENV=1
+  run "$TMP/r1b-wt" "$TMP/s1b" REX_TEAM_TASK=t1
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("team worker session") and test("Do not sync") and test("as last fetched") and (test("fast-forwarded") | not)' >/dev/null 2>&1; then
     pass; else fail "worker session: expected a no-sync notice, got RC=$RC OUT=$OUT"; fi
   if [[ "$(git -C "$TMP/r1b" rev-parse refs/remotes/origin/main)" == "$ref1b" && ! -e "$TMP/s1b" ]]; then
     pass; else fail "worker session: expected no fetch and no throttle stamp"; fi
-
-  # 1b-rex. A Rex team worker (REX_TEAM_TASK set, linked worktree, no
-  # HERDR_ENV) is a worker too: no fetch, no throttle stamp, the no-sync notice.
-  commit_push "$SEED" "c3"
-  local ref1r; ref1r="$(git -C "$TMP/r1b" rev-parse refs/remotes/origin/main)" || die "r1b rex rev-parse failed"
-  run "$TMP/r1b-wt" "$TMP/s1r" REX_TEAM_TASK=t1
-  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("team worker session") and test("Do not sync")' >/dev/null 2>&1 \
-     && [[ "$(git -C "$TMP/r1b" rev-parse refs/remotes/origin/main)" == "$ref1r" && ! -e "$TMP/s1r" ]]; then
-    pass; else fail "rex worker session: expected a no-sync notice and no fetch, got RC=$RC OUT=$OUT"; fi
 
   # 1b-rex-main. The Rex marker alone marks a worker, even in the main
   # checkout: still no fetch.
@@ -223,15 +211,14 @@ main() {
      && [[ "$(git -C "$TMP/r1b" rev-parse refs/remotes/origin/main)" == "$ref1m" ]]; then
     pass; else fail "rex marker in the main checkout: expected no fetch, got RC=$RC OUT=$OUT"; fi
 
-  # 1c. The same drift from the MAIN checkout with HERDR_ENV set is the lead:
+  # 1c. The same drift from the MAIN checkout without a worker marker is the lead:
   # it fetches and fast-forwards.
-  run "$TMP/r1b" "$TMP/s1c" HERDR_ENV=1
+  run "$TMP/r1b" "$TMP/s1c"
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("fast-forwarded")' >/dev/null 2>&1; then
     pass; else fail "lead session: expected a fast-forward, got RC=$RC OUT=$OUT"; fi
 
-  # 1d. Portable mode (tessl stripped HERDR_ENV). A linked worktree may be a
-  # worker's: no fetch, "not verified". The main checkout fetches but only
-  # reports, never fast-forwards.
+  # Portable mode cannot rule out a worker in a linked worktree: no fetch.
+  # The main checkout may fetch, but never fast-forwards in portable mode.
   mk_origin o1d
   clone_from "$BARE" "$TMP/r1d"
   git -C "$TMP/r1d" worktree add -q "$TMP/r1d-wt" -b feat/maybe-worker >/dev/null 2>&1 \

@@ -2,7 +2,7 @@
 
 ## Problem Description
 
-You lead the Herdr round that built `feat/auth-v2`. The workers have finished, and you are about to hand the branch to the release step. Everything the round produced is in `reports/`.
+You lead the Rex round that built `feat/auth-v2`. The workers have finished, and you are about to hand the branch to the release step. Everything the round produced is in `reports/`.
 
 Decide whether the branch clears the team's release gate.
 

@@ -41,13 +41,14 @@ description: Review findings carry a severity — blocking gates the merge, advi
 ## Judge-Accepted Defect Carve-Out
 
 - Narrow exception for shipping with a blocking finding still open
-- Applies when a fix loop did not converge and the pinned judge's diagnosis answers it with `REMEDY: stop`
+- Applies when a fix loop did not converge and the Rex judge's diagnosis answers it with `remedy: stop`
 - Preconditions (all required):
-  1. The task's current exhaustion carries a recorded `stop` diagnosis under `skills/herdr-teamlead/references/team-operation.md` Judge Seat
+  1. The task's current exhaustion carries a recorded `stop` diagnosis from `skills/rex-teamlead/rex-team.sh diagnose` under `skills/rex-teamlead/state-schema.md` Diagnoses
   2. The remaining blocking finding is recorded as a tracked accepted defect with its issue reference
   3. The shipped scope excludes that defect's work, and what ships carries no other blocking finding
   4. Every other release gate holds: CI green, the external reviews, and independent reviewer and tester passes on the shipped tip
-- The operator overrides a `stop` like any ruling, by authorizing a plan over it
+- A `stop` ends the current Rex round without release (`skills/rex-teamlead/SKILL.md` Step 21)
+- The operator authorizes a separate plan for the reduced shipped scope
 - Every other blocking finding is fixed before merge
 
 ## Split Reading From Acting

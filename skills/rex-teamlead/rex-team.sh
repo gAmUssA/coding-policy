@@ -40,7 +40,7 @@ json_escape() { # <text>
   printf '%s' "$out"
 }
 
-# Herdr's stderr envelope for a launcher failure.
+# Setup failures use the CLI error envelope on stderr.
 setup_error() { # <message>
   printf '{"error":{"code":"setup_error","message":"%s"}}\n' "$(json_escape "$1")" >&2
 }

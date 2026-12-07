@@ -6,7 +6,7 @@ description: >
   its own worktree, dispatched with a brief and awaited on the agent's own Rex
   program status plus a nonce-bound report file. Use when the operator asks to
   run the team, dispatch workers, or have a change built and reviewed by
-  separate agents inside Rex. Standalone tasks and Herdr rounds skip this skill.
+  separate agents inside Rex. Standalone tasks skip this skill.
 ---
 
 # Rex Team Lead Skill

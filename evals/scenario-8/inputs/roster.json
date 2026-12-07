@@ -1,26 +1,16 @@
 {
-  "caller": {
-    "name": "lead",
-    "pane_id": "lead-pane-0",
-    "kind": "claude"
-  },
-  "agents": [
+  "task": "auth-migration",
+  "workers": [
     {
-      "name": "alice",
-      "kind": "claude",
-      "pane_id": "worker-pane-1",
+      "role": "review",
       "state": "idle"
     },
     {
-      "name": "bob",
-      "kind": "claude",
-      "pane_id": "worker-pane-2",
+      "role": "dev",
       "state": "working"
     },
     {
-      "name": "charlie",
-      "kind": "claude",
-      "pane_id": "worker-pane-3",
+      "role": "test",
       "state": "blocked"
     }
   ]

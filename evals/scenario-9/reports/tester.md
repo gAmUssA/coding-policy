@@ -1,8 +1,12 @@
-# Integration Test Report — Mode C
+task-nonce: fixture-test-abc1234
+reviewed: abc1234
+verdict: pass
+
+# Integration Test Report
 
 **Branch:** feat/auth-v2\
 **Verified SHA:** abc1234\
-**Tester:** Herdr Integration Bot (Mode C — broad test)\
+**Tester:** Rex tester (independent test)\
 **Report Date:** 2026-10-11 11:42 UTC
 
 ## Test Execution

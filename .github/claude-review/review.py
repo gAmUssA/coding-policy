@@ -38,12 +38,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 LANE = "claude-quality"
-# Model and effort are pinned so the review does not drift with the CLI's
-# default. claude-opus-5-5 is Claude's top model
-# (skills/herdr-teamlead/teamlead/tiers.py TOP_MODELS). Renovate does not track
-# this pin: renew it by hand whenever TOP_MODELS["claude"] changes, and
-# re-check it at each @anthropic-ai/claude-code bump
-# (rules/dependency-management.md Freshness).
+# Renew this model pin at each CLI bump; Renovate does not track model IDs.
+# Follow rules/dependency-management.md Freshness for manual pin renewal.
 MODEL = "claude-opus-5-5"
 EFFORT = "high"
 SHARED_LOGIN = "github-actions[bot]"

@@ -17,12 +17,11 @@
 #     fresh fetch this session the remote-tracking ref may be stale, so a
 #     throttled (or failed) fetch reports "sync not verified" rather than a
 #     definitive conclusion (rules/sync-before-work.md).
-#   - The session role is decided BEFORE any fetch. A Herdr worker never
+#   - The session role is decided BEFORE any fetch. A Rex worker never
 #     fetches: the fetch writes remote-tracking refs shared with the lead's
 #     checkout (rules/agent-team-operation.md Workers). It reports drift as last
-#     fetched. A session whose role cannot be proven (a failed probe with
-#     HERDR_ENV set, or a linked worktree under SESSION_START_MODE=portable,
-#     where tessl strips HERDR_ENV) neither fetches nor fast-forwards.
+#     fetched. Under SESSION_START_MODE=portable, a linked worktree or a
+#     failed role probe permits neither fetch nor fast-forward.
 #   - Repo hooks never run: every git call that can update refs, the index, or
 #     the work tree carries `-c core.hooksPath=/dev/null` (a ref update runs
 #     `reference-transaction`, an index refresh `post-index-change`, a merge
@@ -45,7 +44,7 @@
 #           reporting in-sync, ahead, fast-forwarded, behind (with why it was
 #           not fast-forwarded), or diverged after a fresh fetch; "sync not
 #           verified" when the fetch was throttled, failed, or the role is
-#           unproven; or, for a Herdr worker, the unfetched drift with a
+#           unproven; or, for a Rex worker, the unfetched drift with a
 #           do-not-sync note.
 #   exit  : always 0. Every best-effort failure emits an actionable stderr warning
 #           and continues/no-ops (rules/error-handling.md Shell Error Handling).
@@ -97,34 +96,12 @@ emit_notice() { # <notice-text>
   return 0
 }
 
-# Which Herdr role does this session hold?
-#
-# The team rules reserve the shared checkout and every worktree operation for
-# the lead: a worker "runs no git command against the shared checkout,
-# mutating or otherwise" (rules/agent-team-operation.md Workers). A fetch from a
-# worker writes the remote-tracking refs the lead's checkout shares, and a hook
-# that tells a worker to fast-forward `main` instructs it to break that rule.
-#
-# A Rex team worker carries `REX_TEAM_TASK`, which marks it directly. Herdr
-# (`HERDR_ENV`) exports no lead/worker flag the lead lacks, so a Herdr role is
-# derived from where the session sits: the lead works in the shared checkout,
-# every worker works in a linked worktree. In a linked worktree `--git-dir` and `--git-common-dir`
-# resolve differently; in the main checkout they are the same. Under
-# SESSION_START_MODE=portable tessl has stripped HERDR_ENV, so its absence
-# proves nothing and a linked worktree may be a worker's.
-#
-# Return: 0 = a team worker; 1 = the lead or a standalone agent (the only
-# sessions that fetch); 2 = unproven — no fetch, no fast-forward. ROLE_WHY names
-# the cause for the notice when 2.
-herdr_role() {
+# Return 0 for a Rex worker, 1 for a lead/standalone session, 2 for unknown.
+# Portable hooks lack the worker marker; linked worktrees must not fetch.
+team_role() {
   ROLE_WHY=""
-  local portable=0
-  # Rex sets REX_TEAM_TASK only on the workers it starts: the marker alone proves it.
   [[ -z "${REX_TEAM_TASK:-}" ]] || return 0
-  if [[ -z "${HERDR_ENV:-}" ]]; then
-    [[ "${SESSION_START_MODE:-}" == portable ]] || return 1
-    portable=1
-  fi
+  [[ "${SESSION_START_MODE:-}" == portable ]] || return 1
 
   local git_dir common_dir rc=0
   git_dir="$(safe_git rev-parse --absolute-git-dir 2>/dev/null)" || rc=$?
@@ -132,17 +109,14 @@ herdr_role() {
     common_dir="$(safe_git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || rc=$?
   fi
   if (( rc != 0 )); then
-    warn "git rev-parse failed (exit ${rc}) — cannot tell a Herdr worker from the lead; not fetching"
-    ROLE_WHY="this hook could not tell a Herdr worker from the lead — run \`git rev-parse --absolute-git-dir --path-format=absolute --git-common-dir\` to diagnose."
+    warn "git rev-parse failed (exit ${rc}) — cannot determine the session role; not fetching"
+    ROLE_WHY="this hook could not determine the session role — run \`git rev-parse --absolute-git-dir --path-format=absolute --git-common-dir\` to diagnose."
     return 2
   fi
 
   [[ "$git_dir" != "$common_dir" ]] || return 1
-  if (( portable )); then
-    ROLE_WHY="SessionStart ran through tessl, which hides the session's environment, and this linked worktree may be a Herdr worker's."
-    return 2
-  fi
-  return 0
+  ROLE_WHY="SessionStart ran through tessl, which hides the session's environment, and this linked worktree may be a Rex worker's."
+  return 2
 }
 
 # Count the local default branch's drift from its remote-tracking ref as the
@@ -350,7 +324,7 @@ main() {
 
   # Decide the role before anything touches the network or the throttle stamp.
   role=0
-  herdr_role || role=$?
+  team_role || role=$?
   if (( role == 2 )); then
     emit_notice "Session-start status — git: \`${db}\` sync not verified, and nothing was fetched or fast-forwarded here — ${ROLE_WHY} If this is a team worker session, do not sync the shared checkout (rules/agent-team-operation.md Workers); otherwise run \`git fetch origin\`, then \`git status\` (rules/sync-before-work.md)."
     return 0

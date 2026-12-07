@@ -12,8 +12,6 @@
   "skills": [
     "skills/release",
     "skills/onboard-repo",
-    "skills/herdr-teamlead",
-    "skills/herdr-standup",
     "skills/rex-teamlead"
   ],
   "rules": [
@@ -89,13 +87,6 @@
               "type": "command",
               "command": "bash",
               "args": [
-                "${TESSL_PLUGIN_DIR}/hooks/herdr-supervision-stop.sh"
-              ]
-            },
-            {
-              "type": "command",
-              "command": "bash",
-              "args": [
                 "${TESSL_PLUGIN_DIR}/hooks/rex-team-stop.sh"
               ]
             }
@@ -110,10 +101,6 @@
             {
               "type": "command",
               "command": "bash \"${TESSL_PLUGIN_DIR}/hooks/stop-handoff-hygiene.sh\""
-            },
-            {
-              "type": "command",
-              "command": "bash \"${TESSL_PLUGIN_DIR}/hooks/herdr-supervision-stop.sh\""
             },
             {
               "type": "command",
