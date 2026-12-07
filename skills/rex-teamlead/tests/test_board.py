@@ -30,24 +30,20 @@ from rexlead import team as teammod
 
 NOW = dt.datetime(2026, 12, 7, 14, 32, 5, tzinfo=dt.timezone.utc)
 LAUNCHER = Path(_ROOT) / "rex-team.sh"
-#: The script references/board.md documents for `watch --exec --no-color --errexit bash -o pipefail -c`, read from the reference itself.
-def documented_watch_script():
-    found = re.search(r"'(w=\$\{COLUMNS[^']*)'", (Path(_ROOT) / "references" / "board.md").read_text())
+VIEW = Path(_ROOT) / "board-view.sh"
+
+
+def documented_line(pattern, what):
+    """The command references/board.md documents, matched by `pattern`, to run as written with `VIEW`, `PROJECT` and `COLUMNS` set."""
+    found = re.search(pattern, (Path(_ROOT) / "references" / "board.md").read_text(), re.M)
     if found is None:
-        raise AssertionError("references/board.md no longer documents the watch script `'w=${COLUMNS...'`")
+        raise AssertionError("references/board.md no longer documents the {}".format(what))
     return found.group(1)
 
 
-def documented_pager_line():
-    """The whole pager command line references/board.md documents, run as written with `TEAM`, `PROJECT` and `COLUMNS` set."""
-    found = re.search(r"^(bash -o pipefail -c 'w=\$3;.*)$", (Path(_ROOT) / "references" / "board.md").read_text(), re.M)
-    if found is None:
-        raise AssertionError("references/board.md no longer documents the pager line `bash -o pipefail -c 'w=$3;...`")
-    return found.group(1)
-
-
-WATCH_SCRIPT = documented_watch_script()
-WATCHED = ["bash", "-o", "pipefail", "-c", WATCH_SCRIPT, "board"]
+#: What `watch --exec --no-color --errexit` runs on every refresh in the live tab.
+WATCHED = documented_line(r'^\s*watch --exec --no-color --errexit (bash "\$VIEW" live "\$PROJECT")$', 'watched command `bash "$VIEW" live "$PROJECT"`')
+PAGER_LINE = documented_line(r'^(bash "\$VIEW" page "\$PROJECT" "\$\{COLUMNS:-80\}")$', 'pager line `bash "$VIEW" page ...`')
 CONTROL = ("\x1b", "\x07", "\x9b", "‮", " ", "\x00")
 
 
@@ -582,43 +578,37 @@ class Filtering(BoardCase):
 
 
 class Terminal(BoardCase):
+    def view_env(self, columns, project=None):
+        return {**os.environ, "REX_TEAM_HOME": str(self.home), "VIEW": str(VIEW), "PROJECT": project or self.main_repo, "COLUMNS": columns}
+
     def test_the_documented_watch_command_renders_markdown_at_the_pane_width(self):
+        # `watch` exports COLUMNS to the command it runs; the line runs as written with COLUMNS in its environment.
         self.put(record("t", self.main_repo, workers={"dev": worker([1], branch="b")}))
-        env = {**os.environ, "REX_TEAM_HOME": str(self.home), "COLUMNS": "44"}
-        done = subprocess.run(WATCHED + [str(LAUNCHER), self.main_repo], capture_output=True, text=True, env=env, check=False)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        lines = done.stdout.splitlines()
-        self.assertTrue(lines[0].startswith("BOARD proj"))
-        self.assertIn("[*] t", lines[lines.index("DEVELOP (1)") + 1])
-        self.assertLessEqual(max(map(len, lines)), 44)
-        narrow = subprocess.run(WATCHED + [str(LAUNCHER), self.main_repo], capture_output=True, text=True, env=dict(env, COLUMNS="30"), check=False)
-        self.assertEqual(narrow.returncode, 0, narrow.stderr)
-        self.assertEqual(max(map(len, narrow.stdout.splitlines())), 40)
-        wide = subprocess.run(WATCHED + [str(LAUNCHER), self.main_repo], capture_output=True, text=True, env=dict(env, COLUMNS="900"), check=False)
-        self.assertEqual(wide.returncode, 0, wide.stderr)
-        self.assertEqual(max(map(len, wide.stdout.splitlines())), 500)
+        for columns, widest in (("30", 40), ("44", 44), ("900", 500)):
+            done = subprocess.run(["bash", "-c", WATCHED], capture_output=True, text=True, env=self.view_env(columns), check=False)
+            self.assertEqual((done.returncode, done.stderr), (0, ""), columns)
+            lines = done.stdout.splitlines()
+            self.assertTrue(lines[0].startswith("BOARD proj"), columns)
+            self.assertIn("[*] t", lines[lines.index("DEVELOP (1)") + 1])
+            self.assertEqual(max(map(len, lines)), widest, columns)
 
     def test_the_documented_pager_line_reads_the_whole_board_at_any_pane_width(self):
+        # An interactive shell expands its own COLUMNS into the line; `bash -c` with COLUMNS set does the same.
         self.put(record("t", self.main_repo, workers={"dev": worker([1], branch="b")}))
-        line = documented_pager_line()
-        env = {**os.environ, "REX_TEAM_HOME": str(self.home), "TEAM": str(LAUNCHER), "PROJECT": self.main_repo}
         for columns, widest in (("30", 40), ("57", 57), ("900", 500)):
-            done = subprocess.run(["bash", "-c", line], capture_output=True, text=True, env=dict(env, COLUMNS=columns), check=False)
+            done = subprocess.run(["bash", "-c", PAGER_LINE], capture_output=True, text=True, env=self.view_env(columns), check=False)
             self.assertEqual((done.returncode, done.stderr), (0, ""), columns)
             lines = done.stdout.splitlines()
             self.assertTrue(lines[0].startswith("BOARD proj"), columns)
             self.assertEqual(max(map(len, lines)), widest, columns)
-        failed = subprocess.run(["bash", "-c", line], capture_output=True, text=True,
-                                env=dict(env, COLUMNS="80", PROJECT=str(self.tmp / "nowhere")), check=False)
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertEqual(failed.stdout, "")
-        self.assertIn("project_unresolved", failed.stderr)
 
-    def test_a_failed_board_fails_the_watched_command(self):
-        env = {**os.environ, "REX_TEAM_HOME": str(self.home), "COLUMNS": "80"}
-        done = subprocess.run(WATCHED + [str(LAUNCHER), str(self.tmp / "nowhere")], capture_output=True, text=True, env=env, check=False)
-        self.assertNotEqual(done.returncode, 0)
-        self.assertEqual(done.stdout, "")
+    def test_a_failed_board_fails_both_documented_commands_with_nothing_shown(self):
+        for line in (WATCHED, PAGER_LINE):
+            done = subprocess.run(["bash", "-c", line], capture_output=True, text=True,
+                                  env=self.view_env("80", project=str(self.tmp / "nowhere")), check=False)
+            self.assertEqual(done.returncode, 1, line)
+            self.assertEqual(done.stdout, "", line)
+            self.assertEqual(json.loads(done.stderr)["error"]["code"], "project_unresolved", line)
 
 
 if __name__ == "__main__":

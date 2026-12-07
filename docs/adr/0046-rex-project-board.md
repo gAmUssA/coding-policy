@@ -26,7 +26,8 @@ never migrating, locking or writing, and groups tasks by the main checkout that
 `schema_version`; an older record is `unknown` until its owner migrates it. One unusable
 record or settings file degrades only its own row or project. The board emits versioned
 JSON with a plain-text `markdown` projection no wider than `--width`; the terminal view is
-external `watch` plus `jq` over that JSON, not a TUI.
+external `watch` running `skills/rex-teamlead/board-view.sh`, which renders that projection
+at the pane's width and pages it, not a TUI.
 Each repository's operator-authored `.rex-team/board.json`, read from the main checkout's
 working copy, renames, reorders and combines the six fixed stages into display columns and
 defines nothing else. Unknown stays unknown. Contracts: `skills/rex-teamlead/state-schema.md`

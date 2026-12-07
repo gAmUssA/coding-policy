@@ -43,6 +43,14 @@ description: Deterministic operations → script, reasoning → LLM, the regex t
   2. Its own diagnostics go to stderr only
   3. Its exit codes are documented in its header and tested: the command's own, 124 at the deadline, 125 on a usage error
 - Every other script keeps the JSON-producing requirement
+- Narrow exception for `skills/rex-teamlead/board-view.sh` plain-text board stdout.
+- Preconditions (all required):
+  1. The script only renders the `markdown` field of `rex-team.sh board`
+  2. Its own diagnostics go to stderr only
+  3. Its header documents its arguments and exit codes
+  4. `skills/rex-teamlead/tests/test_board_view.sh` tests it
+  5. It writes nothing
+- Every other script keeps the JSON-producing requirement
 
 ## Black Box
 

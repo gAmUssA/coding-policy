@@ -19,21 +19,19 @@ all passed on the writer's candidate; it is not a release decision.
 
 ## Terminal View
 
-Run the board live in a Rex tab with `watch` and `jq`, both optional prerequisites of the
-view only (verified with procps-ng `watch` 4.0.7 and `jq` 1.7.1; install them
-yourself, nothing installs them). The board itself needs Git 2.36 or later, the first
-with `git worktree list -z`; an older Git leaves every task in the unresolved project. `TEAM` is the installed launcher's absolute path and `PROJECT` the main
-checkout:
+Run the board live in a Rex tab with `watch`, an optional prerequisite of the view only, and
+`skills/rex-teamlead/board-view.sh`, which needs `jq` and, to page, `less` (verified with
+procps-ng `watch` 4.0.7 and `jq` 1.7.1; install them yourself, nothing installs them). Its header
+carries the contract: arguments, width bounds and exit codes. The board itself needs Git 2.36 or
+later, the first with `git worktree list -z`; an older Git leaves every task in the unresolved
+project. `VIEW` is the installed `board-view.sh`'s absolute path and `PROJECT` the main checkout:
 
 ```bash
 rex run -s "$PROJECT_SESSION" --shell=none --env REX_TEAM_HOME --focus=false --json --label "board · <project>" -- \
-  watch --exec --no-color --errexit bash -o pipefail -c \
-  'w=${COLUMNS:-80}; if [ "$w" -lt 40 ]; then w=40; elif [ "$w" -gt 500 ]; then w=500; fi; bash "$1" board --project "$2" --width "$w" | jq -er .markdown' \
-  board "$TEAM" "$PROJECT"
+  watch --exec --no-color --errexit bash "$VIEW" live "$PROJECT"
 ```
 
-- `watch` exports the pane's `COLUMNS` to the command on every run, a resize included; the script holds it within 40 to 500, the bounds of `--width`, so a narrower pane wraps and a wider one leaves space instead of failing
-- `TEAM` and `PROJECT` travel as arguments `$1` and `$2`, never inside the script text
+- `watch` exports the pane's `COLUMNS` to the command on every run, a resize included; `live` takes its width from it and holds it within the bounds of `--width`, so a narrower pane wraps and a wider one leaves space instead of failing
 - `--env REX_TEAM_HOME` copies your team home into the tab, which otherwise starts from Rex's environment and reads the default `~/.rex-team`; unset in your shell, it stays unset there
 - `watch` reruns every two seconds and every run rereads the records and settings; the header carries the snapshot time
 - `--errexit` stops on a failed run, so a broken board never keeps showing an old snapshot
@@ -41,11 +39,11 @@ rex run -s "$PROJECT_SESSION" --shell=none --env REX_TEAM_HOME --focus=false --j
 - `watch` shows only what fits the pane and cannot scroll: rows past the bottom are clipped, though the pinned needs-human line stays near the top. Read the whole snapshot once in a pager:
 
 ```bash
-bash -o pipefail -c 'w=$3; if [ "$w" -lt 40 ]; then w=40; elif [ "$w" -gt 500 ]; then w=500; fi; page=$(bash "$1" board --project "$2" --width "$w" | jq -er .markdown) && printf "%s\n" "$page" | less' board "$TEAM" "$PROJECT" "${COLUMNS:-80}"
+bash "$VIEW" page "$PROJECT" "${COLUMNS:-80}"
 ```
 
-- Your shell expands `${COLUMNS:-80}` and passes it as `$3`: an interactive shell does not export `COLUMNS` to the commands it runs. The script holds it within 40 to 500 like the live view
+- Your shell expands `${COLUMNS:-80}` and passes it as the width: an interactive shell does not export `COLUMNS` to the commands it runs
 - A failed board opens no pager: its error stays on stderr and the command exits non-zero
 - A column combining several stages names each row's recorded stage (`stage:check`)
-- `--shell=none` starts `watch` without a login shell's environment: when `watch`, `jq` or `uv` is not on Rex's own `PATH`, give their absolute paths or drop `--shell=none`
+- `--shell=none` starts `watch` without a login shell's environment: when `watch`, `jq` or `uv` is not on Rex's own `PATH`, drop `--shell=none` so the tab's login shell finds them
 - Open the tab in the operator's project session, not a `team-<task>` session; `board` itself never opens, labels or closes a tab
