@@ -28,7 +28,7 @@
 # Runs under macOS /bin/bash 3.2.
 set -euo pipefail
 
-#: The bounds of `rex-team.sh board --width` (MIN_WIDTH, MAX_WIDTH in rexlead/board.py).
+#: The bounds of `rex-team.sh board --width` (MIN_WIDTH, MAX_WIDTH in rexlead/src/board.rs).
 WIDTH_MIN=40
 WIDTH_MAX=500
 WIDTH_DEFAULT=80

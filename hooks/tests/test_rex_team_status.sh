@@ -88,9 +88,5 @@ check "worker by role" "" "$(run "$TMP/home" REX_TEAM_ROLE=dev)"
 touch "$TMP/fake/down" || exit 1
 check "rex unreachable" "${PREFIX}state unknown, \`rex ls\` gave no answer (7 recorded workers)\"}" "$(run "$TMP/home")"
 
-# A record version bump must reach this reader.
-check "knows the current record version" True "$(PYTHONPATH="$ROOT/hooks:$ROOT/skills/rex-teamlead" python3 -B -c \
-  'import rex_team_status as s, rexlead.team as t; print(s.SCHEMA_VERSION == t.SCHEMA_VERSION)')"
-
 echo "test-summary: passed=$PASSED failed=$FAILED token=${SUMMARY_TOKEN}"
 [[ $FAILED -eq 0 && $PASSED -gt 0 ]]

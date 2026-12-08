@@ -15,7 +15,7 @@ and never edits a file. `<cmd>` below is
 
 ## Tier
 
-- `spawn` refuses an architect without `--model`, or with `--effort` below `ARCHITECT_EFFORT_FLOOR` on the agent's `EFFORT_LEVELS` scale (both in `skills/rex-teamlead/rexlead/team.py`); `launch` in its answer is the argv the agent started with
+- `spawn` refuses an architect without `--model`, or with `--effort` below `ARCHITECT_EFFORT_FLOOR` on the agent's `EFFORT_LEVELS` scale (in `skills/rex-teamlead/rexlead/src/commands/session/spawn.rs` and `skills/rex-teamlead/rexlead/src/schema.rs`); `launch` in its answer is the argv the agent started with
 - Name the strongest model the operator has: `claude-fable-5-2` on `claude`, or the model the operator names
 - The designer takes the agent's default tier unless the operator names one
 

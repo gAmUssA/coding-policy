@@ -1,9 +1,9 @@
 name: Rust checks for rexlead
 description: >-
-  Install the toolchain skills/rex-teamlead/rexlead-rs/rust-toolchain.toml
-  pins, then run rustfmt, clippy, cargo test, the coverage-list check against
-  the Rust test listing, and the build-rexlead.sh bootstrap tests
-  (docs/adr/0047-rexlead-in-rust.md). macOS Apple Silicon runners only.
+  Install the toolchain skills/rex-teamlead/rexlead/rust-toolchain.toml
+  pins, then run rustfmt, clippy, cargo test and the build-rexlead.sh
+  bootstrap tests (docs/adr/0047-rexlead-in-rust.md). macOS Apple Silicon
+  runners only.
 
 runs:
   using: composite
@@ -12,7 +12,7 @@ runs:
     # Renovate renews it there (.github/renovate.json).
     - name: Install the pinned Rust toolchain
       shell: bash
-      working-directory: skills/rex-teamlead/rexlead-rs
+      working-directory: skills/rex-teamlead/rexlead
       run: |
         set -euo pipefail
         rustup toolchain install
@@ -21,32 +21,19 @@ runs:
 
     - name: rustfmt
       shell: bash
-      working-directory: skills/rex-teamlead/rexlead-rs
+      working-directory: skills/rex-teamlead/rexlead
       run: cargo fmt --check
 
     - name: clippy
       shell: bash
-      working-directory: skills/rex-teamlead/rexlead-rs
+      working-directory: skills/rex-teamlead/rexlead
       run: cargo clippy --all-targets --locked -- -D warnings
 
     # The guard fails a run that executed zero tests, not only a failing one.
     - name: cargo test
       shell: bash
-      working-directory: skills/rex-teamlead/rexlead-rs
+      working-directory: skills/rex-teamlead/rexlead
       run: bash ../../../scripts/run-cargo-tests.sh Cargo.toml
-
-    - uses: astral-sh/setup-uv@v10.3.0
-      with:
-        # renovate: datasource=github-releases depName=astral-sh/uv
-        version: "0.13.1"
-
-    - name: Coverage list names only Rust tests cargo lists
-      shell: bash
-      run: |
-        set -euo pipefail
-        listing="$RUNNER_TEMP/rexlead-tests.txt"
-        (cd skills/rex-teamlead/rexlead-rs && cargo test --locked -- --list --format terse) > "$listing"
-        uv run --no-project --no-python-downloads --python '>=3.11' python scripts/check-rexlead-coverage.py --rust-tests "$listing"
 
     # The bootstrap builds with the runner's default toolchain, as a
     # consumer's machine would, from a private cache under a temp HOME.

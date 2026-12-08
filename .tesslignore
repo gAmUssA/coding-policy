@@ -6,3 +6,4 @@ pyrightconfig.json
 *.tmp
 changelog.d/
 target/
+skills/rex-teamlead/rexlead/tests/

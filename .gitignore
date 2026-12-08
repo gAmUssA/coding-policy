@@ -17,5 +17,5 @@ __pycache__/
 !.github/
 !.claude/
 
-# Cargo build output (skills/rex-teamlead/rexlead-rs); never committed or shipped.
+# Cargo build output (skills/rex-teamlead/rexlead); never committed or shipped.
 target/

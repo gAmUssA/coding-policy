@@ -1,0 +1,275 @@
+//! A child process run to completion or a deadline: Python
+//! `subprocess.run(argv, capture_output=True, timeout=…)`. The deadline
+//! bounds the whole call, reading the output included: a descendant that
+//! keeps a pipe open past the child's exit runs the call into its deadline,
+//! as Python's `communicate` does. At the deadline, or on an interrupt while
+//! a `check` holds [`Interrupts`], the child is killed and reaped and its
+//! pipes are never waited for. A read error or a reader that panicked is an
+//! I/O error, never short output.
+
+use crate::interrupt::Interrupts;
+use std::io::{self, Read};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How often a running child is polled.
+const POLL: Duration = Duration::from_millis(10);
+
+/// What a timed run produced.
+pub enum Timed {
+    Done {
+        status: ExitStatus,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    },
+    TimedOut,
+}
+
+/// Where a run's stderr goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Stderr {
+    /// Read to its end, as stdout is; it bounds the call as stdout does.
+    Capture,
+    /// Sent to the null device: `Done.stderr` is empty.
+    Discard,
+}
+
+/// The exit code as Python's `returncode`: minus the signal for a killed child.
+pub fn returncode(status: &ExitStatus) -> i64 {
+    use std::os::unix::process::ExitStatusExt;
+    match status.code() {
+        Some(code) => i64::from(code),
+        None => -i64::from(status.signal().unwrap_or(0)),
+    }
+}
+
+/// A thread reading `pipe` to its end; no pipe reads as empty.
+pub fn reader(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut out)?;
+        }
+        Ok(out)
+    })
+}
+
+/// A finished reader's bytes; its read error, or its panic, as an I/O error.
+pub fn collect(reader: JoinHandle<io::Result<Vec<u8>>>) -> io::Result<Vec<u8>> {
+    reader
+        .join()
+        .unwrap_or_else(|_| Err(io::Error::other("the output reader panicked")))
+}
+
+/// Whether a `check` holding [`Interrupts`] was interrupted.
+pub fn interrupted() -> bool {
+    Interrupts::active() && Interrupts::fired()
+}
+
+/// Runs `command` with no stdin and captured output, killed at `timeout`.
+pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Timed> {
+    run_with(command, timeout, Stderr::Capture)
+}
+
+/// [`run`] with stderr captured or discarded. An interrupt answers
+/// `ErrorKind::Interrupted`; a failed spawn, wait or read answers its error.
+pub fn run_with(command: &mut Command, timeout: Duration, stderr: Stderr) -> io::Result<Timed> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped());
+    match stderr {
+        Stderr::Capture => command.stderr(Stdio::piped()),
+        Stderr::Discard => command.stderr(Stdio::null()),
+    };
+    let mut child = command.spawn()?;
+    let out = reader(child.stdout.take());
+    let err = reader(child.stderr.take());
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            status = match child.try_wait() {
+                Ok(status) => status,
+                Err(failure) => {
+                    kill_and_reap(&mut child);
+                    return Err(failure);
+                }
+            };
+        }
+        if let Some(status) = status
+            && out.is_finished()
+            && err.is_finished()
+        {
+            return Ok(Timed::Done {
+                status,
+                stdout: collect(out)?,
+                stderr: collect(err)?,
+            });
+        }
+        if Instant::now() >= deadline {
+            if status.is_none() {
+                kill_and_reap(&mut child);
+            }
+            return Ok(Timed::TimedOut);
+        }
+        if interrupted() {
+            // An interrupted `check` stops waiting on its child; the check then answers `check_interrupted`.
+            if status.is_none() {
+                kill_and_reap(&mut child);
+            }
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// SIGKILL and reap; a child that already exited is only reaped.
+pub fn kill_and_reap(child: &mut Child) {
+    match child.kill() {
+        Ok(()) => {}
+        // InvalidInput: the child was already reaped; nothing is left to kill.
+        Err(err) if err.kind() == io::ErrorKind::InvalidInput => return,
+        Err(err) => eprintln!("rexlead: could not kill a child process ({err})"),
+    }
+    if let Err(err) = child.wait() {
+        eprintln!("rexlead: could not reap a child process ({err})");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// The deadline under test, and the upper bound on a timed-out run: four times the deadline plus fixed slack.
+    const DEADLINE: Duration = Duration::from_millis(200);
+    const ELAPSED_BOUND: Duration = Duration::from_millis(4 * 200 + 2000);
+
+    /// A scratch directory unique to this process and test name.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rexlead-process-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn kill_pid_in(file: &std::path::Path) {
+        let pid: i32 = std::fs::read_to_string(file)
+            .expect("pid file")
+            .trim()
+            .parse()
+            .expect("a pid");
+        // SAFETY: kill has no memory preconditions; the target is this test's own background sleep.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    #[test]
+    fn a_child_past_its_deadline_is_killed_and_reaped() {
+        let started = Instant::now();
+        let timed =
+            run(Command::new("sh").args(["-c", "exec sleep 30"]), DEADLINE).expect("sh starts");
+        assert!(matches!(timed, Timed::TimedOut));
+        assert!(started.elapsed() < ELAPSED_BOUND);
+    }
+
+    #[test]
+    fn a_descendant_holding_stdout_past_the_childs_exit_runs_the_call_into_its_deadline() {
+        let dir = scratch("descendant");
+        let pid = dir.join("sleep.pid");
+        let started = Instant::now();
+        let timed = run_with(
+            Command::new("sh").args([
+                "-c",
+                &format!("sleep 30 & echo $! > '{}'; printf out", pid.display()),
+            ]),
+            DEADLINE,
+            Stderr::Discard,
+        )
+        .expect("sh starts");
+        let elapsed = started.elapsed();
+        kill_pid_in(&pid);
+        std::fs::remove_dir_all(&dir).expect("clean");
+        assert!(matches!(timed, Timed::TimedOut));
+        assert!(elapsed < ELAPSED_BOUND, "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_finished_child_answers_its_output_and_code() {
+        let Timed::Done {
+            status,
+            stdout,
+            stderr,
+        } = run(
+            Command::new("sh").args(["-c", "printf out; printf err >&2; exit 3"]),
+            Duration::from_secs(30),
+        )
+        .expect("sh starts")
+        else {
+            panic!("sh finished");
+        };
+        assert_eq!(
+            (returncode(&status), stdout, stderr),
+            (3, b"out".to_vec(), b"err".to_vec())
+        );
+    }
+
+    #[test]
+    fn discarded_stderr_answers_empty() {
+        let Timed::Done { stdout, stderr, .. } = run_with(
+            Command::new("sh").args(["-c", "printf out; printf err >&2"]),
+            Duration::from_secs(30),
+            Stderr::Discard,
+        )
+        .expect("sh starts") else {
+            panic!("sh finished");
+        };
+        assert_eq!((stdout, stderr), (b"out".to_vec(), Vec::new()));
+    }
+
+    /// Answers `first`, then fails.
+    struct FailsAfter(&'static [u8], bool);
+
+    impl Read for FailsAfter {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.1 {
+                return Err(io::Error::other("the pipe broke"));
+            }
+            self.1 = true;
+            buf[..self.0.len()].copy_from_slice(self.0);
+            Ok(self.0.len())
+        }
+    }
+
+    struct Panics;
+
+    impl Read for Panics {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("a reader that panics");
+        }
+    }
+
+    #[test]
+    fn a_read_error_is_an_error_never_short_output() {
+        let read = collect(reader(Some(FailsAfter(b"partial", false))));
+        assert_eq!(
+            read.map_err(|e| e.to_string()),
+            Err("the pipe broke".to_string())
+        );
+    }
+
+    #[test]
+    fn a_reader_that_panicked_is_an_error_never_empty_output() {
+        let read = collect(reader(Some(Panics)));
+        assert_eq!(
+            read.map_err(|e| e.to_string()),
+            Err("the output reader panicked".to_string())
+        );
+    }
+
+    #[test]
+    fn no_pipe_reads_as_empty() {
+        assert_eq!(
+            collect(reader(None::<&'static [u8]>)).expect("empty"),
+            Vec::<u8>::new()
+        );
+    }
+}

@@ -1,6 +1,6 @@
 # Board Settings
 
-Owner: `skills/rex-teamlead/rexlead/board.py`, the only reader. The file is
+Owner: `skills/rex-teamlead/rexlead/src/board.rs`, the only reader. The file is
 operator-owned configuration under `rules/stateful-artifacts.md`'s operator-authored
 carve-out: no component writes, generates, repairs or migrates it, and the operator
 authors every change.

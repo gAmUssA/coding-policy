@@ -1,30 +1,35 @@
 #!/usr/bin/env bash
 # Outcome-based tests for hooks/rex-team-stop.sh, run the way the agent runs it:
 # the Stop JSON on stdin, REX_SESSION and REX_TEAM_HOME in the environment, the
-# decision on stdout. Task records are written here in a temporary REX_TEAM_HOME
-# (rules/testing-standards.md Fixtures); the harness needs no interpreter of its
-# own beyond bash.
+# decision on stdout. The hook and the real build-rexlead.sh are copied into a
+# temp plugin whose path holds a space, the hook at mode 0644 as installed; a
+# fake `uname` reports macOS on Apple Silicon and a fake `cargo` records any
+# call. A ready cache entry holds a fake `rexlead-stop`, so the wrapper is
+# tested here; the gate's own decisions are rexlead/tests/hook.rs and, through
+# the real binaries, rexlead/tests/registered.rs.
 #
 # The harness drops `set -e` to aggregate results, so every fixture-setup
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
 # Covers:
-#   1. Bound lead, worker without a delivered report -> block JSON, exit 0.
-#   2. Bound lead, report delivered, nothing open    -> silent, exit 0.
-#   3. Another terminal                              -> silent, exit 0.
-#   4. stop_hook_active                              -> silent, exit 0.
-#   5. python3 absent, a Rex terminal                -> one structured block, exit 0.
-#   6. python3 absent, stop_hook_active              -> silent, warning, exit 0.
-#   7. python3 absent, a Rex worker (REX_TEAM_ROLE)  -> silent, warning, exit 0.
-#   8. python3 absent, outside Rex                   -> silent, warning, exit 0.
-#   8b. python3 absent, a Rex terminal `team up` never marked -> silent, warning, exit 0.
-#   9. python3 exits non-zero, a Rex terminal        -> one structured block naming the exit.
-#  10. python3 exits non-zero, stop_hook_active      -> silent, exit 0.
-#  11. python3 exits non-zero, a Rex terminal `team up` never marked -> silent, warning, exit 0.
-#  12. stdin unreadable (a directory), a marked lead -> silent, warning, exit 0.
-#  13. a marker that is not exactly `schema_version: 1` and a newline -> no hold.
-#  14. the exact marker -> one structured block.
+#   1. Ready gate that blocks     -> its line on stdout, the Stop JSON on its stdin.
+#   2. Ready gate, nothing open   -> silent, exit 0.
+#   3. Outside Rex (no REX_SESSION) or a worker (REX_TEAM_ROLE) -> silent;
+#      neither the bootstrap nor the gate runs.
+#   4. Not built, a marked lead   -> one structured block naming the build;
+#      cargo never runs and no cache directory is created.
+#   5. Not built, stop_hook_active -> silent, warning, exit 0.
+#   6. Not built, a Rex terminal `team up` never marked -> silent, warning.
+#   7. Gate exits non-zero, a marked lead -> one block naming the exit.
+#   8. Gate exits non-zero, stop_hook_active -> silent.
+#   9. stdin unreadable (a directory), a marked lead -> silent, warning.
+#  10. A marker that is not exactly `schema_version: 1` and a newline -> no
+#      hold; the exact marker -> one structured block.
+#  11. Read-only: no case writes into the plugin tree or the cache.
+#  12. A gate with no verdict (exit 70, rexlead-stop's NO_VERDICT_EXIT), a
+#      marked lead -> one block naming the exit; stop_hook_active -> silent.
+#  13. A marker that exists but cannot be read, no ready gate -> one block.
 #
 # Run: bash hooks/tests/test_rex_team_stop.sh
 set -uo pipefail
@@ -42,51 +47,75 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 
 LEAD="session:01a1b968-0000-7000-8000-000000000001"
 ACTIVE='{"stop_hook_active": true}'
+#: The crate directory build-rexlead.sh reads, relative to the skill.
+CRATE=rexlead
 
-# write_record <home> <delivered:yes|no> <marked:yes|no>: the marker is what `team up` leaves in a lead's terminal.
+# A plugin copy holding the hook (mode 0644), the real bootstrap and a minimal crate.
+mk_plugin() { # <dir>
+  local repo
+  repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || die "cannot resolve the repository"
+  mkdir -p "$1/hooks" "$1/skills/rex-teamlead/$CRATE/src" || die "cannot create $1"
+  cp "$repo/hooks/rex-team-stop.sh" "$1/hooks/" || die "cannot copy the hook"
+  chmod 644 "$1/hooks/rex-team-stop.sh" || die "cannot chmod the hook"
+  cp "$repo/skills/rex-teamlead/build-rexlead.sh" "$1/skills/rex-teamlead/" || die "cannot copy the bootstrap"
+  printf '[package]\nname = "rexlead"\n' > "$1/skills/rex-teamlead/$CRATE/Cargo.toml" || die "cannot write Cargo.toml"
+  printf 'version = 4\n' > "$1/skills/rex-teamlead/$CRATE/Cargo.lock" || die "cannot write Cargo.lock"
+  printf '// minimal\n' > "$1/skills/rex-teamlead/$CRATE/src/lib.rs" || die "cannot write lib.rs"
+}
+
+# Tools on PATH: a fake uname (macOS on Apple Silicon) and a cargo that logs any call.
+mk_tools() { # <dir>
+  mkdir -p "$1" || die "cannot create $1"
+  # shellcheck disable=SC2016 # the fake's own $1, written literally
+  printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exit 64 ;; esac\n' > "$1/uname" || die "cannot write uname"
+  printf '#!/bin/sh\necho "$*" >> %q\nexit 1\n' "$1/cargo.log" > "$1/cargo" || die "cannot write cargo"
+  chmod +x "$1/uname" "$1/cargo" || die "cannot chmod the tools"
+}
+
+# The cache entry the bootstrap reads for <plugin> under <home>, from its own key function.
+entry_of() { # <plugin> <home> <tools>
+  local skill="$1/skills/rex-teamlead" key
+  # The bootstrap under test is sourced for its own key function.
+  key="$(PATH="$3:$PATH" bash -c 'source "$1/build-rexlead.sh" && src="$1/$2" && files="$(source_files "$src")" && source_key "$src" "$files"' _ "$skill" "$CRATE")" \
+    || die "cannot compute the cache key"
+  printf '%s/Library/Caches/coding-policy/rexlead/arm64-%s' "$2" "$key"
+}
+
+# A ready entry whose rexlead-stop logs its stdin and acts on $FAKE_GATE: block, silent or fail.
+mk_ready() { # <entry> <log>
+  mkdir -p "$1" || die "cannot create $1"
+  chmod 700 "$(dirname "$(dirname "$(dirname "$1")")")" "$(dirname "$(dirname "$1")")" "$(dirname "$1")" "$1" || die "cannot make the cache private"
+  printf '#!/bin/sh\nexit 0\n' > "$1/rexlead" || die "cannot write rexlead"
+  cat > "$1/rexlead-stop" <<GATE || die "cannot write rexlead-stop"
+#!/bin/sh
+cat >> "$2"
+case "\${FAKE_GATE:-silent}" in
+  block) printf '{"decision": "block", "reason": "gate says open"}\n' ;;
+  fail) exit 7 ;;
+  noverdict) echo 'rex-team-stop: could not evaluate (RuntimeError)' >&2; exit 70 ;;
+esac
+GATE
+  chmod 700 "$1/rexlead" "$1/rexlead-stop" || die "cannot chmod the binaries"
+}
+
+# write_record <home> <marked:yes|no>: the marker is what `team up` leaves in a lead's terminal.
 write_record() {
-  local home="$1" delivered="$2" marked="$3"
-  local report="$home/report.md"
+  local home="$1" marked="$2"
   mkdir -p "$home" || die "cannot create $home"
-  if [[ "$delivered" == yes ]]; then
-    printf 'task-nonce: n1\n\nbody\n' > "$report" || die "cannot write the report"
-  else
-    rm -f "$report" || die "cannot remove the report"
-  fi
   if [[ "$marked" == yes ]]; then
     mkdir -p "$home/leads" || die "cannot create $home/leads"
     printf 'schema_version: 1\n' > "$home/leads/${LEAD#session:}" || die "cannot write the lead marker"
   fi
-  cat > "$home/t1.json" <<JSON || die "cannot write the record"
-{"schema_version": 8, "task": "t1", "repo": "/r", "base": "b", "session": "session:team",
- "workers": {"dev": {"agent": "claude", "window": "w", "block": "b", "worktree": "/w", "commit": "c",
-   "dispatches": [{"nonce": "n1", "report": "$report", "sent_at": "2026-11-07T12:00:00+00:00"}]}},
- "diagnoses": [], "ledger": [], "attention": [], "stows": [], "retros": [], "lead_session": "$LEAD"}
-JSON
 }
 
-# link_tools <dir> [python3-body]: a PATH holding bash and the coreutils the hook
-# uses, and, with a body, a python3 that runs it.
-link_tools() {
-  local dir="$1" body="${2:-}" tool src
-  mkdir -p "$dir" || die "cannot create $dir"
-  for tool in bash cat cmp dirname env printf; do
-    src="$(command -v "$tool")" || die "$tool not found"
-    ln -sf "$src" "$dir/$tool" || die "cannot link $tool"
-  done
-  if [[ -n "$body" ]]; then
-    printf '#!/bin/sh\n%s\n' "$body" > "$dir/python3" || die "cannot write the fake python3"
-    chmod +x "$dir/python3" || die "cannot chmod the fake python3"
-  fi
-}
-
-# run_hook <path> <home> <session> <role> <stdin> -> sets OUT, ERR, RC
+# run_hook <home> <state> <session> <role> <stdin> [VAR=value...] -> sets OUT, ERR, RC
 run_hook() {
-  local path="$1" home="$2" session="$3" role="$4" input="$5"
-  local -a vars=(PATH="$path" REX_TEAM_HOME="$home")
+  local home="$1" state="$2" session="$3" role="$4" input="$5"
+  shift 5
+  local -a vars=(PATH="$TOOLS:/usr/bin:/bin" HOME="$home" REX_TEAM_HOME="$state" "$@")
   [[ -n "$session" ]] && vars+=(REX_SESSION="$session")
   [[ -n "$role" ]] && vars+=(REX_TEAM_ROLE="$role")
-  OUT="$(printf '%s' "$input" | env -i "${vars[@]}" "$BASH" "$HOOK" 2>"$TMP/err")"
+  OUT="$(printf '%s' "$input" | env -i "${vars[@]}" bash "$HOOK" 2>"$TMP/err")"
   RC=$?
   ERR="$(cat "$TMP/err")"
 }
@@ -96,84 +125,109 @@ expect_silent() { # <label>
 }
 
 expect_block() { # <label> <fragment>
-  if [[ "$RC" == 0 && "$OUT" == *'"decision": "block"'* && "$OUT" == *"$2"* ]]; then pass; else fail "$1: expected a block containing '$2' (rc=$RC out=$OUT err=$ERR)"; fi
+  if [[ "$RC" == 0 && "$OUT" == *'"decision": "block"'* && "$OUT" == *"$2"* && "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" == 1 ]]; then
+    pass; else fail "$1: expected one block containing '$2' (rc=$RC out=$OUT err=$ERR)"; fi
+}
+
+# Every path and file digest under <dir>, for before/after comparison.
+tree_state() { # <dir>
+  (cd "$1" && find . -print | LC_ALL=C sort && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort)
 }
 
 main() {
-  local here
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || die "cannot resolve the test directory"
-  HOOK="$here/../rex-team-stop.sh"
-  [[ -f "$HOOK" ]] || die "hook not found at $HOOK"
   PASS=0
   FAIL=0
   TMP="$(mktemp -d)" || die "mktemp failed"
   trap cleanup EXIT
+  local plugin="$TMP/installed plugin" ready="$TMP/ready-home" bare="$TMP/bare-home" entry log="$TMP/gate.log"
+  TOOLS="$TMP/tools"
+  mk_plugin "$plugin"
+  mk_tools "$TOOLS"
+  HOOK="$plugin/hooks/rex-team-stop.sh"
+  entry="$(entry_of "$plugin" "$ready" "$TOOLS")" || die "no entry"
+  mk_ready "$entry" "$log"
+  mkdir -p "$bare" || die "cannot create $bare"
+  write_record "$TMP/marked" yes
+  write_record "$TMP/unmarked" no
+  local plugin_before cache_before
+  plugin_before="$(tree_state "$plugin")" || die "cannot record the plugin"
+  cache_before="$(tree_state "$ready")" || die "cannot record the cache"
 
-  local real_path="$PATH" no_python="$TMP/nopy" failing_python="$TMP/failpy"
-  link_tools "$no_python"
-  link_tools "$failing_python" 'exit 7'
-  write_record "$TMP/open" no yes
-  write_record "$TMP/done" yes yes
-  write_record "$TMP/unmarked" no no
-
-  echo "== 1. bound lead, no delivered report =="
-  run_hook "$real_path" "$TMP/open" "$LEAD" "" '{}'
-  expect_block 1 'no delivered report from dev'
-  echo "== 2. bound lead, everything delivered =="
-  run_hook "$real_path" "$TMP/done" "$LEAD" "" '{}'
+  echo "== 1. a ready gate that blocks =="
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{"session_id": "x"}' FAKE_GATE=block
+  expect_block 1 'gate says open'
+  [[ "$(cat "$log")" == '{"session_id": "x"}' ]] || fail "1: the gate did not get the Stop JSON verbatim (got $(cat "$log"))"
+  echo "== 2. a ready gate, nothing open =="
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=silent
   expect_silent 2
-  echo "== 3. another terminal =="
-  run_hook "$real_path" "$TMP/open" "session:somebody-else" "" '{}'
-  expect_silent 3
-  echo "== 4. stop_hook_active =="
-  run_hook "$real_path" "$TMP/open" "$LEAD" "" "$ACTIVE"
-  expect_silent 4
+  [[ -z "$ERR" ]] || fail "2: expected no warning (err=$ERR)"
 
-  echo "== 5. python3 absent, a Rex terminal =="
-  run_hook "$no_python" "$TMP/open" "$LEAD" "" '{}'
-  expect_block 5 'python3 is missing'
-  echo "== 6. python3 absent, stop_hook_active =="
-  run_hook "$no_python" "$TMP/open" "$LEAD" "" "$ACTIVE"
+  echo "== 3. outside Rex, or a worker =="
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/marked" "" "" '{}' FAKE_GATE=block
+  expect_silent "3 outside Rex"
+  run_hook "$ready" "$TMP/marked" "session:" "" '{}' FAKE_GATE=block
+  expect_silent "3 bare prefix"
+  run_hook "$ready" "$TMP/marked" "$LEAD" dev '{}' FAKE_GATE=block
+  expect_silent "3 worker"
+  [[ ! -s "$log" ]] || fail "3: the gate ran outside a lead's terminal"
+
+  echo "== 4. not built, a marked lead =="
+  run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
+  expect_block 4 'no ready rexlead could be located'
+  [[ ! -s "$TOOLS/cargo.log" && ! -e "$bare/Library" ]] || fail "4: the hook built or created a cache (cargo=$(cat "$TOOLS/cargo.log" 2>&1))"
+  echo "== 5. not built, stop_hook_active =="
+  run_hook "$bare" "$TMP/marked" "$LEAD" "" "$ACTIVE"
+  expect_silent 5
+  [[ "$ERR" == *'could be located'* ]] || fail "5: expected the warning on stderr (err=$ERR)"
+  echo "== 6. not built, a Rex terminal no up marked =="
+  run_hook "$bare" "$TMP/unmarked" "$LEAD" "" '{}'
   expect_silent 6
-  [[ "$ERR" == *'python3 is missing'* ]] || fail "6: expected the warning on stderr (err=$ERR)"
-  echo "== 7. python3 absent, a Rex worker =="
-  run_hook "$no_python" "$TMP/open" "$LEAD" "dev" '{}'
-  expect_silent 7
-  echo "== 8. python3 absent, outside Rex =="
-  run_hook "$no_python" "$TMP/open" "" "" '{}'
+  [[ "$ERR" == *'could be located'* ]] || fail "6: expected the warning on stderr (err=$ERR)"
+
+  echo "== 7. the gate exits non-zero, a marked lead =="
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=fail
+  expect_block 7 'exit 7'
+  echo "== 8. the gate exits non-zero, stop_hook_active =="
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" "$ACTIVE" FAKE_GATE=fail
   expect_silent 8
-  echo "== 8b. python3 absent, a Rex terminal no up marked =="
-  run_hook "$no_python" "$TMP/unmarked" "$LEAD" "" '{}'
-  expect_silent 8b
 
-  echo "== 9. python3 exits non-zero, a Rex terminal =="
-  run_hook "$failing_python" "$TMP/open" "$LEAD" "" '{}'
-  expect_block 9 'exit 7'
-  echo "== 10. python3 exits non-zero, stop_hook_active =="
-  run_hook "$failing_python" "$TMP/open" "$LEAD" "" "$ACTIVE"
-  expect_silent 10
-  echo "== 11. python3 exits non-zero, a Rex terminal no up marked =="
-  run_hook "$failing_python" "$TMP/unmarked" "$LEAD" "" '{}'
-  expect_silent 11
-
-  echo "== 12. the Stop input cannot be read (stdin is a directory), a marked lead =="
-  OUT="$(env -i PATH="$real_path" REX_TEAM_HOME="$TMP/open" REX_SESSION="$LEAD" "$BASH" "$HOOK" 2>"$TMP/err" <"$TMP")"
+  echo "== 9. the Stop input cannot be read (stdin is a directory), a marked lead =="
+  OUT="$(env -i PATH="$TOOLS:/usr/bin:/bin" HOME="$ready" REX_TEAM_HOME="$TMP/marked" REX_SESSION="$LEAD" FAKE_GATE=block bash "$HOOK" 2>"$TMP/err" <"$TMP")"
   RC=$?
   ERR="$(cat "$TMP/err")"
-  expect_silent 12
-  [[ "$ERR" == *'could not be read'* ]] || fail "12: expected the warning on stderr (err=$ERR)"
+  expect_silent 9
+  [[ "$ERR" == *'could not be read'* ]] || fail "9: expected the warning on stderr (err=$ERR)"
 
-  local marker="$TMP/open/leads/${LEAD#session:}" content
+  local marker="$TMP/marked/leads/${LEAD#session:}" content
   for content in 'schema_version: 1' 'schema_version: 1\n\n' 'schema_version: 2\n' '' 'leader\n'; do
     printf '%b' "$content" > "$marker" || die "cannot rewrite the marker"
-    echo "== 13. a malformed marker ($content) marks nothing =="
-    run_hook "$no_python" "$TMP/open" "$LEAD" "" '{}'
-    expect_silent 13
+    echo "== 10. a malformed marker ($content) marks nothing =="
+    run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
+    expect_silent 10
   done
   printf 'schema_version: 1\n' > "$marker" || die "cannot restore the marker"
-  echo "== 14. the exact marker marks a lead =="
-  run_hook "$no_python" "$TMP/open" "$LEAD" "" '{}'
-  expect_block 14 'python3 is missing'
+  echo "== 10. the exact marker marks a lead =="
+  run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
+  expect_block 10 'no ready rexlead could be located'
+
+  echo "== 12. a gate with no verdict, a marked lead =="
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=noverdict
+  expect_block 12 'exit 70'
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" "$ACTIVE" FAKE_GATE=noverdict
+  expect_silent "12 stop_hook_active"
+
+  echo "== 13. a marker that cannot be read still marks a lead =="
+  chmod 000 "$marker" || die "cannot make the marker unreadable"
+  run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
+  chmod 644 "$marker" || die "cannot restore the marker"
+  expect_block 13 'no ready rexlead could be located'
+  [[ "$ERR" == *'holding as for a lead'* ]] || fail "13: expected the marker warning on stderr (err=$ERR)"
+
+  echo "== 11. nothing written into the plugin or the cache =="
+  if [[ "$(tree_state "$plugin")" == "$plugin_before" && "$(tree_state "$ready")" == "$cache_before" && ! -s "$TOOLS/cargo.log" ]]; then
+    pass; else fail "11: the plugin tree, the cache or cargo was touched"; fi
 
   echo "test-summary: passed=$PASS failed=$FAIL token=$SUMMARY_TOKEN"
   (( FAIL == 0 ))

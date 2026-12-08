@@ -133,16 +133,24 @@ STUB
     command -v cargo >/dev/null || { fail "cargo is required on macOS — install Rust 1.100+"; }
     local real="$TMP/real"
     mkdir -p "$real" || die "could not create $real"
-    cp -R "$ROOT/skills/rex-teamlead/rexlead-rs/Cargo.toml" "$ROOT/skills/rex-teamlead/rexlead-rs/Cargo.lock" \
-      "$ROOT/skills/rex-teamlead/rexlead-rs/rust-toolchain.toml" \
-      "$ROOT/skills/rex-teamlead/rexlead-rs/src" "$ROOT/skills/rex-teamlead/rexlead-rs/tests" "$real/" || die "could not copy the crate"
+    cp -R "$ROOT/skills/rex-teamlead/rexlead/Cargo.toml" "$ROOT/skills/rex-teamlead/rexlead/Cargo.lock" \
+      "$ROOT/skills/rex-teamlead/rexlead/rust-toolchain.toml" \
+      "$ROOT/skills/rex-teamlead/rexlead/src" "$ROOT/skills/rex-teamlead/rexlead/tests" "$real/" || die "could not copy the crate"
+    # These suites read the skill and the hooks beside the crate, which the copy lacks; they run in place.
+    rm "$real/tests/board_terminal.rs" "$real/tests/registered.rs" "$real/tests/status_reader.rs" \
+      || die "could not drop the in-place suites from the copy"
     guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"
     local as_written=$RC passed_written
+    if (( as_written != 0 )); then
+      # Name the failing tests: cargo's own output is otherwise dropped with ERR.
+      grep -E '^test .* FAILED$|panicked at' <<<"$ERR" >&2 || echo "  (no failing test named in cargo's output)" >&2
+    fi
     passed_written="$(jq -r .passed <<<"$OUT")"
-    local f
-    for f in "$real"/src/*.rs "$real"/tests/*.rs; do
+    local f files
+    files="$(find "$real/src" "$real/tests" -name '*.rs')" || die "could not list the copied sources"
+    while IFS= read -r f; do
       sed -i.orig 's/#\[test\]/#[test] #[ignore]/' "$f" || die "could not mark $f ignored"
-    done
+    done <<< "$files"
     guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"
     if [[ $as_written -eq 0 && "$passed_written" -gt 0 && $RC -eq 1 ]] && jq -e '.passed == 0' <<<"$OUT" >/dev/null; then
       pass; else fail "real crate: expected a pass as written and a refusal all-ignored, got $as_written/$passed_written then rc=$RC out=$OUT"; fi

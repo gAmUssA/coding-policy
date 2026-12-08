@@ -1,13 +1,14 @@
 # Rex Team Lead State Schema
 
-Owner: `skills/rex-teamlead/rexlead/team.py` (the `team` command). It is the
-only writer. It is the only reader that migrates; `skills/rex-teamlead/rexlead/supervision_hook.py`
-(the Stop gate, `hooks/rex-team-stop.sh`), `hooks/rex_team_status.py` (Session-Start Reader, below) and `skills/rex-teamlead/rexlead/board.py` (the `board` command)
-are non-owner readers, described below. One record per task at
+Owner: the Rust `rexlead` binary in `skills/rex-teamlead/rexlead` (the `team` command,
+run through `rex-team.sh`; docs/adr/0049-rexlead-cutover-to-rust.md). It is the
+only writer. It is the only reader that migrates; `rexlead-stop`
+(the Stop gate, `skills/rex-teamlead/rexlead/src/hook.rs`, run by `hooks/rex-team-stop.sh`), `hooks/rex_team_status.py` (Session-Start Reader, below) and the `board` command
+(`skills/rex-teamlead/rexlead/src/board.rs`) are non-owner readers, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
-whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`)
-and `os.replace`. Every command that writes the record does so under the advisory
-lock `$REX_TEAM_HOME/<task>.lock` (`fcntl.flock`, reentrant within a thread), so
+whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`),
+flushed to disk, then renamed into place. Every command that writes the record does so under the advisory
+lock `$REX_TEAM_HOME/<task>.lock` (`flock(2)`, reentrant within a thread), so
 writers in separate processes lose no entry: `up`, `assign`, `diagnose`, `down`,
 `resolve`, `stow` and `retro` hold it for the whole command; `check`, `spawn` and
 the notes `authority`, `package`, `verdict` and `wait` leave in the ledger and
@@ -20,6 +21,12 @@ obligation in a short locked section as `wait` does, and except that
 any of these commands that reads an older record migrates it under the same lock, on a fresh
 read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
+
+Until ADR 0049 the Python `rexlead` package owned these records, under the same lock
+and temporary-file names. The Rust owner reads, validates and migrates every record
+the Python owner wrote (`schema_version` 1 to 12), and writes the same bytes for every
+record whose text and file names are UTF-8. Where a command writes under
+`$REX_TEAM_HOME/<task>/`, a symlink or another user's entry is refused (`unsafe_path`).
 
 ## Record, `schema_version` 12
 
@@ -149,7 +156,7 @@ dispatch's `sent_at`.
 
 Files under `$REX_TEAM_HOME/<task>/reports/`: `<role>-<n>-<last 8 of nonce>.md` (a dispatch's
 report) and `review-<base7>..<candidate7>.diff` (the package `package` writes;
-rebuilt identically, never overwritten with different content). `team.py`
+rebuilt identically, never overwritten with different content). `rexlead`
 owns the package schema, `schema_version: 1` on its second line, then `BASE:`, `HEAD:`,
 `## Commits`, `## Stat` and `## Diff`. Only `package` writes it; the tester
 reads it, refuses a missing or other `schema_version:` as BLOCKED, and never upgrades it.
@@ -192,16 +199,32 @@ agent and its latest outcome.
 - `spawn` of a role whose worker is live reconnects to it; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
 - `down` closes each live tab, removes a read-only checkout with `--force` only after `git worktree list` shows it is still detached at the recorded `commit`, keeps a writer's worktree, and forgets each worker once its own cleanup succeeded; a checkout it cannot remove keeps its worker recorded and fails the command with `worktree_remove_failed`, so the next `down` retries it. Reports stay.
 
+## Worker Environment
+
+Every worker runs on the operator's subscriptions or a local model, never on an API
+key or other metered billing. Rex starts the worker's argv through the login shell,
+whose profile may export API keys, so `spawn` removes them inside the argv itself:
+`env -u <name> … REX_TEAM_TASK=<task> REX_TEAM_ROLE=<role> [COPILOT_ALLOW_ALL=true] <agent argv>`.
+
+- The names are `WORKER_UNSET_ENV` in `skills/rex-teamlead/rexlead/src/commands/session/spawn.rs`: the provider API keys and cloud-billing switches found in the installed `claude`, `codex`, `grok`, `agy` and `pi`; copilot's own reads could not be listed. Without them no agent selects a metered provider through its environment; settings files an agent keeps on disk are not read here.
+- Pi runs only on a local model. `spawn` refuses, with a usage error before any tab, worktree or record write, a `--model` whose provider (the text before the first `/`) is not in `PI_LOCAL_PROVIDERS`: the `ollama` the docs and tests name, and the installed pi's own custom providers that serve from loopback. Every pi built-in provider is hosted and absent, and an unknown provider is refused.
+- A pi worker also starts without the cloud credentials pi's bundled AWS and Google SDKs read (`PI_UNSET_ENV`: the `AWS_*` key, session, profile, role, container and file variables, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_ACCESS_TOKEN`, `CLOUDSDK_CONFIG`). Other kinds keep those for the work itself; the Bedrock and Vertex switches they read are removed.
+- Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`) and base URLs.
+- The removal applies to every agent kind in allow-all and `--safe` mode alike; no flag keeps a variable.
+- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started by an earlier plugin version keeps the environment and model it started with until `down` and a fresh `spawn`.
+- The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
+
 ## Lead Markers
 
 `up` writes `$REX_TEAM_HOME/leads/<session id>` (the terminal's `REX_SESSION`
 without its `session:` prefix, only when it is letters, digits, `.`, `_` and `-`)
 when it runs in a Rex terminal. The file is the single line `schema_version: 1`;
-`team.py` owns and writes it, and the Stop gate's failure paths (the wrapper in
-shell, the gate in Python) read it as the positive proof that this terminal ran `up`
+`rexlead` owns and writes it, and the Stop gate's failure paths (the wrapper in
+shell, the gate in `rexlead-stop`) read it as the positive proof that this terminal ran `up`
 as a lead, because `REX_SESSION` alone marks nothing. A reader accepts exactly that
-line: a missing, empty or other-version file is no marker, and no reader migrates
-it. `up` writes it only after it has succeeded (a failed `up` leaves none, and a marker
+line: a missing, empty or other-version file is no marker, a marker that exists but
+cannot be read counts as one (the failure paths hold once rather than guess), and no
+reader migrates it. `up` writes it only after it has succeeded (a failed `up` leaves none, and a marker
 it cannot write is a warning, never a failure). `down` that leaves a task with no
 workers removes it, unless another record bound to this terminal still has workers or
 is of a version this plugin does not read or cannot be read; `spawn` writes it again,
@@ -261,7 +284,7 @@ shape is unchanged.
 
 ## Stop Gate Reader
 
-`skills/rex-teamlead/rexlead/supervision_hook.py` reads every `$REX_TEAM_HOME/*.json` and never
+`rexlead-stop` (`skills/rex-teamlead/rexlead/src/hook.rs`) reads every `$REX_TEAM_HOME/*.json` and never
 writes, migrates or creates one. It accepts `schema_version` 7 up to the current one (`FIRST_VERSION` to
 `SCHEMA_VERSION`; every bump since 7 is additive, which `rules/stateful-artifacts.md`
 Cross-Pipeline Schema Bumps allows readers to dual-accept, and a record outlives
@@ -270,8 +293,11 @@ state, a newer one is the owner's to read (the gate warns to update coding-polic
 `sent_at`), `attention` (`resolved_at`, `opened_at`) and `stows` (`path`,
 `sha256`, `at`). A stow counts only while its file still hashes to its
 `sha256`. A record the gate cannot read holds a lead in a Rex terminal once, naming the
-task, because it might be that lead's; a stowed note must be strictly newer than
-the assignment or obligation it covers.
+task, because it might be that lead's; so does a `$REX_TEAM_HOME` that exists but
+cannot be listed (only a missing one holds no records), and a `rexlead-stop` that
+reaches no verdict (a thread that cannot start or panics, or a verdict it cannot
+write) exits non-zero, which the wrapper answers the same way. A stowed note must be
+strictly newer than the assignment or obligation it covers.
 
 ## Session-Start Reader
 
@@ -282,7 +308,8 @@ the assignment or obligation it covers.
 update coding-policy. From a current record it uses `session` and, per `workers.<role>`,
 `agent`, `block` and the last dispatch's `sent_at`; an empty `dispatches` means no assignment.
 A task, role or agent outside `[a-z0-9-]`, and a record it cannot parse, are skipped with a
-warning. A schema bump updates this reader in the same change.
+warning. A schema bump updates this reader in the same change;
+`skills/rex-teamlead/rexlead/tests/status_reader.rs` fails until it does.
 
 ## Stalls and Fix Rounds
 
@@ -323,7 +350,7 @@ diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 
 ## Board
 
-`board` (`skills/rex-teamlead/rexlead/board.py`) is a non-owner reader. It reads every
+`board` (`skills/rex-teamlead/rexlead/src/board.rs`) is a non-owner reader. It reads every
 regular `$REX_TEAM_HOME/*.json`, never through a symlink, never one larger than
 `RECORD_MAX_BYTES`, and never a report, lock or memory file. It takes no lock, migrates
 nothing, creates nothing, and keeps no cache: a missing home is an empty board. It reads
@@ -337,7 +364,7 @@ record fails the board. A home that cannot be listed exits 1 `board_unreadable`.
 A record's project is the main checkout of its `repo`: the first entry of
 `git -C <repo> worktree list --porcelain -z`, resolved, so linked worktrees group under their
 main checkout and separate clones stay apart. Git runs without the repository-selecting
-variables (`GIT_REPOSITORY_VARIABLES` in `rexlead/board.py`), so the caller's environment never
+variables (`GIT_REPOSITORY_VARIABLES` in `rexlead/src/board.rs`), so the caller's environment never
 groups a record under another repository. A bad record whose JSON still names a `repo`
 groups by it. A `repo` git cannot list (gone, bare, not a repository, `GIT_TIMEOUT_SEC`
 exceeded) goes to the unresolved project, `repo: null`, named `Unknown project`, sorted last.

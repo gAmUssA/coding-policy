@@ -13,10 +13,13 @@ description: >
 
 Process steps in order. Do not skip ahead.
 
-Every command below runs `team`, the `rex-team.sh` launcher; its header and
-`skills/rex-teamlead/rexlead/team.py` carry the contract: one JSON object on
+Every command below runs `team`, the `skills/rex-teamlead/rex-team.sh` launcher; its header and
+`skills/rex-teamlead/rexlead/src/lib.rs` carry the contract: one JSON object on
 stdout, `{"error":{"code","message"}}` on stderr, exit 0, 1 or 2. Worker state
-and delivery come only from the command's JSON, never from reading a tab. The
+and delivery come only from the command's JSON, never from reading a tab.
+`skills/rex-teamlead/rex-team.sh` runs the Rust `rexlead` binary, built with cargo 1.100+ on the
+first command of each plugin version (macOS on Apple Silicon only); give that
+first call a few minutes. A `setup_error` from the build names its fix. The
 commands name the session, tabs, panes, branches and worktrees as the Naming
 section lists; use those names when pointing the operator at a tab:
 
@@ -40,14 +43,14 @@ skills/rex-teamlead/state-schema.md
 | `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
 | `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 1 `note_unreadable`, exit 2 for an empty or over-long note |
 | `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
-| `standup` | `--task`, optional `--ask`, `--timeout` (bounds and shared budget: `ASK_TIMEOUT_SEC`, `ASK_TIMEOUT_MAX_SEC` in `skills/rex-teamlead/rexlead/team.py`; a worker with an open `delivery_unconfirmed` obligation is never asked) | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table); with `--ask` each worker adds `ask` (`answered`, `no_answer`, `unparseable`, `refused`, `unconfirmed`, `rex_failed`, `blocked`, `error` or `not_asked`; `error` names the Rex diagnostic) and `answer` (`done`, `plan`, `blocked`, `report`) | Reads Rex's live status per worker; with `--ask` also pastes the question into each ready worker's tab, the worker writes its answer file under `reports/`, and an unconfirmed paste or a blocked or errored turn opens an obligation (no dispatch, no other record change) |
+| `standup` | `--task`, optional `--ask`, `--timeout` (bounds and shared budget: `ASK_TIMEOUT_SEC` in `skills/rex-teamlead/rexlead/src/cli.rs`, `ASK_TIMEOUT_MAX_SEC` in `skills/rex-teamlead/rexlead/src/commands/session/standup.rs`; a worker with an open `delivery_unconfirmed` obligation is never asked) | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table); with `--ask` each worker adds `ask` (`answered`, `no_answer`, `unparseable`, `refused`, `unconfirmed`, `rex_failed`, `blocked`, `error` or `not_asked`; `error` names the Rex diagnostic) and `answer` (`done`, `plan`, `blocked`, `report`) | Reads Rex's live status per worker; with `--ask` also pastes the question into each ready worker's tab, the worker writes its answer file under `reports/`, and an unconfirmed paste or a blocked or errored turn opens an obligation (no dispatch, no other record change) |
 | `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
 | `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `seated`, `note` (seated only), `candidates[]` (`agent`, `seats`, least used first), `excluded[]` (`agent`, `reason`) | None; for an unseated role, ranks the installed agent kinds the role admits by the seats currently held in this round, rotating equal ones with the task and role; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, exit 2 for an unknown `--avoid`. For a seated role it never fails with `no_agent`: `pick` is the held kind with `seated: true`, whatever `--avoid` or installation says, the held kind is left out of `excluded` and added last to `candidates` when ineligible, and `note` gives its reason and the `down` that changes it |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept`, `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
-| `board` | optional `--project`, `--width` (bounds and default: `MIN_WIDTH`, `MAX_WIDTH`, `DEFAULT_WIDTH` in `skills/rex-teamlead/rexlead/board.py`); no `--task` | `schema_version`, `generated_at`, `projects[]` (`repo`, `name`, `settings`, `columns`, `tasks[]` with `stage`, `column`, `stage_at`, `reason`, `open_attention`, `check`, `review`, `test`, `error`), `markdown` (plain text no wider than `--width`) | None: reads every record without locking or migrating, and each project's `.rex-team/board.json`; exit 1 `board_unreadable` or `project_unresolved` |
+| `board` | optional `--project`, `--width` (bounds and default: `MIN_WIDTH`, `MAX_WIDTH`, `DEFAULT_WIDTH` in `skills/rex-teamlead/rexlead/src/board.rs`); no `--task` | `schema_version`, `generated_at`, `projects[]` (`repo`, `name`, `settings`, `columns`, `tasks[]` with `stage`, `column`, `stage_at`, `reason`, `open_attention`, `check`, `review`, `test`, `error`), `markdown` (plain text no wider than `--width`) | None: reads every record without locking or migrating, and each project's `.rex-team/board.json`; exit 1 `board_unreadable` or `project_unresolved` |
 
 Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are.
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
@@ -187,6 +190,9 @@ Allow-all mode (`rules/agent-team-operation.md` Workers):
 
 - `spawn` starts each worker in its agent's allow-all mode
 - `--safe` keeps the agent's prompts; the operator answers them in the tab
+- Every worker starts with the API-key and cloud-billing variables removed (`skills/rex-teamlead/state-schema.md` Worker Environment)
+- pi runs only on a local provider (`skills/rex-teamlead/state-schema.md` Worker Environment)
+- No flag keeps a removed variable or seats pi on a hosted provider
 
 `not_ready` means a startup dialog the agent does not report. Tell the
 operator which tab (`dev · <agent>`) waits on them, then run this step again:
@@ -194,11 +200,11 @@ a repeated `spawn` reconnects to the same worker and reports its `state`.
 `agent_failed` means the agent itself errored at startup; relay its tab to the
 operator, and once they fix the agent, run `down --task <task> --role dev` and
 this step again.
-Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. Without it (`--safe`) the dialog surfaces as `not_ready`. `assign` to a copilot worker presses Enter again until its status moves, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/team.py`; a worker that never reacts, or whose status cannot be read, is `delivery_unconfirmed`.
+Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. Without it (`--safe`) the dialog surfaces as `not_ready`. `assign` to a copilot worker presses Enter again until its status moves, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/src/commands/session/dispatch.rs`; a worker that never reacts, or whose status cannot be read, is `delivery_unconfirmed`.
 Agy's trust dialog is not skipped by allow-all; it surfaces as `not_ready` once per worktree and the operator answers it in the tab.
-Pi seats a developer only and needs `--model <provider>/<id>`; `--effort` is its
+Pi seats a developer only and needs `--model <provider>/<id>` on a local provider (`PI_LOCAL_PROVIDERS`; any other is a usage error); `--effort` is its
 thinking level. `model_mismatch` means pi's footer did not name that model
-within the confirm budget, `MODEL_CONFIRM_SEC` in `skills/rex-teamlead/rexlead/team.py`:
+within the confirm budget, `model_confirm_sec` in `skills/rex-teamlead/rexlead/src/commands/session.rs`:
 the tab and what that `spawn` created are already removed (an adopted worktree and branch stay): tell the operator to start the model's
 server, then run this step again. The first `assign` to a pi worker repeats the model check and exits 1 `model_mismatch` on a worker that fails it.
 Once `state` is `idle` or `done`, proceed immediately to Step 5.
@@ -256,7 +262,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait -
 ```
 
 `wait` returns by its default budget, `DEFAULT_WAIT_TIMEOUT_SEC` in
-`skills/rex-teamlead/rexlead/team.py`; give the shell call a longer time
+`skills/rex-teamlead/rexlead/src/cli.rs`; give the shell call a longer time
 limit than that budget.
 
 - `delivered: true` — read the report in full
@@ -299,7 +305,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh check 
 ```
 
 Each command's budget is `--timeout`, default `DEFAULT_CHECK_TIMEOUT_SEC` in
-`skills/rex-teamlead/rexlead/team.py`. Give the shell call a longer time limit
+`skills/rex-teamlead/rexlead/src/cli.rs`. Give the shell call a longer time limit
 than the commands' total budget, or run it in the background.
 `check_mismatch` or `check_dirty` means the worktree is not a clean checkout
 of the candidate; send the developer one correction brief through Step 7.
