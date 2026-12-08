@@ -43,8 +43,9 @@ failure is redacted of credentials. Only macOS on Apple Silicon is supported.
 `scripts/rexlead-coverage.tsv` maps every Python test to its Rust test, `pending`, or
 `dropped` with a reason, and `scripts/check-rexlead-coverage.py` keeps it complete.
 Python stays the only live implementation until a cutover slice selects the Rust binary
-in `rex-team.sh`. The publish job runs rustfmt, clippy and the guarded `cargo test` on the
-commit it publishes, and publishes only that commit or its own release commit.
+in `rex-team.sh`. The pull request checks on macOS Apple Silicon (`tests.yml` `rust-macos`)
+are the Rust gate for now; the publish job runs no Rust check. Binding publication to the
+Rust-validated source is tracked in #191 and is due before the cutover slice.
 
 ## Consequences
 
@@ -54,9 +55,9 @@ plugin (`target/` is in `.gitignore` and `.tesslignore`). The bootstrap is prove
 the PR's macOS arm64 job, which runs the cargo checks directly. The Darwin branches of
 `scripts/run-tests.sh` and `scripts/run-diagnostics.sh` are proven by their own suites
 under a fake `uname`; no CI job runs either script against the real crate on macOS. Linux
-jobs skip the Cargo packages with a note, and the publish job proves the library and CLI on
-Linux. Intel Macs and other systems need their own build
-evidence before they are supported. Old cache entries are not pruned yet.
+jobs skip the Cargo packages with a note. A merge that lands between a PR's checks and the
+publish run is published without a Rust check of the merged tree until #191 lands. Intel Macs
+and other systems need their own build evidence before they are supported. Old cache entries are not pruned yet.
 `hooks/stop-handoff-hygiene.sh` does not run the Rust checks on the changed set; #187
 tracks adding them without the Stop hook building rexlead. Each later slice ports commands
 with their Python tests moved from `pending` to a Rust test.

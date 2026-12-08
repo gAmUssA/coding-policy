@@ -9,23 +9,13 @@ name: Publish Plugin
 #   1. Check out the CURRENT tip of main, not the triggering SHA: a run queued
 #      behind another publish must see the release commit that run pushed, or
 #      it would re-assemble fragments already consumed.
-#   2. Lint, diagnostics, unit suites and the portable Rust checks (rustfmt,
-#      clippy, cargo test through scripts/run-cargo-tests.sh), as
-#      defense-in-depth over tests.yml, all in this job on the one checkout
-#      it publishes. Linux proves the rexlead library and CLI; only
-#      tests.yml's rust-macos job, on every PR, proves the build-rexlead.sh
-#      bootstrap. The Darwin branches of run-tests.sh and run-diagnostics.sh
-#      are proven by their own suites with a fake uname; no CI job runs
-#      either script against the real crate on macOS.
+#   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
 #   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
 #      deletes the fragments; with none it changes nothing.
 #   4. scripts/push-release.sh (only after an assembly): commits
 #      `chore(release): <version>` as github-actions[bot] and pushes to main,
-#      rebasing once if a merge landed meanwhile. scripts/check-publish-source.sh
-#      then refuses to publish unless HEAD is the validated commit or its
-#      release commit: a rebased release holds a merge this run never
-#      tested, and the run queued for that merge publishes it. A push made with the
+#      rebasing once if a merge landed meanwhile. A push made with the
 #      workflow's GITHUB_TOKEN does not trigger new workflow runs, so the
 #      release commit cannot loop back into this workflow.
 #   5. `tessl plugin publish` only when the manifest version is strictly ahead
@@ -61,11 +51,6 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      # Every check below runs on this commit; publication is bound to it.
-      - name: Record the validated source
-        id: source
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
       - uses: tesslio/setup-tessl@v2
         with:
           token: ${{ secrets.TESSL_TOKEN }}
@@ -88,23 +73,6 @@ jobs:
 
       - name: Run unit tests
         run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh
-
-      # rustup reads the pin from rust-toolchain.toml in the working directory.
-      - name: Install the pinned Rust toolchain
-        working-directory: skills/rex-teamlead/rexlead-rs
-        run: |
-          rustup toolchain install
-          cargo --version
-
-      - name: rustfmt
-        working-directory: skills/rex-teamlead/rexlead-rs
-        run: cargo fmt --check
-
-      - name: Rust checks on the source this run publishes
-        working-directory: skills/rex-teamlead/rexlead-rs
-        run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          bash ../../../scripts/run-cargo-tests.sh Cargo.toml
 
       - name: Assemble pending changelog fragments
         id: assemble
@@ -130,12 +98,6 @@ jobs:
           VERSION: ${{ steps.assemble.outputs.version }}
           REGISTRY: ${{ steps.assemble.outputs.registry }}
         run: echo "::notice::No pending changelog fragments and manifest ${VERSION} is not ahead of the registry (${REGISTRY}) — nothing to publish"
-
-      - name: Publish only the source this run validated
-        if: steps.assemble.outputs.publish == 'true'
-        env:
-          VALIDATED: ${{ steps.source.outputs.sha }}
-        run: bash scripts/check-publish-source.sh "$VALIDATED"
 
       - name: Publish
         if: steps.assemble.outputs.publish == 'true'

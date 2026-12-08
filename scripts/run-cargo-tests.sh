@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run one Cargo package's tests and pass only when tests actually ran
 # (rules/testing-standards.md: a run that executes zero tests is a failure).
-# The one entry point for this guard: scripts/run-tests.sh, the rust-checks
-# CI action and the publish workflow all call it.
+# The one entry point for this guard: scripts/run-tests.sh and the
+# rust-checks CI action both call it.
 #
 # cargo runs from the manifest's own directory, so rustup picks the
 # toolchain that directory's rust-toolchain.toml pins.
