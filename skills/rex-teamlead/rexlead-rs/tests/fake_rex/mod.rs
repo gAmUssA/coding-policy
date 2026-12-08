@@ -147,6 +147,7 @@ pub struct FakeRex {
     key_hooks: RefCell<HashMap<String, CountHook>>,
     on_events: RefCell<Option<Hook>>,
     on_capture: RefCell<Option<Hook>>,
+    on_launch: RefCell<Option<TextHook>>,
 }
 
 impl FakeRex {
@@ -162,6 +163,7 @@ impl FakeRex {
             key_hooks: RefCell::new(HashMap::new()),
             on_events: RefCell::new(None),
             on_capture: RefCell::new(None),
+            on_launch: RefCell::new(None),
         })
     }
 
@@ -215,6 +217,11 @@ impl FakeRex {
 
     pub fn on_capture(&self, hook: impl FnMut(&FakeRex) + 'static) {
         *self.on_capture.borrow_mut() = Some(Box::new(hook));
+    }
+
+    /// Runs after each `rex run` with the new block, as a test wrapping Python's runner does.
+    pub fn on_launch(&self, hook: impl FnMut(&FakeRex, &str) + 'static) {
+        *self.on_launch.borrow_mut() = Some(Box::new(hook));
     }
 
     fn run_hook(slot: &RefCell<Option<Hook>>, fake: &FakeRex) {
@@ -293,6 +300,12 @@ impl FakeRex {
                 st.launched.push(launched);
                 if st.status_of(&block).is_none() {
                     st.set_status(&block, status("idle", BEFORE));
+                }
+                drop(st);
+                let hook = self.on_launch.borrow_mut().take();
+                if let Some(mut hook) = hook {
+                    hook(self, &block);
+                    self.on_launch.borrow_mut().get_or_insert(hook);
                 }
                 ok(format!(
                     r#"{{"window_id": "{}", "block_ids": ["{block}"], "revision": 2}}"#,
@@ -728,4 +741,37 @@ impl Drop for Fixture {
 /// `record[path]` as a string.
 pub fn s<'a>(value: &'a Value, path: &[&str]) -> &'a str {
     support::at(value, path).as_str().unwrap_or_default()
+}
+
+fn step<'v>(here: &'v mut Value, key: &str) -> &'v mut Value {
+    match here {
+        Value::Object(o) => o.get_mut(key).expect("an existing key"),
+        Value::Array(a) => {
+            let i: usize = key.parse().expect("an index");
+            &mut a[i]
+        }
+        _ => panic!("no container at {key}"),
+    }
+}
+
+/// Sets `record[path...]`, where a numeric step indexes an array.
+pub fn put(record: &mut Value, path: &[&str], value: Value) {
+    let (last, parents) = path.split_last().expect("a path");
+    let mut here = record;
+    for key in parents {
+        here = step(here, key);
+    }
+    here.as_object_mut()
+        .expect("an object")
+        .insert(*last, value);
+}
+
+/// Removes `record[path...]`, where a numeric step indexes an array.
+pub fn remove(record: &mut Value, path: &[&str]) {
+    let (last, parents) = path.split_last().expect("a path");
+    let mut here = record;
+    for key in parents {
+        here = step(here, key);
+    }
+    here.as_object_mut().expect("an object").remove(last);
 }

@@ -1,0 +1,1894 @@
+//! `up` and `spawn`, ported from `test_team.py` UpTest, SpawnTest,
+//! AdvisoryRoleTest, the spawn half of DiagnoseTest and two StateTest cases.
+//! Rex is the argv-level fake; git runs for real in a scratch repository.
+
+mod fake_rex;
+mod support;
+
+use fake_rex::{
+    AFTER, BEFORE, FIRST_BLOCK, Fail, FakeRex, Fixture, SESSION, Write, event, git, git_out, head,
+    s, status,
+};
+use rexlead::commands::session::spawn::WORKER_UNSET_ENV;
+use rexlead::json::{self, Value};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use support::{at, j, set};
+
+fn strs(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn keys(v: &Value) -> Vec<String> {
+    v.as_object()
+        .map(|o| o.keys().map(|k| k.to_lossy()).collect())
+        .unwrap_or_default()
+}
+
+/// A launch argv past its `env` prefix: the removed variables and the two team markers.
+fn agent_part(argv: &[String]) -> Vec<String> {
+    argv[2 * WORKER_UNSET_ENV.len() + 3..].to_vec()
+}
+
+fn worktree(f: &Fixture, role: &str) -> PathBuf {
+    f.root()
+        .join("home")
+        .join(".worktrees")
+        .join("repo")
+        .join(format!("t1-{role}"))
+}
+
+fn up(f: &Fixture, fake: &Rc<FakeRex>) -> fake_rex::Ran {
+    let repo = f.repo_str();
+    f.cli(fake, &["up", "--task", "t1", "--repo", &repo])
+}
+
+fn spawn(
+    f: &Fixture,
+    fake: &Rc<FakeRex>,
+    role: &str,
+    agent: &str,
+    extra: &[&str],
+) -> fake_rex::Ran {
+    let mut argv = vec!["spawn", "--task", "t1", "--role", role, "--agent", agent];
+    argv.extend_from_slice(extra);
+    f.cli(fake, &argv)
+}
+
+fn set_version(f: &Fixture, version: i64) {
+    f.edit_state(|r| set(r, &["schema_version"], Value::int(version)));
+}
+
+// ---- UpTest
+
+#[test]
+fn test_up_binds_the_round_to_the_terminal_it_runs_in() {
+    let f = Fixture::new("up-binds");
+    f.set_env("REX_SESSION", "session:lead-one");
+    up(&f, &FakeRex::new());
+    assert_eq!(s(&f.state(), &["lead_session"]), "session:lead-one");
+}
+
+#[test]
+fn test_up_leaves_the_marker_the_stop_gate_requires_and_only_for_a_safe_session_id() {
+    let f = Fixture::new("up-marker");
+    let home = f.home();
+    f.set_env("REX_SESSION", "session:01a2-lead.one");
+    up(&f, &FakeRex::new());
+    let names = |dir: &Path| {
+        let mut n: Vec<String> = std::fs::read_dir(dir)
+            .expect("leads")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(&home.join("leads")), ["01a2-lead.one"]);
+    assert_eq!(
+        std::fs::read_to_string(home.join("leads").join("01a2-lead.one")).expect("marker"),
+        "schema_version: 1\n"
+    );
+    f.set_env("REX_SESSION", "session:../escape");
+    up(&f, &FakeRex::new());
+    assert_eq!(names(&home.join("leads")), ["01a2-lead.one"]);
+    assert!(!home.join("escape").exists());
+}
+
+#[test]
+fn test_up_outside_a_rex_terminal_leaves_no_marker() {
+    let f = Fixture::new("up-no-marker");
+    up(&f, &FakeRex::new());
+    assert!(!f.home().join("leads").exists());
+}
+
+#[test]
+fn test_up_outside_a_rex_terminal_binds_no_lead() {
+    let f = Fixture::new("up-no-lead");
+    up(&f, &FakeRex::new());
+    assert_eq!(at(&f.state(), &["lead_session"]), &Value::Null);
+}
+
+#[test]
+fn test_a_replaced_lead_rebinds_the_round_when_it_runs_up_in_its_terminal() {
+    let f = Fixture::new("up-rebind");
+    let fake = FakeRex::new();
+    f.set_env("REX_SESSION", "session:lead-one");
+    up(&f, &fake);
+    f.set_env("REX_SESSION", "session:lead-two");
+    let out = up(&f, &fake);
+    assert_eq!(out.out(&["reused"]), &Value::from(true));
+    assert_eq!(s(&f.state(), &["lead_session"]), "session:lead-two");
+}
+
+#[test]
+fn test_a_lead_outside_rex_does_not_unbind_the_round() {
+    let f = Fixture::new("up-keep-lead");
+    let fake = FakeRex::new();
+    f.set_env("REX_SESSION", "session:lead-one");
+    up(&f, &fake);
+    f.unset_env("REX_SESSION");
+    up(&f, &fake);
+    assert_eq!(s(&f.state(), &["lead_session"]), "session:lead-one");
+}
+
+#[test]
+fn test_a_malformed_lead_session_is_corrupt() {
+    let f = Fixture::new("up-bad-lead");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    for value in [Value::str(""), Value::int(5), j(r#"["x"]"#)] {
+        f.edit_state(|r| set(r, &["lead_session"], value.clone()));
+        assert_eq!(
+            f.cli(&fake, &["status", "--task", "t1"]).code(),
+            "state_corrupt",
+            "{value:?}"
+        );
+    }
+    f.edit_state(|r| support::del(r, &["lead_session"]));
+    assert_eq!(
+        f.cli(&fake, &["status", "--task", "t1"]).code(),
+        "state_corrupt"
+    );
+}
+
+#[test]
+fn test_a_version_6_record_is_migrated_with_no_lead_bound() {
+    let f = Fixture::new("up-v6");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    f.edit_state(|r| {
+        set(r, &["schema_version"], Value::int(6));
+        support::del(r, &["retros"]);
+        support::del(r, &["lead_session"]);
+    });
+    assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(12));
+    assert_eq!(at(&f.state(), &["lead_session"]), &Value::Null);
+}
+
+#[test]
+fn test_up_opens_one_session_and_records_the_base() {
+    let f = Fixture::new("up-opens");
+    let ran = up(&f, &FakeRex::new());
+    assert_eq!(
+        (ran.code, s(&ran.out, &["session"]), ran.out(&["reused"])),
+        (0, SESSION, &Value::from(false))
+    );
+    assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
+    let record = f.state();
+    assert_eq!(at(&record, &["schema_version"]), &Value::int(12));
+    assert_eq!(s(&record, &["base"]), s(&ran.out, &["base"]));
+    assert_eq!(s(&record, &["base"]), head(&f.repo));
+}
+
+#[test]
+fn test_up_reuses_a_live_session_and_names_its_workers() {
+    let f = Fixture::new("up-reuses");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let out = up(&f, &fake);
+    assert_eq!(out.out(&["reused"]), &Value::from(true));
+    assert_eq!(strs(out.out(&["workers"])), ["dev"]);
+}
+
+#[test]
+fn test_up_outside_a_git_repo_fails() {
+    let f = Fixture::new("up-not-git");
+    let dir = f.root().join("plain");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let ran = f.cli(
+        &FakeRex::new(),
+        &["up", "--task", "t1", "--repo", &dir.display().to_string()],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "git_failed"));
+}
+
+#[test]
+fn test_git_failure_withholds_stderr() {
+    let f = Fixture::new("up-git-secret");
+    let token = format!("ghp_{}", "0".repeat(36)); // Synthetic token; never a credential.
+    git(&f.repo, &["config", "--local", "core.bare", &token]);
+    let failed = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&f.repo)
+        .output()
+        .expect("git");
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains(&token));
+    let ran = up(&f, &FakeRex::new());
+    assert_eq!(
+        (ran.code, &ran.out, ran.code()),
+        (1, &Value::Null, "git_failed")
+    );
+    assert!(!json::dumps(&ran.err).contains(&token));
+    assert!(ran.message().contains(&format!(
+        "`git rev-parse --git-dir` failed in {}",
+        f.repo.display()
+    )));
+    assert!(
+        ran.message()
+            .contains("check the repository path, permissions and Git configuration, then retry")
+    );
+}
+
+#[test]
+fn test_a_session_list_rex_did_not_answer_is_a_failure_not_an_empty_list() {
+    let f = Fixture::new("up-bad-ls");
+    up(&f, &FakeRex::new());
+    let bad = FakeRex::new();
+    bad.with(|s| s.bad_ls = true);
+    let ran = up(&f, &bad);
+    assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
+    assert_eq!(s(&f.state(), &["session"]), SESSION);
+}
+
+#[test]
+fn up_of_a_task_on_another_repository_is_refused() {
+    let f = Fixture::new("up-mismatch");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let other = f.root().join("other");
+    std::fs::create_dir_all(&other).expect("other");
+    git(&other, &["init", "-q", "-b", "main"]);
+    let ran = f.cli(
+        &fake,
+        &["up", "--task", "t1", "--repo", &other.display().to_string()],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "repo_mismatch"));
+}
+
+#[test]
+fn test_up_reports_what_an_earlier_lead_kept_even_after_a_rex_restart() {
+    // Ported from AttentionTest with the obligation and the stow written into the record.
+    let f = Fixture::new("up-kept");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    f.edit_state(|r| {
+        set(r, &["attention"], j(r#"[{"id": "a1", "kind": "error", "role": "dev", "detail": "d", "opened_at": "2026-11-07T12:00:00+00:00", "resolved_at": null, "resolution": null}]"#));
+        set(r, &["stows"], j(r#"[{"id": "s1", "path": "/n", "sha256": "x", "at": "2026-11-07T12:00:00+00:00"}]"#));
+    });
+    let gone = FakeRex::new();
+    gone.with(|s| s.live.clear());
+    let again = up(&f, &gone);
+    assert_eq!(
+        (
+            again.out(&["reused"]),
+            again.out(&["open_attention"]),
+            again.out(&["stows"])
+        ),
+        (&Value::from(false), &Value::int(1), &Value::int(1))
+    );
+    let same = up(&f, &fake);
+    assert_eq!(
+        (
+            same.out(&["reused"]),
+            same.out(&["open_attention"]),
+            same.out(&["stows"])
+        ),
+        (&Value::from(true), &Value::int(1), &Value::int(1))
+    );
+}
+
+// ---- SpawnTest
+
+#[test]
+fn test_writer_gets_its_own_branch_worktree_and_a_marked_agent() {
+    let f = Fixture::new("sp-writer");
+    let fake = FakeRex::new();
+    let out = f.spawned(&fake, "dev", &[]).out;
+    assert_eq!(
+        (s(&out, &["branch"]), s(&out, &["state"])),
+        ("team/t1-dev", "idle")
+    );
+    assert!(Path::new(s(&out, &["worktree"])).join("lib.py").is_file());
+    let launch = &fake.launched()[0];
+    let mut expected: Vec<String> = vec!["env".into()];
+    for name in WORKER_UNSET_ENV {
+        expected.push("-u".into());
+        expected.push(name.into());
+    }
+    expected.extend(
+        [
+            "REX_TEAM_TASK=t1",
+            "REX_TEAM_ROLE=dev",
+            "claude",
+            "--model",
+            "haiku",
+            "--permission-mode",
+            "bypassPermissions",
+        ]
+        .map(String::from),
+    );
+    assert_eq!(launch.argv, expected);
+    assert_eq!(
+        launch.argv[..5],
+        [
+            "env",
+            "-u",
+            "ANTHROPIC_API_KEY",
+            "-u",
+            "ANTHROPIC_AUTH_TOKEN"
+        ]
+    );
+    assert_eq!(
+        (launch.label.as_str(), launch.cwd.as_str()),
+        ("t1-dev", s(&out, &["worktree"]))
+    );
+    assert_eq!(s(&out, &["tab_label"]), "dev · claude");
+}
+
+#[test]
+fn test_every_agent_starts_allow_all_and_safe_keeps_its_prompts() {
+    let expected: [(&str, &[&str]); 5] = [
+        ("claude", &["--permission-mode", "bypassPermissions"]),
+        ("codex", &["--dangerously-bypass-approvals-and-sandbox"]),
+        ("grok", &["--always-approve"]),
+        (
+            "copilot",
+            &["--allow-all-tools", "--allow-all-paths", "--no-ask-user"],
+        ),
+        ("agy", &["--dangerously-skip-permissions"]),
+    ];
+    for (agent, flags) in expected {
+        for safe in [false, true] {
+            let f = Fixture::new("sp-allow-all");
+            let fake = FakeRex::new();
+            assert_eq!(up(&f, &fake).code, 0);
+            let ran = spawn(&f, &fake, "w", agent, if safe { &["--safe"] } else { &[] });
+            assert_eq!(ran.code, 0, "{:?}", ran.err);
+            let mut launch = vec![agent.to_string()];
+            if !safe {
+                launch.extend(flags.iter().map(|f| f.to_string()));
+            }
+            assert_eq!(strs(ran.out(&["launch"])), launch, "{agent}");
+            let mut env: Vec<String> = Vec::new();
+            if agent == "copilot" && !safe {
+                env.push("COPILOT_ALLOW_ALL=true".into());
+            }
+            env.extend(launch);
+            assert_eq!(agent_part(&fake.launched()[0].argv), env, "{agent}");
+            assert_eq!(
+                at(&f.state(), &["workers", "w", "allow_all"]),
+                &Value::from(!safe),
+                "{agent}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_or_mode() {
+    // Synthetic values; never credentials. The lead's shell exports such keys (issue #186).
+    let keys: Vec<(String, String)> = WORKER_UNSET_ENV
+        .iter()
+        .map(|n| {
+            (
+                n.to_string(),
+                format!("synthetic-{}-0000", n.to_lowercase()),
+            )
+        })
+        .collect();
+    for required in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "XAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_AI_API_KEY",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+    ] {
+        assert!(WORKER_UNSET_ENV.contains(&required), "{required}");
+    }
+    for agent in ["agy", "claude", "codex", "copilot", "grok", "pi"] {
+        for safe in [false, true] {
+            let f = Fixture::new("sp-keys");
+            // A fake agent that prints the environment it was started with, and nothing else.
+            let bin = f.root().join("agents");
+            std::fs::create_dir_all(&bin).expect("bin");
+            let fake_agent = bin.join(agent);
+            std::fs::write(&fake_agent, "#!/bin/sh\nexec /usr/bin/env\n").expect("agent");
+            std::os::unix::fs::PermissionsExt::set_mode(
+                &mut std::fs::metadata(&fake_agent).expect("meta").permissions(),
+                0o755,
+            );
+            std::fs::set_permissions(
+                &fake_agent,
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .expect("chmod");
+            for (name, value) in &keys {
+                f.set_env(name, value);
+            }
+            let fake = FakeRex::new();
+            fake.with(|s| {
+                s.footers
+                    .insert(FIRST_BLOCK.into(), "Flint (rec) │ t1-dev".into());
+            });
+            assert_eq!(up(&f, &fake).code, 0);
+            let mut extra: Vec<&str> = Vec::new();
+            if agent == "pi" {
+                extra.extend(["--model", "rec/flint"]);
+            }
+            if safe {
+                extra.push("--safe");
+            }
+            let ran = spawn(&f, &fake, "w", agent, &extra);
+            assert_eq!(ran.code, 0, "{agent}: {:?}", ran.err);
+            let argv = fake.launched()[0].argv.clone();
+            let mut prefix = vec!["env".to_string()];
+            for name in WORKER_UNSET_ENV {
+                prefix.push("-u".into());
+                prefix.push(name.into());
+            }
+            assert_eq!(argv.get(..prefix.len()), Some(&prefix[..]), "{agent}");
+            let started = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .envs(keys.iter().map(|(k, v)| (k, v)))
+                .output()
+                .expect("run the launch argv");
+            assert!(started.status.success(), "{agent}");
+            let printed = String::from_utf8_lossy(&started.stdout).into_owned();
+            let names: Vec<&str> = printed
+                .lines()
+                .map(|l| l.split('=').next().unwrap_or_default())
+                .collect();
+            for (name, _) in &keys {
+                assert!(
+                    !names.contains(&name.as_str()),
+                    "{agent} safe={safe}: {name} reached the worker"
+                );
+            }
+            assert!(printed.lines().any(|l| l == "REX_TEAM_ROLE=w"), "{agent}");
+            let shown = format!(
+                "{argv:?} {} {} {}",
+                json::dumps(&ran.out),
+                json::dumps(&ran.err),
+                json::dumps(&f.state())
+            );
+            for (_, value) in &keys {
+                assert!(
+                    !shown.contains(value.as_str()),
+                    "{agent}: a key value leaked"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_a_version_8_record_migrates_its_workers_to_prompted() {
+    let f = Fixture::new("sp-v8");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    f.edit_state(|r| {
+        set(r, &["schema_version"], Value::int(8));
+        support::del(r, &["workers", "dev", "allow_all"]);
+    });
+    assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(12));
+    assert_eq!(
+        at(&f.state(), &["workers", "dev", "allow_all"]),
+        &Value::from(false)
+    );
+}
+
+#[test]
+fn test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9() {
+    let cases = [
+        (8, Value::from(true), false),
+        (9, Value::str("false"), false),
+        (9, Value::int(0), false),
+        (9, Value::Null, false),
+        (9, Value::from(false), true),
+        (9, Value::from(true), true),
+    ];
+    for (version, value, ok) in cases {
+        let f = Fixture::new("sp-allow-v9");
+        let fake = FakeRex::new();
+        f.spawned(&fake, "dev", &[]);
+        f.edit_state(|r| {
+            set(r, &["schema_version"], Value::int(version));
+            set(r, &["workers", "dev", "allow_all"], value.clone());
+        });
+        let ran = f.cli(&fake, &["status", "--task", "t1"]);
+        if ok {
+            assert_eq!(ran.code, 0, "{version} {value:?}");
+        } else {
+            assert_eq!(
+                (ran.code, ran.code()),
+                (1, "state_corrupt"),
+                "{version} {value:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_a_malformed_allow_all_never_reaches_the_launch_flags() {
+    let f = Fixture::new("sp-bad-allow");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    f.edit_state(|r| set(r, &["workers", "dev", "allow_all"], Value::str("false")));
+    let ran = spawn(&f, &fake, "dev", "claude", &["--model", "haiku"]);
+    assert_eq!((ran.code, ran.code()), (1, "state_corrupt"));
+}
+
+#[test]
+fn test_safe_cannot_reconnect_to_an_allow_all_worker() {
+    let f = Fixture::new("sp-safe-reconnect");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    spawn(&f, &fake, "w", "grok", &[]);
+    let ran = spawn(&f, &fake, "w", "grok", &["--safe"]);
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+    let ran = spawn(&f, &fake, "w", "grok", &[]);
+    assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
+    assert_eq!(strs(ran.out(&["launch"])), ["grok", "--always-approve"]);
+}
+
+fn pi_spawn(f: &Fixture, fake: &Rc<FakeRex>, model: &str, extra: &[&str]) -> fake_rex::Ran {
+    assert_eq!(up(f, fake).code, 0);
+    let mut argv = vec!["--model", model];
+    argv.extend_from_slice(extra);
+    spawn(f, fake, "dev", "pi", &argv)
+}
+
+fn footer(fake: &Rc<FakeRex>, text: &str) {
+    fake.with(|s| {
+        s.footers.insert(FIRST_BLOCK.into(), text.into());
+    });
+}
+
+fn no_model_wait(f: &Fixture) {
+    f.shorten(|t| t.model_confirm_sec = 0.0);
+}
+
+#[test]
+fn test_pi_launches_with_its_model_thinking_level_and_trust_flag() {
+    let f = Fixture::new("sp-pi");
+    let fake = FakeRex::new();
+    footer(&fake, "Flint (rec) │ t1-dev │ 0%/65k");
+    let ran = pi_spawn(&f, &fake, "rec/flint", &["--effort", "high"]);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        strs(ran.out(&["launch"])),
+        [
+            "pi",
+            "--model",
+            "rec/flint",
+            "--thinking",
+            "high",
+            "--approve"
+        ]
+    );
+    assert_eq!(
+        agent_part(&fake.launched()[0].argv),
+        strs(ran.out(&["launch"]))
+    );
+}
+
+#[test]
+fn test_pi_safe_drops_the_trust_flag() {
+    let f = Fixture::new("sp-pi-safe");
+    let fake = FakeRex::new();
+    footer(&fake, "Flint (rec) │ t1-dev");
+    let ran = pi_spawn(&f, &fake, "rec/flint", &["--safe"]);
+    assert_eq!(strs(ran.out(&["launch"])), ["pi", "--model", "rec/flint"]);
+}
+
+#[test]
+fn test_pi_refuses_a_footer_that_shows_another_model_or_none() {
+    for shown in [Some("Qwen3.8-27B-oQ4e-mtp │ t1-dev │ 0%/65k"), None] {
+        let f = Fixture::new("sp-pi-footer");
+        let fake = FakeRex::new();
+        if let Some(shown) = shown {
+            footer(&fake, shown);
+        }
+        no_model_wait(&f);
+        let ran = pi_spawn(&f, &fake, "rec/flint", &[]);
+        assert_eq!((ran.code, ran.code()), (1, "model_mismatch"), "{shown:?}");
+        assert!(keys(at(&f.state(), &["workers"])).is_empty(), "{shown:?}");
+    }
+}
+
+#[test]
+fn test_pi_accepts_a_display_name_an_ollama_tag_and_a_thinking_suffix() {
+    for (model, shown) in [
+        (
+            "anthropic/claude-haiku-4-5",
+            "Claude Haiku 4.5 (latest) │ t1-dev",
+        ),
+        (
+            "ollama/qwen3.8:27b-mlx-ctx64k",
+            "qwen3.8:27b-mlx-ctx64k │ t1-dev",
+        ),
+        ("rec/flint:high", "Flint (rec) │ t1-dev"),
+    ] {
+        let f = Fixture::new("sp-pi-names");
+        let fake = FakeRex::new();
+        footer(&fake, shown);
+        let ran = pi_spawn(&f, &fake, model, &[]);
+        assert_eq!(ran.code, 0, "{model}: {:?}", ran.err);
+    }
+}
+
+#[test]
+fn test_pi_refuses_a_footer_that_names_the_model_only_outside_its_model_field() {
+    for (model, shown) in [
+        ("rec/dev", "Other Model │ t1-dev │ 0%/65k"),
+        ("ollama/llama3", "llama3.1 │ t1-dev"),
+        ("ollama/qwen3", "Qwen3.8-27B-oQ4e-mtp │ t1-dev"),
+        ("openai/gpt-5", "gpt-5-mini │ t1-dev"),
+        ("ollama/qwen3", "Qwen3 Coder 30B │ t1-dev"),
+        ("rec/flint", "Flint Mini (rec) │ t1-dev"),
+    ] {
+        let f = Fixture::new("sp-pi-outside");
+        let fake = FakeRex::new();
+        footer(&fake, shown);
+        no_model_wait(&f);
+        let ran = pi_spawn(&f, &fake, model, &[]);
+        assert_eq!(
+            (ran.code, ran.code()),
+            (1, "model_mismatch"),
+            "{model} {shown}"
+        );
+    }
+}
+
+#[test]
+fn test_a_pi_spawn_that_fails_the_model_check_leaves_no_worker_tab_or_worktree() {
+    let f = Fixture::new("sp-pi-undo");
+    let fake = FakeRex::new();
+    no_model_wait(&f);
+    let ran = pi_spawn(&f, &fake, "rec/flint", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "model_mismatch"));
+    assert!(keys(at(&f.state(), &["workers"])).is_empty());
+    assert_eq!(fake.closed(), [FIRST_BLOCK]);
+    assert!(!worktree(&f, "dev").exists());
+    assert_eq!(git_out(&f.repo, &["branch", "--list", "team/t1-dev"]), "");
+    let brief = f.home().join("brief.md");
+    std::fs::write(&brief, "do it").expect("brief");
+    let brief = brief.display().to_string();
+    assert_eq!(
+        f.cli(
+            &fake,
+            &["assign", "--task", "t1", "--role", "dev", "--brief", &brief]
+        )
+        .code,
+        1
+    );
+    fake.with(|s| {
+        s.footers.insert(
+            "block:01a1b969-0000-7000-8000-000000000002".into(),
+            "Flint (rec) │ t1-dev".into(),
+        );
+    });
+    let ran = spawn(&f, &fake, "dev", "pi", &["--model", "rec/flint"]);
+    assert_eq!(
+        (ran.code, ran.out(&["reused"])),
+        (0, &Value::from(false)),
+        "{:?}",
+        ran.err
+    );
+}
+
+#[test]
+fn test_the_first_assign_to_a_pi_worker_confirms_its_model() {
+    for broken in ["footer", "capture"] {
+        let f = Fixture::new("sp-pi-assign");
+        let fake = FakeRex::new();
+        footer(&fake, "Flint (rec) │ t1-dev");
+        assert_eq!(pi_spawn(&f, &fake, "rec/flint", &[]).code, 0);
+        let brief = f.home().join("brief.md");
+        std::fs::write(&brief, "do it").expect("brief");
+        let brief = brief.display().to_string();
+        if broken == "footer" {
+            footer(&fake, "Qwen3.8 │ t1-dev");
+        } else {
+            fake.with(|s| s.fail_capture = true);
+        }
+        no_model_wait(&f);
+        let ran = f.cli(
+            &fake,
+            &["assign", "--task", "t1", "--role", "dev", "--brief", &brief],
+        );
+        assert_eq!((ran.code, ran.code()), (1, "model_mismatch"), "{broken}");
+        assert_eq!(
+            at(&f.state(), &["workers", "dev", "dispatches"]),
+            &j("[]"),
+            "{broken}"
+        );
+        assert!(
+            ran.message().contains("team down --task t1 --role dev"),
+            "{broken}"
+        );
+        fake.with(|s| s.fail_capture = false);
+        footer(&fake, "Flint (rec) │ t1-dev");
+        assert_eq!(
+            f.cli(
+                &fake,
+                &["assign", "--task", "t1", "--role", "dev", "--brief", &brief]
+            )
+            .code,
+            0
+        );
+    }
+}
+
+#[test]
+fn test_a_capture_failure_during_the_spawn_check_removes_the_worker() {
+    let f = Fixture::new("sp-pi-capture");
+    let fake = FakeRex::new();
+    // The tab is gone: closing it fails too, and the record and worktree still go.
+    fake.with(|s| {
+        s.fail_capture = true;
+        s.fail_close = true;
+    });
+    no_model_wait(&f);
+    let ran = pi_spawn(&f, &fake, "rec/flint", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "model_mismatch"));
+    assert!(keys(at(&f.state(), &["workers"])).is_empty());
+    assert!(ran.message().contains("cleanup also failed"));
+    assert!(!worktree(&f, "dev").exists());
+}
+
+#[test]
+fn test_a_failed_pi_check_never_removes_a_worker_that_replaced_it() {
+    let f = Rc::new(Fixture::new("sp-pi-replaced"));
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake).code, 0);
+    let path = f.scratch.record_path("t1");
+    // A `down` and a new spawn seat another block on the role while the model check reads the pane.
+    fake.on_capture(move |_| {
+        let mut record = support::j(&std::fs::read_to_string(&path).expect("record"));
+        set(
+            &mut record,
+            &["workers", "dev"],
+            j(r#"{"agent": "pi", "model": "rec/flint", "effort": null, "allow_all": true, "window": "window:x", "block": "block:other",
+                  "worktree": "/w", "branch": "team/t1-dev", "commit": "c", "dispatches": [], "check": null}"#),
+        );
+        std::fs::write(&path, json::dumps(&record)).expect("write");
+    });
+    no_model_wait(&f);
+    let ran = spawn(&f, &fake, "dev", "pi", &["--model", "rec/flint"]);
+    assert_eq!((ran.code, ran.code()), (1, "model_mismatch"));
+    assert_eq!(s(&f.state(), &["workers", "dev", "block"]), "block:other");
+    assert!(worktree(&f, "dev").exists());
+}
+
+#[test]
+fn test_a_malformed_pi_record_is_state_corrupt() {
+    let cases = [
+        ("model", Value::Null),
+        ("model", Value::str("flint")),
+        ("model", Value::str("rec/")),
+        ("model", Value::str("/flint")),
+        ("model", Value::str("rec/a b")),
+        ("branch", Value::Null),
+    ];
+    for (field, value) in cases {
+        let f = Fixture::new("sp-pi-corrupt");
+        let fake = FakeRex::new();
+        footer(&fake, "Flint (rec) │ t1-dev");
+        assert_eq!(pi_spawn(&f, &fake, "rec/flint", &[]).code, 0);
+        f.edit_state(|r| set(r, &["workers", "dev", field], value.clone()));
+        let ran = f.cli(&fake, &["status", "--task", "t1"]);
+        assert_eq!(
+            (ran.code, ran.code()),
+            (1, "state_corrupt"),
+            "{field} {value:?}"
+        );
+    }
+}
+
+#[test]
+fn test_pi_refuses_a_malformed_model() {
+    for model in ["flint", "/", "rec/", "/flint", "rec flint/x", ""] {
+        let f = Fixture::new("sp-pi-model");
+        let fake = FakeRex::new();
+        let ran = pi_spawn(&f, &fake, model, &[]);
+        assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{model}");
+        assert!(fake.launched().is_empty());
+    }
+}
+
+fn refused_below(agent: &str, below: i64) {
+    for (version, ok) in [(below - 1, false), (below, true)] {
+        let f = Fixture::new("sp-agent-since");
+        let fake = FakeRex::new();
+        footer(&fake, "Flint (rec) │ t1-dev");
+        assert_eq!(up(&f, &fake).code, 0);
+        let extra: &[&str] = if agent == "pi" {
+            &["--model", "rec/flint"]
+        } else {
+            &[]
+        };
+        assert_eq!(spawn(&f, &fake, "dev", agent, extra).code, 0);
+        set_version(&f, version);
+        let ran = f.cli(&fake, &["status", "--task", "t1"]);
+        if ok {
+            assert_eq!(ran.code, 0, "{agent} {version}: {:?}", ran.err);
+        } else {
+            assert_eq!(
+                (ran.code, ran.code()),
+                (1, "state_corrupt"),
+                "{agent} {version}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_a_pi_worker_is_refused_below_version_10_and_accepted_at_it() {
+    refused_below("pi", 10);
+}
+
+#[test]
+fn test_a_copilot_worker_is_refused_below_version_11_and_accepted_at_it() {
+    refused_below("copilot", 11);
+}
+
+#[test]
+fn test_an_agy_worker_is_refused_below_version_12_and_accepted_at_it() {
+    refused_below("agy", 12);
+}
+
+#[test]
+fn test_copilot_launches_with_model_reasoning_effort_and_allow_all() {
+    let f = Fixture::new("sp-copilot");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let ran = spawn(
+        &f,
+        &fake,
+        "dev",
+        "copilot",
+        &["--model", "gpt-5", "--effort", "high"],
+    );
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        strs(ran.out(&["launch"])),
+        [
+            "copilot",
+            "--model",
+            "gpt-5",
+            "--reasoning-effort",
+            "high",
+            "--allow-all-tools",
+            "--allow-all-paths",
+            "--no-ask-user"
+        ]
+    );
+    let ran = spawn(&f, &fake, "other", "copilot", &[]);
+    assert_eq!(
+        (ran.code, strs(ran.out(&["launch"]))[0].as_str()),
+        (0, "copilot")
+    );
+    assert_eq!(
+        agent_part(&fake.launched()[0].argv)[..2],
+        ["COPILOT_ALLOW_ALL=true", "copilot"]
+    );
+}
+
+fn reviewer_of_another_kind(agent: &str, lists: &str) {
+    let f = Fixture::new("sp-review-kind");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let tip = head(&f.repo);
+    let ran = spawn(&f, &fake, "review", agent, &["--ref", &tip, "--read-only"]);
+    assert_eq!(
+        (ran.code, ran.out(&["branch"])),
+        (0, &Value::Null),
+        "{:?}",
+        ran.err
+    );
+    assert_eq!(spawn(&f, &fake, "dev2", agent, &[]).code, 0);
+    let ran = spawn(&f, &fake, "review2", agent, &["--ref", &tip, "--read-only"]);
+    assert_eq!((ran.code, ran.code()), (1, "not_independent"));
+    assert!(ran.message().contains(lists), "{}", ran.message());
+}
+
+#[test]
+fn test_copilot_can_review_a_developer_of_another_kind_and_not_its_own() {
+    reviewer_of_another_kind("copilot", "codex, grok");
+}
+
+#[test]
+fn test_agy_can_review_a_developer_of_another_kind_and_not_its_own() {
+    reviewer_of_another_kind("agy", "codex");
+}
+
+#[test]
+fn test_agy_launches_with_model_effort_and_allow_all() {
+    let f = Fixture::new("sp-agy");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let ran = spawn(
+        &f,
+        &fake,
+        "dev",
+        "agy",
+        &["--model", "gemini-3-pro", "--effort", "xhigh"],
+    );
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        strs(ran.out(&["launch"])),
+        [
+            "agy",
+            "--model",
+            "gemini-3-pro",
+            "--effort",
+            "xhigh",
+            "--dangerously-skip-permissions"
+        ]
+    );
+    assert_eq!(
+        agent_part(&fake.launched()[0].argv),
+        strs(ran.out(&["launch"]))
+    );
+    let ran = spawn(&f, &fake, "judge", "agy", &["--effort", "medium"]);
+    assert_eq!((ran.code, ran.code()), (2, "usage_error"));
+}
+
+#[test]
+fn test_an_agy_judge_at_high_effort_is_accepted() {
+    let f = Fixture::new("sp-agy-judge");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let tip = head(&f.repo);
+    let ran = spawn(
+        &f,
+        &fake,
+        "judge",
+        "agy",
+        &["--effort", "high", "--ref", &tip, "--read-only"],
+    );
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(strs(ran.out(&["launch"]))[..3], ["agy", "--effort", "high"]);
+}
+
+fn copilot_assigned(f: &Fixture, fake: &Rc<FakeRex>, react_on: usize) -> fake_rex::Ran {
+    assert_eq!(up(f, fake).code, 0);
+    assert_eq!(spawn(f, fake, "dev", "copilot", &[]).code, 0);
+    if react_on > 0 {
+        fake.on_keys(FIRST_BLOCK, move |fake, presses| {
+            if presses == react_on {
+                fake.set_status(FIRST_BLOCK, status("working", AFTER));
+            }
+        });
+    }
+    let brief = f.home().join("brief.md");
+    std::fs::write(&brief, "do it").expect("brief");
+    f.shorten(|t| t.submit_confirm_sec = 0.0);
+    f.cli(
+        fake,
+        &[
+            "assign",
+            "--task",
+            "t1",
+            "--role",
+            "dev",
+            "--brief",
+            &brief.display().to_string(),
+        ],
+    )
+}
+
+fn enters(fake: &Rc<FakeRex>, block: &str) -> usize {
+    fake.writes()
+        .iter()
+        .filter(|w| matches!(w, Write::Keys(b, _) if b == block))
+        .count()
+}
+
+fn dispatch_count(f: &Fixture, role: &str) -> usize {
+    at(&f.state(), &["workers", role, "dispatches"])
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
+#[test]
+fn test_copilot_assign_presses_enter_again_until_the_worker_reacts() {
+    let f = Fixture::new("sp-copilot-enter");
+    let fake = FakeRex::new();
+    let ran = copilot_assigned(&f, &fake, 3);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(enters(&fake, FIRST_BLOCK), 3);
+    assert_eq!(dispatch_count(&f, "dev"), 1);
+}
+
+#[test]
+fn test_copilot_assign_that_never_reacts_is_delivery_unconfirmed() {
+    let f = Fixture::new("sp-copilot-never");
+    let fake = FakeRex::new();
+    let ran = copilot_assigned(&f, &fake, 0);
+    assert_eq!((ran.code, ran.code()), (1, "delivery_unconfirmed"));
+    assert_eq!(enters(&fake, FIRST_BLOCK), 4);
+    assert_eq!(dispatch_count(&f, "dev"), 1);
+}
+
+#[test]
+fn test_copilot_assign_whose_status_cannot_be_read_is_delivery_unconfirmed() {
+    let f = Fixture::new("sp-copilot-unread");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    assert_eq!(spawn(&f, &fake, "dev", "copilot", &[]).code, 0);
+    fake.with(|s| s.fail_events = true); // `rex events` cannot start once the brief is pasted
+    let brief = f.home().join("brief.md");
+    std::fs::write(&brief, "do it").expect("brief");
+    let ran = f.cli(
+        &fake,
+        &[
+            "assign",
+            "--task",
+            "t1",
+            "--role",
+            "dev",
+            "--brief",
+            &brief.display().to_string(),
+        ],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "delivery_unconfirmed"));
+    let kinds: Vec<String> = at(&f.state(), &["attention"])
+        .as_array()
+        .map(|a| a.iter().map(|e| s(e, &["kind"]).to_string()).collect())
+        .unwrap_or_default();
+    assert_eq!(kinds, ["delivery_unconfirmed"]);
+    assert_eq!(dispatch_count(&f, "dev"), 1);
+}
+
+#[test]
+fn test_pi_needs_a_model_and_seats_a_developer_only() {
+    let f = Fixture::new("sp-pi-dev-only");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let ran = spawn(&f, &fake, "dev", "pi", &[]);
+    assert_eq!((ran.code, ran.code()), (2, "usage_error"));
+    let ran = spawn(
+        &f,
+        &fake,
+        "review",
+        "pi",
+        &["--model", "rec/flint", "--read-only"],
+    );
+    assert_eq!((ran.code, ran.code()), (2, "usage_error"));
+    assert!(fake.launched().is_empty());
+}
+
+#[test]
+fn test_reader_gets_a_detached_checkout_at_the_candidate() {
+    let f = Fixture::new("sp-reader");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let candidate = head(&f.repo);
+    let ran = spawn(
+        &f,
+        &fake,
+        "review",
+        "codex",
+        &["--ref", &candidate, "--read-only"],
+    );
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        (ran.out(&["branch"]), s(&ran.out, &["commit"])),
+        (&Value::Null, candidate.as_str())
+    );
+    assert_eq!(
+        agent_part(&fake.launched()[1].argv),
+        ["codex", "--dangerously-bypass-approvals-and-sandbox"]
+    );
+}
+
+#[test]
+fn test_agent_that_never_reports_ready_is_not_ready() {
+    let f = Fixture::new("sp-not-ready");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    fake.on_launch(|fake, block| fake.with(|s| s.statuses.retain(|(b, _)| b != block)));
+    let ran = spawn(&f, &fake, "dev", "claude", &["--timeout", "0"]);
+    assert_eq!((ran.code, ran.code()), (1, "not_ready"));
+    assert!(ran.message().contains("startup dialog"));
+    assert!(ran.message().contains("team status --task t1"));
+}
+
+#[test]
+fn test_an_agent_that_errors_at_startup_is_named_not_left_to_time_out() {
+    let f = Fixture::new("sp-agent-error");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    fake.on_launch(|fake, block| fake.set_status(block, status("error", AFTER)));
+    let ran = spawn(&f, &fake, "dev", "claude", &["--timeout", "5"]);
+    assert_eq!((ran.code, ran.code()), (1, "agent_failed"));
+    assert!(ran.message().contains("team down --task t1 --role dev"));
+}
+
+#[test]
+fn test_the_reviewer_must_be_another_agent_kind_than_the_developer() {
+    let f = Fixture::new("sp-review-indep");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let ran = spawn(&f, &fake, "review", "claude", &["--read-only"]);
+    assert_eq!((ran.code, ran.code()), (1, "not_independent"));
+    assert!(!keys(at(&f.state(), &["workers"])).contains(&"review".to_string()));
+    let ran = spawn(&f, &fake, "review", "grok", &["--read-only"]);
+    assert_eq!((ran.code, ran.out(&["branch"])), (0, &Value::Null));
+}
+
+#[test]
+fn test_repeating_a_spawn_reconnects_to_the_live_worker() {
+    let f = Fixture::new("sp-reconnect");
+    let fake = FakeRex::new();
+    let first = f.spawned(&fake, "dev", &[]).out;
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!(
+        (
+            ran.code,
+            s(&ran.out, &["block"]),
+            ran.out(&["reused"]),
+            fake.launched().len()
+        ),
+        (0, s(&first, &["block"]), &Value::from(true), 1)
+    );
+}
+
+fn kept_after_down(f: &Fixture, fake: &Rc<FakeRex>) -> Value {
+    let first = f.spawned(fake, "dev", &[]).out;
+    f.cli(fake, &["down", "--task", "t1", "--role", "dev"]);
+    first
+}
+
+fn commit_file(dir: &Path, name: &str, text: &str, message: &str) {
+    std::fs::write(dir.join(name), text).expect("write");
+    git(dir, &["add", name]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            message,
+        ],
+    );
+}
+
+#[test]
+fn test_spawn_ref_fast_forwards_a_clean_kept_worktree_and_reports_where_it_is() {
+    let f = Fixture::new("sp-ff");
+    let fake = FakeRex::new();
+    let first = kept_after_down(&f, &fake);
+    commit_file(&f.repo, "next.txt", "next\n", "next");
+    let tip = head(&f.repo);
+    assert_ne!(tip, s(&first, &["commit"]));
+    let ran = spawn(&f, &fake, "dev", "claude", &["--ref", &tip]);
+    assert_eq!((ran.code, s(&ran.out, &["commit"])), (0, tip.as_str()));
+    assert_eq!(head(Path::new(s(&ran.out, &["worktree"]))), tip);
+}
+
+#[test]
+fn test_spawn_ref_never_moves_a_kept_worktree_that_has_its_own_work() {
+    let f = Fixture::new("sp-kept-own");
+    let fake = FakeRex::new();
+    let first = kept_after_down(&f, &fake);
+    let dir = PathBuf::from(s(&first, &["worktree"]));
+    commit_file(&dir, "mine.txt", "mine\n", "mine");
+    let mine = head(&dir);
+    let ran = spawn(
+        &f,
+        &fake,
+        "dev",
+        "claude",
+        &["--ref", s(&first, &["commit"])],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "worktree_conflict"));
+    assert_eq!(head(&dir), mine);
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, s(&ran.out, &["commit"])), (0, mine.as_str()));
+}
+
+#[test]
+fn test_spawn_ref_covers_a_kept_branch_whose_worktree_was_removed() {
+    let f = Fixture::new("sp-kept-removed");
+    let fake = FakeRex::new();
+    let first = kept_after_down(&f, &fake);
+    let dir = PathBuf::from(s(&first, &["worktree"]));
+    commit_file(&dir, "mine.txt", "mine\n", "mine");
+    let mine = head(&dir);
+    git(&f.repo, &["worktree", "remove", &dir.display().to_string()]);
+    let ran = spawn(
+        &f,
+        &fake,
+        "dev",
+        "claude",
+        &["--ref", s(&first, &["commit"])],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "worktree_conflict"));
+    assert!(
+        !dir.exists(),
+        "the refused spawn removed the worktree it re-added"
+    );
+    assert_eq!(git_out(&f.repo, &["rev-parse", "team/t1-dev"]), mine);
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, s(&ran.out, &["commit"])), (0, mine.as_str()));
+}
+
+#[test]
+fn test_an_ancestry_check_that_fails_is_a_git_failure_not_a_conflict() {
+    // Python mocks `subprocess.run` to make `merge-base` exit 128; here a real
+    // `--ref` naming a blob makes it fail the same way, with git's stderr withheld.
+    let f = Fixture::new("sp-ancestry");
+    let fake = FakeRex::new();
+    let first = kept_after_down(&f, &fake);
+    let dir = PathBuf::from(s(&first, &["worktree"]));
+    commit_file(&dir, "mine.txt", "mine\n", "mine");
+    let blob = git_out(&f.repo, &["rev-parse", "HEAD:lib.py"]);
+    let ran = spawn(&f, &fake, "dev", "claude", &["--ref", &blob]);
+    assert_eq!((ran.code, ran.code()), (1, "git_failed"), "{:?}", ran.err);
+    assert!(
+        ran.message()
+            .contains("`git merge-base --is-ancestor` failed in")
+    );
+    assert!(!ran.message().contains("fatal"));
+}
+
+#[test]
+fn test_role_held_by_another_agent_is_refused() {
+    let f = Fixture::new("sp-role-taken");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let ran = spawn(&f, &fake, "dev", "codex", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "role_taken"));
+}
+
+#[test]
+fn test_failed_launch_leaves_no_worktree_or_branch_and_can_be_retried() {
+    let f = Fixture::new("sp-failed-launch");
+    let fake = FakeRex::new();
+    fake.with(|s| s.fail_run = true);
+    up(&f, &fake);
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
+    assert_eq!(git_out(&f.repo, &["branch", "--list", "team/t1-dev"]), "");
+    assert!(!worktree(&f, "dev").exists());
+    fake.with(|s| s.fail_run = false);
+    assert_eq!(spawn(&f, &fake, "dev", "claude", &[]).code, 0);
+}
+
+#[test]
+fn test_after_a_rex_restart_the_task_resumes_on_its_worktree() {
+    let f = Fixture::new("sp-restart");
+    let fake = FakeRex::new();
+    let first = f.spawned(&fake, "dev", &[]).out;
+    std::fs::write(
+        Path::new(s(&first, &["worktree"])).join("work.txt"),
+        "in progress\n",
+    )
+    .expect("work");
+    fake.with(|s| {
+        s.live.clear();
+        s.statuses.clear();
+        s.new_session_id = "session:01a1b9ff-0000-7000-8000-000000000002".into();
+    });
+    let ran = up(&f, &fake);
+    assert_eq!(
+        (
+            ran.code,
+            ran.out(&["reused"]),
+            strs(ran.out(&["workers"])),
+            s(&ran.out, &["base"])
+        ),
+        (
+            0,
+            &Value::from(false),
+            vec!["dev".to_string()],
+            s(&f.state(), &["base"])
+        )
+    );
+    assert_eq!(spawn(&f, &fake, "dev", "claude", &[]).code(), "role_taken");
+    assert_eq!(
+        f.cli(&fake, &["down", "--task", "t1", "--role", "dev"])
+            .code,
+        0
+    );
+    assert!(fake.closed().is_empty());
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(s(&ran.out, &["worktree"]), s(&first, &["worktree"]));
+    assert_eq!(
+        std::fs::read_to_string(Path::new(s(&ran.out, &["worktree"])).join("work.txt"))
+            .expect("kept"),
+        "in progress\n"
+    );
+}
+
+#[test]
+fn test_a_failed_launch_keeps_a_branch_it_did_not_create() {
+    let f = Fixture::new("sp-keep-branch");
+    git(&f.repo, &["branch", "team/t1-dev"]);
+    let fake = FakeRex::new();
+    fake.with(|s| s.fail_run = true);
+    up(&f, &fake);
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
+    assert!(!ran.message().contains("launch failed"));
+    assert!(ran.message().contains("`rex run` exited 1"));
+    assert!(git_out(&f.repo, &["branch", "--list", "team/t1-dev"]).contains("team/t1-dev"));
+}
+
+#[test]
+fn test_a_foreign_directory_at_the_worktree_path_is_refused() {
+    let f = Fixture::new("sp-foreign");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    std::fs::create_dir_all(worktree(&f, "dev")).expect("foreign");
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "worktree_conflict"));
+}
+
+#[test]
+fn a_dangling_symlink_at_the_worktree_path_is_refused_never_followed() {
+    let f = Fixture::new("sp-symlink");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let path = worktree(&f, "dev");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("parent");
+    std::os::unix::fs::symlink(f.root().join("elsewhere"), &path).expect("symlink");
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "worktree_conflict"));
+    assert!(!f.root().join("elsewhere").exists());
+}
+
+#[test]
+fn test_unknown_agent_and_bad_role_are_usage_errors() {
+    let f = Fixture::new("sp-usage");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    assert_eq!(spawn(&f, &fake, "dev", "vim", &[]).code, 2);
+    assert_eq!(spawn(&f, &fake, "Dev", "claude", &[]).code, 2);
+}
+
+// ---- The judge's tier (DiagnoseTest) and the advisers (AdvisoryRoleTest)
+
+fn with_dev(name: &str) -> (Fixture, Rc<FakeRex>, String) {
+    let f = Fixture::new(name);
+    let fake = FakeRex::new();
+    let tip = s(&f.spawned(&fake, "dev", &[]).out, &["commit"]).to_string();
+    (f, fake, tip)
+}
+
+#[test]
+fn test_a_judge_below_the_effort_floor_or_without_an_effort_is_refused_before_anything_starts() {
+    let (f, fake, tip) = with_dev("judge-floor");
+    for (agent, effort) in [
+        ("codex", None),
+        ("codex", Some("medium")),
+        ("codex", Some("minimal")),
+        ("claude", Some("low")),
+        ("claude", Some("turbo")),
+        ("grok", Some("medium")),
+    ] {
+        let mut extra = vec!["--ref", tip.as_str(), "--read-only"];
+        if let Some(effort) = effort {
+            extra.extend(["--effort", effort]);
+        }
+        let ran = spawn(&f, &fake, "judge", agent, &extra);
+        assert_eq!(
+            (ran.code, ran.code()),
+            (2, "usage_error"),
+            "{agent} {effort:?}"
+        );
+    }
+    assert!(
+        !keys(at(&f.state(), &["workers"]))
+            .iter()
+            .any(|w| w.starts_with("judge"))
+    );
+}
+
+#[test]
+fn test_a_judge_at_or_above_the_floor_starts_and_the_launch_argv_proves_the_pair() {
+    for effort in ["high", "xhigh"] {
+        let (f, fake, tip) = with_dev("judge-at-floor");
+        let ran = spawn(
+            &f,
+            &fake,
+            "judge",
+            "codex",
+            &[
+                "--model",
+                "gpt-x",
+                "--effort",
+                effort,
+                "--ref",
+                &tip,
+                "--read-only",
+            ],
+        );
+        let flag = format!("model_reasoning_effort={effort}");
+        assert_eq!(
+            strs(ran.out(&["launch"])),
+            [
+                "codex",
+                "-m",
+                "gpt-x",
+                "-c",
+                flag.as_str(),
+                "--dangerously-bypass-approvals-and-sandbox"
+            ]
+        );
+    }
+}
+
+#[test]
+fn test_a_reconnecting_spawn_returns_the_launch_argv_and_refuses_another_tier() {
+    let (f, fake, tip) = with_dev("judge-reconnect");
+    let argv = [
+        "--model",
+        "gpt-x",
+        "--effort",
+        "high",
+        "--ref",
+        &tip,
+        "--read-only",
+    ];
+    let first = spawn(&f, &fake, "judge", "codex", &argv).out;
+    let again = spawn(&f, &fake, "judge", "codex", &argv).out;
+    assert_eq!(
+        (
+            at(&again, &["reused"]),
+            at(&again, &["launch"]),
+            at(&again, &["block"])
+        ),
+        (
+            &Value::from(true),
+            at(&first, &["launch"]),
+            at(&first, &["block"])
+        )
+    );
+    let ran = spawn(
+        &f,
+        &fake,
+        "judge",
+        "codex",
+        &[
+            "--model",
+            "gpt-x",
+            "--effort",
+            "xhigh",
+            "--ref",
+            &tip,
+            "--read-only",
+        ],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+}
+
+#[test]
+fn test_a_held_judge_started_below_the_floor_is_not_reconnected_to() {
+    let (f, fake, tip) = with_dev("judge-held-low");
+    spawn(
+        &f,
+        &fake,
+        "judge",
+        "codex",
+        &["--effort", "high", "--ref", &tip, "--read-only"],
+    );
+    f.edit_state(|r| set(r, &["workers", "judge", "effort"], Value::str("low")));
+    let ran = spawn(
+        &f,
+        &fake,
+        "judge",
+        "codex",
+        &["--effort", "high", "--ref", &tip, "--read-only"],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+}
+
+#[test]
+fn test_the_effort_floor_binds_every_judge_role_and_no_other_role() {
+    let (f, fake, tip) = with_dev("judge-roles");
+    assert_eq!(
+        spawn(
+            &f,
+            &fake,
+            "judge-2",
+            "codex",
+            &["--ref", &tip, "--read-only"]
+        )
+        .code(),
+        "usage_error"
+    );
+    let ran = spawn(
+        &f,
+        &fake,
+        "spec-investigator",
+        "codex",
+        &["--ref", &tip, "--read-only"],
+    );
+    assert_eq!(
+        strs(ran.out(&["launch"])),
+        ["codex", "--dangerously-bypass-approvals-and-sandbox"]
+    );
+}
+
+#[test]
+fn test_a_judge_must_be_another_agent_kind_than_the_developer() {
+    let (f, fake, tip) = with_dev("judge-indep");
+    let ran = spawn(
+        &f,
+        &fake,
+        "judge",
+        "claude",
+        &["--ref", &tip, "--read-only", "--effort", "high"],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "not_independent"));
+}
+
+fn others(f: &Fixture) -> Vec<String> {
+    keys(at(&f.state(), &["workers"]))
+        .into_iter()
+        .filter(|w| w != "dev")
+        .collect()
+}
+
+#[test]
+fn test_a_designer_and_an_architect_must_be_read_only() {
+    let (f, fake, _) = with_dev("adv-read-only");
+    for role in ["design", "design-2", "architect", "architect-2"] {
+        let ran = spawn(
+            &f,
+            &fake,
+            role,
+            "codex",
+            &["--model", "gpt-x", "--effort", "high"],
+        );
+        assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{role}");
+    }
+    assert!(others(&f).is_empty());
+}
+
+#[test]
+fn test_a_designer_starts_at_the_base_before_any_code_exists() {
+    let (f, fake, _) = with_dev("adv-designer");
+    let base = s(&f.state(), &["base"]).to_string();
+    let ran = spawn(
+        &f,
+        &fake,
+        "design",
+        "codex",
+        &["--ref", &base, "--read-only"],
+    );
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        strs(ran.out(&["launch"])),
+        ["codex", "--dangerously-bypass-approvals-and-sandbox"]
+    );
+    assert_eq!(ran.out(&["branch"]), &Value::Null);
+}
+
+#[test]
+fn test_an_architect_without_a_model_or_below_the_floor_is_refused_before_anything_starts() {
+    let (f, fake, _) = with_dev("adv-arch-floor");
+    let base = s(&f.state(), &["base"]).to_string();
+    let extras: [&[&str]; 5] = [
+        &[],
+        &["--effort", "high"],
+        &["--model", "gpt-x"],
+        &["--model", "gpt-x", "--effort", "medium"],
+        &["--model", "gpt-x", "--effort", "turbo"],
+    ];
+    for extra in extras {
+        let mut argv = vec!["--ref", base.as_str(), "--read-only"];
+        argv.extend_from_slice(extra);
+        let ran = spawn(&f, &fake, "architect", "codex", &argv);
+        assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{extra:?}");
+    }
+    assert!(others(&f).is_empty());
+}
+
+#[test]
+fn test_an_architect_on_a_named_model_at_the_floor_starts_and_the_launch_argv_proves_the_pair() {
+    for effort in ["high", "xhigh"] {
+        let (f, fake, _) = with_dev("adv-arch");
+        let base = s(&f.state(), &["base"]).to_string();
+        let ran = spawn(
+            &f,
+            &fake,
+            "architect-2",
+            "codex",
+            &[
+                "--ref",
+                &base,
+                "--read-only",
+                "--model",
+                "gpt-x",
+                "--effort",
+                effort,
+            ],
+        );
+        assert_eq!(ran.code, 0, "{:?}", ran.err);
+        let flag = format!("model_reasoning_effort={effort}");
+        assert_eq!(
+            strs(ran.out(&["launch"])),
+            [
+                "codex",
+                "-m",
+                "gpt-x",
+                "-c",
+                flag.as_str(),
+                "--dangerously-bypass-approvals-and-sandbox"
+            ]
+        );
+    }
+}
+
+#[test]
+fn test_a_reconnecting_architect_spawn_returns_the_held_worker_and_refuses_another_tier() {
+    let (f, fake, _) = with_dev("adv-arch-reconnect");
+    let base = s(&f.state(), &["base"]).to_string();
+    let argv = [
+        "--ref",
+        base.as_str(),
+        "--read-only",
+        "--model",
+        "gpt-x",
+        "--effort",
+        "high",
+    ];
+    let first = spawn(&f, &fake, "architect", "codex", &argv).out;
+    let again = spawn(&f, &fake, "architect", "codex", &argv).out;
+    assert_eq!(
+        (
+            at(&again, &["reused"]),
+            at(&again, &["block"]),
+            at(&again, &["launch"])
+        ),
+        (
+            &Value::from(true),
+            at(&first, &["block"]),
+            at(&first, &["launch"])
+        )
+    );
+    let ran = spawn(
+        &f,
+        &fake,
+        "architect",
+        "codex",
+        &[
+            "--ref",
+            &base,
+            "--read-only",
+            "--model",
+            "gpt-x",
+            "--effort",
+            "xhigh",
+        ],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+}
+
+#[test]
+fn test_an_adviser_role_never_reconnects_to_a_legacy_writer_held_under_its_name() {
+    let cases: [(&str, &[&str]); 2] = [
+        ("design", &[]),
+        ("architect", &["--model", "gpt-x", "--effort", "high"]),
+    ];
+    for (role, extra) in cases {
+        let (f, fake, _) = with_dev("adv-legacy");
+        let base = s(&f.state(), &["base"]).to_string();
+        let mut argv = vec!["--ref", base.as_str(), "--read-only"];
+        argv.extend_from_slice(extra);
+        assert_eq!(spawn(&f, &fake, role, "codex", &argv).code, 0);
+        let branch = format!("team/t1-{role}");
+        f.edit_state(|r| set(r, &["workers", role, "branch"], Value::str(branch.as_str())));
+        let ran = spawn(&f, &fake, role, "codex", &argv);
+        assert_eq!((ran.code, ran.code()), (1, "role_taken"), "{role}");
+        assert!(
+            ran.message().contains(&format!("as `{role}-2`")),
+            "{}",
+            ran.message()
+        );
+        assert_eq!(s(&f.state(), &["workers", role, "branch"]), branch);
+    }
+}
+
+#[test]
+fn test_the_legacy_writer_refusal_names_the_next_unused_numbered_role() {
+    let (f, fake, _) = with_dev("adv-legacy-next");
+    let base = s(&f.state(), &["base"]).to_string();
+    assert_eq!(
+        spawn(
+            &f,
+            &fake,
+            "design-2",
+            "codex",
+            &["--ref", &base, "--read-only"]
+        )
+        .code,
+        0
+    );
+    f.edit_state(|r| {
+        set(
+            r,
+            &["workers", "design-2", "branch"],
+            Value::str("team/t1-design-2"),
+        )
+    });
+    let ran = spawn(
+        &f,
+        &fake,
+        "design-2",
+        "codex",
+        &["--ref", &base, "--read-only"],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "role_taken"));
+    assert!(ran.message().contains("as `design-3`"));
+}
+
+#[test]
+fn test_no_other_role_takes_the_architect_floor() {
+    let (f, fake, _) = with_dev("adv-other");
+    let base = s(&f.state(), &["base"]).to_string();
+    assert_eq!(
+        spawn(
+            &f,
+            &fake,
+            "architecture-notes",
+            "codex",
+            &["--ref", &base, "--read-only"]
+        )
+        .code,
+        0
+    );
+    assert_eq!(
+        spawn(
+            &f,
+            &fake,
+            "designer",
+            "codex",
+            &["--ref", &base, "--read-only"]
+        )
+        .code,
+        0
+    );
+}
+
+#[test]
+fn test_the_next_pair_skips_roles_a_worker_still_holds() {
+    let (f, fake, tip) = with_dev("next-pair");
+    let block = s(
+        &spawn(
+            &f,
+            &fake,
+            "judge-1",
+            "codex",
+            &["--ref", &tip, "--read-only", "--effort", "high"],
+        )
+        .out,
+        &["block"],
+    )
+    .to_string();
+    fake.set_status(&block, status("done", BEFORE));
+    let brief = f.brief.display().to_string();
+    let sent = f
+        .cli(
+            &fake,
+            &[
+                "assign", "--task", "t1", "--role", "judge-1", "--brief", &brief,
+            ],
+        )
+        .out;
+    std::fs::write(
+        s(&sent, &["report"]),
+        format!("task-nonce: {}\n\nx\n", s(&sent, &["nonce"])),
+    )
+    .expect("report");
+    fake.queue(event(&block, &status("done", AFTER)));
+    assert_eq!(
+        f.cli(
+            &fake,
+            &[
+                "wait",
+                "--task",
+                "t1",
+                "--role",
+                "judge-1",
+                "--timeout",
+                "5"
+            ]
+        )
+        .out(&["delivered"]),
+        &Value::from(true)
+    );
+    let next = f.cli(&fake, &["status", "--task", "t1"]).out;
+    assert_eq!(
+        at(&next, &["next_diagnosis"]),
+        &j(r#"{"investigator": "spec-investigator-2", "judge": "judge-2"}"#)
+    );
+}
+
+#[test]
+fn test_status_lists_the_recorded_diagnoses() {
+    // Ported with the diagnosis written into the record: `diagnose` belongs to the gate port.
+    let (f, fake, tip) = with_dev("status-diagnoses");
+    assert_eq!(
+        at(
+            &f.cli(&fake, &["status", "--task", "t1"]).out,
+            &["next_diagnosis"]
+        ),
+        &j(r#"{"investigator": "spec-investigator-1", "judge": "judge-1"}"#)
+    );
+    f.edit_state(|r| {
+        set(
+            r,
+            &["diagnoses"],
+            j(&format!(
+                r#"[{{"judge": "judge", "nonce": "n1", "remedy": "restructure", "candidate": "{tip}", "assessment": "/a", "report": "/r",
+                     "report_sha256": "{}", "recorded_at": "2026-11-07T12:00:00+00:00", "bound": 3}}]"#,
+                "0".repeat(64)
+            )),
+        )
+    });
+    let out = f.cli(&fake, &["status", "--task", "t1"]).out;
+    assert_eq!(
+        at(&out, &["diagnoses"]),
+        &j(&format!(
+            r#"[{{"judge": "judge", "remedy": "restructure", "bound": 3, "candidate": "{tip}"}}]"#
+        ))
+    );
+    assert_eq!(
+        at(&out, &["next_diagnosis"]),
+        &j(r#"{"investigator": "spec-investigator-2", "judge": "judge-2"}"#)
+    );
+    assert_eq!(
+        at(&out, &["workers", "dev", "fix_allowance"]),
+        &Value::int(8)
+    );
+}
+
+#[test]
+fn a_refused_paste_keeps_no_dispatch_and_names_the_failure() {
+    let f = Fixture::new("assign-refused");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    fake.with(|s| s.fail_paste = Fail::Refuse);
+    let brief = f.brief.display().to_string();
+    let ran = f.cli(
+        &fake,
+        &["assign", "--task", "t1", "--role", "dev", "--brief", &brief],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
+    assert_eq!(dispatch_count(&f, "dev"), 0);
+}
