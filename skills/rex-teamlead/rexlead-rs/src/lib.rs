@@ -60,6 +60,22 @@ pub fn run_with(
     run_in(argv, env, |rex| Ctx::new(env, rex, clock, nonce))
 }
 
+/// Runs the CLI with a fixed clock, nonce source and session seams: the
+/// session test suites' entry, with Rex faked at its argv boundary.
+pub fn run_with_seams(
+    argv: &[OsString],
+    env: &Env,
+    clock: Box<dyn Fn() -> Stamp>,
+    nonce: Box<dyn FnMut() -> String>,
+    seams: commands::session::Seams,
+) -> Outcome {
+    run_in(argv, env, |rex| {
+        let mut ctx = Ctx::new(env, rex, clock, nonce);
+        ctx.session = Some(seams);
+        ctx
+    })
+}
+
 fn run_in(argv: &[OsString], env: &Env, make: impl FnOnce(OsString) -> Ctx) -> Outcome {
     let rex_default = env
         .get("REX_TEAM_REX_BIN")

@@ -182,9 +182,15 @@ fn every_ported_task_command_parses_every_option_and_reads_the_record() {
     let scratch = Scratch::new("ported");
     let ported: Vec<_> = COMMANDS
         .iter()
-        .filter(|(name, _, _)| *name != "board" && rexlead::commands::find(name).is_some())
+        .filter(|(name, _, _)| {
+            !matches!(*name, "board" | "up") && rexlead::commands::find(name).is_some()
+        })
         .collect();
-    assert_eq!(ported.len(), 4, "attention, ledger, retros, resume");
+    assert_eq!(
+        ported.len(),
+        11,
+        "attention, ledger, retros, resume; spawn, assign, wait, status, suggest, down, standup"
+    );
     for (name, options, _) in ported {
         let mut argv = vec!["--rex", "/bin/rex", *name];
         argv.extend_from_slice(options);

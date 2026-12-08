@@ -91,6 +91,9 @@ pub struct Ctx {
     pub gh_bin: OsString,
     /// `--rex`: the Rex executable.
     pub rex_bin: OsString,
+    /// How the session commands reach Rex, `PATH` and their waits; `None`
+    /// is the production world ([`crate::commands::session::Seams::production`]).
+    pub session: Option<crate::commands::session::Seams>,
     clock: Box<dyn Fn() -> Stamp>,
     nonce: RefCell<Box<dyn FnMut() -> String>>,
     warnings: RefCell<Vec<String>>,
@@ -123,6 +126,7 @@ impl Ctx {
                 .non_empty("REX_TEAM_GH_BIN")
                 .map_or_else(|| OsString::from("gh"), OsStr::to_os_string),
             rex_bin,
+            session: None,
             clock,
             nonce: RefCell::new(nonce),
             warnings: RefCell::new(Vec::new()),
