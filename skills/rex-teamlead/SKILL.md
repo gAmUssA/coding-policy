@@ -48,8 +48,8 @@ skills/rex-teamlead/state-schema.md
 | `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
 | `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
 | `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `seated`, `note` (seated only), `candidates[]` (`agent`, `seats`, `usage` with an unknown `reason`, least used first), `excluded[]` (`agent`, `reason`) | None; runs `openusage` once, read-only (`skills/rex-teamlead/state-schema.md` Agent Usage); for an unseated role, ranks the installed agent kinds the role admits by the seats currently held in this round, then known usage with the most room, then unknown usage, rotating equal ones with the task and role; excludes a kind at `LIMIT_UTILIZATION` (`skills/rex-teamlead/rexlead/src/usage.rs`) or above of a counted window, its reason naming the window and its reset; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, its message naming every reason, exit 2 for an unknown `--avoid`. For a seated role it never fails with `no_agent`: `pick` is the held kind with `seated: true`, whatever `--avoid` or installation says, the held kind is left out of `excluded` and added last to `candidates` when ineligible, and `note` gives its reasons, a window at the limit included, and the `down` that changes it |
-| `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`, `usage` (`state` `known`, `unknown` or `not_applicable`, `used_percent`, `window`, `resets_at`, `reason`); a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None; runs `openusage` once, read-only |
-| `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept`, `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
+| `status` | `--task` | `workers.<role>`: `agent`, `block` (the worker's Rex block id), `state`, `delivered`, `check`, `usage` (`state` `known`, `unknown` or `not_applicable`, `used_percent`, `window`, `resets_at`, `reason`); a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None; runs `openusage` once, read-only |
+| `down` | `--task`, optional `--role` | `session` (the task's Rex session id), `closed`, `worktrees_removed`, `worktrees_kept`, `workers_left` (workers still recorded), `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers, never closes a session; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
 | `board` | optional `--project`, `--width` (bounds and default: `MIN_WIDTH`, `MAX_WIDTH`, `DEFAULT_WIDTH` in `skills/rex-teamlead/rexlead/src/board.rs`); no `--task` | `schema_version`, `generated_at`, `projects[]` (`repo`, `name`, `settings`, `columns`, `tasks[]` with `stage`, `column`, `stage_at`, `reason`, `open_attention`, `check`, `review`, `test`, `error`), `usage` (each agent kind's usage), `markdown` (plain text no wider than `--width`, a usage line per kind last) | None: reads every record without locking or migrating, each project's `.rex-team/board.json`, and `openusage` once, whose failure leaves usage `unknown`; exit 1 `board_unreadable` or `project_unresolved` |
 
 Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are.
@@ -568,6 +568,18 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down -
 ```
 
 If the output carries `warnings`, relay each to the operator before going on: the lead marker was kept, and the retry is named in the warning.
+
+Offer the operator the task's own Rex session to close; close it only on their yes:
+
+- `<session>` is the full `session:` id `down` reported in `session`, never a label or a suffix
+- With `workers_left: 0` from `down` and `open: 0` from `attention --task <task>`, report `<session>` to the operator as ready to close
+- Give the command with it: `rex session kill <session>` (it ends every program in the session)
+- Run that command only on the operator's yes
+- A tab count, a pane count or a tab label never stands in for that yes
+- Never close a session other than the one `down` reported
+- Never close the lead's own `REX_SESSION`
+- Workers left or an obligation open: leave the session open
+- Name to the operator what keeps it open
 
 Proceed immediately to Step 24, unless the route that brought you here says to finish after this step.
 

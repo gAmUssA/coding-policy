@@ -128,6 +128,57 @@ fn test_down_keeps_the_writer_worktree_and_removes_the_reviewer_checkout() {
 }
 
 #[test]
+fn test_status_names_each_workers_block() {
+    let f = Fixture::new("st-block");
+    let fake = FakeRex::new();
+    let dev = f.spawned(&fake, "dev", &[]).out;
+    let rev = review(&f, &fake);
+    let ran = f.cli(&fake, &["status", "--task", "t1"]);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        (
+            s(&ran.out, &["workers", "dev", "block"]),
+            s(&ran.out, &["workers", "review", "block"])
+        ),
+        (s(&dev, &["block"]), s(&rev, &["block"]))
+    );
+    assert_ne!(s(&dev, &["block"]), s(&rev, &["block"]));
+}
+
+#[test]
+fn test_down_reports_the_session_and_the_workers_left() {
+    let f = Fixture::new("dn-left");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    review(&f, &fake);
+    let session = s(&f.state(), &["session"]).to_string();
+    assert!(session.starts_with("session:"), "{session}");
+    let one = down(&f, &fake, &["--role", "dev"]);
+    assert_eq!(
+        (
+            one.code,
+            s(&one.out, &["session"]),
+            one.out(&["workers_left"])
+        ),
+        (0, session.as_str(), &Value::int(1))
+    );
+    let all = down(&f, &fake, &[]);
+    assert_eq!(
+        (
+            all.code,
+            s(&all.out, &["session"]),
+            all.out(&["workers_left"])
+        ),
+        (0, session.as_str(), &Value::int(0))
+    );
+    let calls = fake.state.borrow().calls.clone();
+    assert!(
+        calls.iter().all(|c| !c.iter().any(|a| a == "kill")),
+        "{calls:?}"
+    );
+}
+
+#[test]
 fn test_down_removes_a_reviewer_checkout_the_tests_left_files_in() {
     let f = Fixture::new("dn-left-files");
     let fake = FakeRex::new();
