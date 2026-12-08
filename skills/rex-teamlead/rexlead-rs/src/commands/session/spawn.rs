@@ -34,7 +34,7 @@ pub const ARCHITECT_EFFORT_FLOOR: &str = "high";
 /// API-key and cloud-billing variables every worker starts without, whatever
 /// its kind or mode: agents run on the operator's subscriptions (state-schema.md
 /// Worker Environment). Kept equal to `team.py` `WORKER_UNSET_ENV`.
-pub const WORKER_UNSET_ENV: [&str; 21] = [
+pub const WORKER_UNSET_ENV: [&str; 54] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_FOUNDRY_API_KEY",
@@ -56,6 +56,39 @@ pub const WORKER_UNSET_ENV: [&str; 21] = [
     "GOOGLE_GENAI_API_KEY",
     "GOOGLE_GENAI_USE_VERTEXAI",
     "OPENROUTER_API_KEY",
+    "CURSOR_API_KEY",
+    "GATEWAY_API_KEY",
+    "AI_GATEWAY_API_KEY",
+    "TOGETHER_API_KEY",
+    "ANT_LING_API_KEY",
+    "BASETEN_API_KEY",
+    "CEREBRAS_API_KEY",
+    "CLOUDFLARE_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "FIREWORKS_API_KEY",
+    "GOOGLE_CLOUD_API_KEY",
+    "GROQ_API_KEY",
+    "KIMI_API_KEY",
+    "LLAMA_API_KEY",
+    "META_API_KEY",
+    "MINIMAX_API_KEY",
+    "MINIMAX_CN_API_KEY",
+    "MISTRAL_API_KEY",
+    "MOONSHOT_API_KEY",
+    "NVIDIA_API_KEY",
+    "OPENCODE_API_KEY",
+    "QWEN_TOKEN_PLAN_API_KEY",
+    "QWEN_TOKEN_PLAN_CN_API_KEY",
+    "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+    "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+    "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+    "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+    "XIAOMI_API_KEY",
+    "XIAOMI_TOKEN_PLAN_AMS_API_KEY",
+    "XIAOMI_TOKEN_PLAN_CN_API_KEY",
+    "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+    "ZAI_API_KEY",
+    "ZAI_CODING_CN_API_KEY",
 ];
 
 /// `<family>` or `<family>-<n>`, the whole role.
@@ -842,7 +875,7 @@ mod tests {
 
     #[test]
     fn the_unset_list_matches_the_python_launcher() {
-        assert_eq!(WORKER_UNSET_ENV.len(), 21);
+        assert_eq!(WORKER_UNSET_ENV.len(), 54);
         let argv = worker_env("t1", "dev", "copilot", true);
         assert_eq!(argv[0], *"env");
         assert_eq!(argv[1], *"-u");

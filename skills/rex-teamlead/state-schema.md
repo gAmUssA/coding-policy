@@ -211,9 +211,9 @@ starts the worker's argv through the login shell, whose profile may export
 API keys, so `spawn` removes them inside the argv itself:
 `env -u <name> … REX_TEAM_TASK=<task> REX_TEAM_ROLE=<role> [COPILOT_ALLOW_ALL=true] <agent argv>`.
 
-- The names are `WORKER_UNSET_ENV` in `skills/rex-teamlead/rexlead/team.py` (Rust: `WORKER_UNSET_ENV` in `rexlead-rs/src/commands/session/spawn.rs`): every Anthropic, OpenAI, xAI and Google API key and cloud-billing switch the installed agent CLIs read.
+- The names are `WORKER_UNSET_ENV` in `skills/rex-teamlead/rexlead/team.py` (Rust: `WORKER_UNSET_ENV` in `rexlead-rs/src/commands/session/spawn.rs`): the provider API keys and cloud-billing switches found in the installed `claude`, `codex`, `grok`, `agy` and `pi`; copilot's own reads could not be listed.
+- Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`), cloud credentials (`AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`) and base URLs; a pi worker started on a cloud provider that reads those can still bill.
 - The removal applies to every agent kind, pi included, in allow-all and `--safe` mode alike; no flag keeps a variable.
-- A subscription login (`claude` and `codex` logins, copilot's `GH_TOKEN`/`GITHUB_TOKEN`) is not on the list and still reaches the worker.
 - A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started before this removal keeps the environment it started with until `down` and a fresh `spawn`.
 - The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
 
