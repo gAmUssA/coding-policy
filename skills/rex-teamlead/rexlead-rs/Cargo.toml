@@ -15,3 +15,6 @@ name = "rexlead"
 path = "src/main.rs"
 
 [dependencies]
+icu_properties = "2.3.0"
+libc = "0.2.191"
+sha2 = "0.10.9"

@@ -161,15 +161,37 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
 ];
 
 #[test]
-fn every_command_parses_and_answers_not_ported() {
+fn every_unported_command_parses_and_answers_not_ported() {
     let scratch = Scratch::new("parses");
-    for (name, options, _) in COMMANDS {
+    for (name, options, _) in COMMANDS
+        .iter()
+        .filter(|(name, _, _)| rexlead::commands::find(name).is_none())
+    {
         let mut argv = vec!["--rex", "/bin/rex", *name];
         argv.extend_from_slice(options);
         let message = format!(
             "`team {name}` is not ported to the Rust rexlead yet — run it through skills/rex-teamlead/rex-team.sh, which runs the Python implementation"
         );
         let expected = envelope("not_ported", &message.replace('—', "\\u2014"));
+        assert_outcome(&rexlead(&scratch.0, &argv), 1, "", &expected, &argv);
+    }
+}
+
+#[test]
+fn every_ported_task_command_parses_every_option_and_reads_the_record() {
+    let scratch = Scratch::new("ported");
+    let ported: Vec<_> = COMMANDS
+        .iter()
+        .filter(|(name, _, _)| *name != "board" && rexlead::commands::find(name).is_some())
+        .collect();
+    assert_eq!(ported.len(), 4, "attention, ledger, retros, resume");
+    for (name, options, _) in ported {
+        let mut argv = vec!["--rex", "/bin/rex", *name];
+        argv.extend_from_slice(options);
+        let expected = envelope(
+            "no_task",
+            "no team state for task t1 \\u2014 run `team up --task t1` first",
+        );
         assert_outcome(&rexlead(&scratch.0, &argv), 1, "", &expected, &argv);
     }
 }
