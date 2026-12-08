@@ -28,7 +28,10 @@ stays the one owner. Its store reads, validates and migrates every version
 under the same `<task>.lock` (`flock`) and the same temporary-file names, and flushes
 the temporary file to disk before the rename; its `board` and `rexlead-stop` are the
 same non-owner readers. `tests/compat.rs` in the crate runs both languages against
-the same records and locks.
+the same records and locks. Its session commands (`up`, `spawn`, `assign`, `wait`,
+`status`, `suggest`, `down`, `standup`) take the same locks for the same spans as
+`team.py`; `tests/session_compat.rs` runs one round through both languages against the
+same fake `rex` and compares every answer and file.
 
 ## Record, `schema_version` 12
 
