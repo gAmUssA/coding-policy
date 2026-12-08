@@ -179,6 +179,64 @@ t_missing_engine_exits_two() {
   assert_eq "exit" "2" "$RC"
 }
 
+# Rust: a fixture with one Cargo package, a stub cargo logging its argv and
+# exiting $STUB_CARGO_RC, and a fake uname reporting <os>. Sets RC and LOG.
+invoke_rust() { # <fixture> <os> <cargo-rc>
+  local d="$1"
+  mkdir -p "$d/base/skills/rs/crate" "$d/$2"
+  printf '[package]\nname = "x"\n' > "$d/base/skills/rs/crate/Cargo.toml"
+  printf '#!/bin/sh\necho %s\n' "$2" > "$d/$2/uname"
+  cat > "$d/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+echo "cargo $*" >> "$STUB_LOG"
+exit "${STUB_CARGO_RC:-0}"
+STUB
+  chmod +x "$d/$2/uname" "$d/bin/cargo"
+  LOG="$d/stub.log"; : > "$LOG"
+  RC=0
+  PATH="$d/$2:$d/bin:$PATH" STUB_LOG="$LOG" STUB_CARGO_RC="$3" CARGO_BIN="$d/bin/cargo" \
+    bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
+}
+
+t_rust_checks_run_on_macos() {
+  local d; d=$(make_fixture)
+  invoke_rust "$d" Darwin 0
+  local crate="$d/base/skills/rs/crate/Cargo.toml" fmt clippy
+  fmt=$(grep -cxF "cargo fmt --check --manifest-path $crate" "$LOG")
+  clippy=$(grep -cxF "cargo clippy --all-targets --locked --manifest-path $crate -- -D warnings" "$LOG")
+  rm -rf "$d"
+  assert_eq "exit" "0" "$RC" || return 1
+  assert_eq "rustfmt and clippy each ran once" "1 1" "$fmt $clippy"
+}
+
+t_rust_finding_exits_one_and_runs_both() {
+  local d; d=$(make_fixture)
+  invoke_rust "$d" Darwin 1
+  local calls; calls=$(grep -c '^cargo ' "$LOG")
+  rm -rf "$d"
+  assert_eq "exit" "1" "$RC" || return 1
+  assert_eq "clippy runs even when rustfmt fails" "2" "$calls"
+}
+
+t_rust_checks_skip_off_macos() {
+  local d; d=$(make_fixture)
+  invoke_rust "$d" Linux 1
+  local calls; calls=$(grep -c '^cargo ' "$LOG")
+  rm -rf "$d"
+  assert_eq "exit" "0" "$RC" || return 1
+  assert_eq "cargo not invoked" "0" "$calls"
+}
+
+t_rust_without_cargo_exits_two() {
+  local d; d=$(make_fixture)
+  invoke_rust "$d" Darwin 0
+  rm -f "$d/bin/cargo"
+  RC=0
+  PATH="$d/Darwin:$d/bin:$PATH" CARGO_BIN="$d/bin/cargo" bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
+  rm -rf "$d"
+  assert_eq "exit" "2" "$RC"
+}
+
 echo "== run-diagnostics.sh tests =="
 run "both engines clean -> exit 0"                       t_both_clean_exits_zero
 run "shellcheck finding -> exit 1"                       t_shellcheck_finding_exits_one
@@ -189,6 +247,10 @@ run "pyright runs even when shellcheck fails"            t_pyright_runs_even_whe
 run "missing base dir -> exit 2"                         t_missing_base_exits_two
 run "no shell scripts found -> exit 2"                   t_no_scripts_exits_two
 run "engine not installed -> exit 2"                     t_missing_engine_exits_two
+run "macOS: rustfmt and clippy run per Cargo package"   t_rust_checks_run_on_macos
+run "macOS: a Rust finding exits 1, both checks run"     t_rust_finding_exits_one_and_runs_both
+run "elsewhere: the Rust checks are skipped"             t_rust_checks_skip_off_macos
+run "macOS: no cargo with a Cargo package -> exit 2"     t_rust_without_cargo_exits_two
 
 echo "== summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed =="
 echo "test-summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} token=${SUMMARY_TOKEN}"

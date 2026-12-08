@@ -16,3 +16,6 @@ __pycache__/
 # Re-include directories the operator's global gitignore excludes; both are shipped repo content here.
 !.github/
 !.claude/
+
+# Cargo build output (skills/rex-teamlead/rexlead-rs); never committed or shipped.
+target/

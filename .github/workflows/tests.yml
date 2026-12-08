@@ -13,11 +13,17 @@ name: Tests
 #      breaks publish.yml after merge.
 #   3. unit-tests   — every module's shell and Python suite via scripts/run-tests.sh
 #      (rules/testing-standards.md). Gated on diagnostics + lint passing.
-#   4. changelog-fragment — PR only: a change to shipped content carries a
+#   4. rust-macos   — the rexlead crate on a macOS Apple Silicon runner, the
+#      one platform it builds on (docs/adr/0047-rexlead-in-rust.md): the
+#      pinned toolchain, rustfmt, clippy, cargo test, the coverage list
+#      against the Rust test listing and the build-rexlead.sh bootstrap tests
+#      (.github/actions/rust-checks). The Ubuntu jobs skip the Cargo checks
+#      and the cargo-building bootstrap cases, which select on `uname`.
+#   5. changelog-fragment — PR only: a change to shipped content carries a
 #      changelog.d/ fragment, and the PR edits no manifest version and adds no
 #      CHANGELOG version heading; publish.yml assigns the version on merge.
-# publish.yml reruns lint + diagnostics + the suites before release as
-# defense-in-depth.
+# publish.yml reruns lint + diagnostics + the suites + rust-macos before
+# release as defense-in-depth.
 on:
   pull_request:
   push:
@@ -62,6 +68,14 @@ jobs:
           version: "0.13.1"
       - name: Run unit test suites
         run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh
+
+  rust-macos:
+    # macos-15 is an arm64 image. GitHub retires runner labels with notice;
+    # move this and publish.yml to the next arm64 macOS label then.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-checks
 
   changelog-fragment:
     if: github.event_name == 'pull_request'

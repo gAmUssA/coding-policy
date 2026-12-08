@@ -187,6 +187,7 @@ Allow-all mode (`rules/agent-team-operation.md` Workers):
 
 - `spawn` starts each worker in its agent's allow-all mode
 - `--safe` keeps the agent's prompts; the operator answers them in the tab
+- Every worker starts with the API-key and cloud-billing variables removed (`state-schema.md` Worker Environment); no flag keeps one
 
 `not_ready` means a startup dialog the agent does not report. Tell the
 operator which tab (`dev · <agent>`) waits on them, then run this step again:

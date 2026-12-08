@@ -1,0 +1,7 @@
+# The toolchain CI builds and tests with (docs/adr/0047-rexlead-in-rust.md).
+# Renovate renews the pin through the regex manager in .github/renovate.json.
+[toolchain]
+# renovate: datasource=github-tags depName=rust-lang/rust
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

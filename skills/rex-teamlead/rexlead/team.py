@@ -170,6 +170,26 @@ def model_ok(agent, model):
 
 #: Per-agent environment that turns on allow-all and, for copilot, trusts the worktree so its folder-trust dialog never opens.
 ALLOW_ALL_ENV = {"copilot": ["COPILOT_ALLOW_ALL=true"]}
+#: API-key and cloud-billing variables `spawn` removes from every worker, whatever its kind: agents run on the
+#: operator's subscriptions, never an API key (state-schema.md Worker Environment). No flag keeps one. The names
+#: are the provider keys and billing switches the installed claude, codex, grok, agy and pi read.
+WORKER_UNSET_ENV = (
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_GATEWAY",
+    "OPENAI_API_KEY", "CODEX_API_KEY", "AZURE_OPENAI_API_KEY", "XAI_API_KEY", "GROK_CODE_XAI_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_AI_API_KEY", "GOOGLE_GENAI_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "OPENROUTER_API_KEY",
+    "CURSOR_API_KEY", "GATEWAY_API_KEY", "AI_GATEWAY_API_KEY", "TOGETHER_API_KEY",
+    "ANT_LING_API_KEY", "BASETEN_API_KEY", "CEREBRAS_API_KEY", "CLOUDFLARE_API_KEY", "DEEPSEEK_API_KEY", "FIREWORKS_API_KEY", "GOOGLE_CLOUD_API_KEY",
+    "GROQ_API_KEY", "KIMI_API_KEY", "LLAMA_API_KEY", "META_API_KEY", "MINIMAX_API_KEY", "MINIMAX_CN_API_KEY", "MISTRAL_API_KEY", "MOONSHOT_API_KEY",
+    "NVIDIA_API_KEY", "OPENCODE_API_KEY", "QWEN_TOKEN_PLAN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY", "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+    "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", "QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", "XIAOMI_API_KEY",
+    "XIAOMI_TOKEN_PLAN_AMS_API_KEY", "XIAOMI_TOKEN_PLAN_CN_API_KEY", "XIAOMI_TOKEN_PLAN_SGP_API_KEY", "ZAI_API_KEY", "ZAI_CODING_CN_API_KEY",
+)
+
+
+def worker_env(task, role):
+    """The `env` prefix of every worker's launch: the billing variables removed, then the team markers."""
+    return ["env"] + [arg for name in WORKER_UNSET_ENV for arg in ("-u", name)] + ["REX_TEAM_TASK=" + task, "REX_TEAM_ROLE=" + role]
 
 
 def launch_env(agent, allow_all):
@@ -935,8 +955,9 @@ class Team:
                     raise TeamError(exc.code, "{} (cleanup also failed: {})".format(exc.message, undo.message)) from None
                 raise
         label = "{}-{}".format(task, role)
-        # REX_TEAM_TASK/REX_TEAM_ROLE mark a Rex team worker (rules/agent-team-operation.md).
-        argv = ["env", "REX_TEAM_TASK=" + task, "REX_TEAM_ROLE=" + role] + launch_env(agent, not safe) + launch_argv(agent, model, effort, not safe)
+        # REX_TEAM_TASK/REX_TEAM_ROLE mark a Rex team worker (rules/agent-team-operation.md); the login shell Rex
+        # starts the worker in exports the operator's keys, so the argv itself removes them.
+        argv = worker_env(task, role) + launch_env(agent, not safe) + launch_argv(agent, model, effort, not safe)
         try:
             window, block = self.rex.launch(record["session"], label, str(path), argv)
         except RexError as exc:

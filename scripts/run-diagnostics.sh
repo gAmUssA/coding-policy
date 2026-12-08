@@ -9,6 +9,12 @@
 # Both engines always run (explicit rc capture, not error suppression per
 # rules/error-handling.md) so one invocation surfaces every finding.
 #
+# Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
+# Cargo package under the scanned roots (a Cargo.toml outside any target/
+# directory) also runs `cargo fmt --check` and `cargo clippy --all-targets
+# --locked -- -D warnings`, and cargo becomes a required engine. Elsewhere the
+# packages are skipped with a note: rexlead builds on macOS only.
+#
 # `set -uo pipefail`, not `set -euo pipefail`: this script takes
 # rules/error-handling.md Shell Error Handling's carve-out for a script
 # running independent checks and reporting an aggregate. All four
@@ -21,6 +27,8 @@
 #
 # Output:
 #   stderr: each engine's native findings plus per-engine progress.
+#   env   : CARGO_BIN names the cargo binary (default cargo), so the
+#           runner's own test can stub it.
 # Usage: scripts/run-diagnostics.sh [base-dir]
 #   base-dir  Tree whose skills/, scripts/, hooks/, .github/actions/, and
 #             .github/codex-review/ are scanned for shell scripts.
@@ -54,14 +62,6 @@ main() {
     return 2
   fi
 
-  local engine
-  for engine in shellcheck pyright; do
-    if ! command -v "$engine" >/dev/null 2>&1; then
-      echo "run-diagnostics: $engine not installed — install it in CI (see .github/workflows/tests.yml)" >&2
-      return 2
-    fi
-  done
-
   local roots=()
   [[ -d "$base/skills" ]] && roots+=("$base/skills")
   [[ -d "$base/scripts" ]] && roots+=("$base/scripts")
@@ -80,6 +80,37 @@ main() {
     echo "run-diagnostics: none of skills/, scripts/, hooks/, .github/actions/, .github/codex-review/ found under $base" >&2
     return 2
   fi
+
+  local packages=() pkg pkglist os
+  pkglist="$(mktemp)"
+  if ! find "${roots[@]}" -type f -name Cargo.toml -not -path '*/target/*' -print0 | sort -z > "$pkglist"; then
+    discard "$pkglist"
+    echo "run-diagnostics: Cargo package discovery (find) failed under $base" >&2
+    return 2
+  fi
+  while IFS= read -r -d '' pkg; do
+    [[ -n "$pkg" ]] && packages+=("$pkg")
+  done < "$pkglist"
+  discard "$pkglist"
+  if ! os="$(uname -s)"; then
+    echo "run-diagnostics: uname -s failed — cannot tell whether the Rust checks apply" >&2
+    return 2
+  fi
+  local rust=0
+  if [[ ${#packages[@]} -gt 0 && "$os" == Darwin ]]; then
+    rust=1
+  elif [[ ${#packages[@]} -gt 0 ]]; then
+    echo "run-diagnostics: note: skipped rustfmt and clippy for ${#packages[@]} Cargo package(s) — they run on macOS only" >&2
+  fi
+
+  local engine engines="shellcheck pyright"
+  if (( rust )); then engines+=" ${CARGO_BIN:-cargo}"; fi
+  for engine in $engines; do
+    if ! command -v "$engine" >/dev/null 2>&1; then
+      echo "run-diagnostics: $engine not installed — install it in CI (see .github/workflows/tests.yml)" >&2
+      return 2
+    fi
+  done
 
   # NUL-safe discovery (a Unix path may contain spaces or newlines). A temp
   # file keeps find's exit observable through the pipe (see run-tests.sh).
@@ -120,6 +151,26 @@ main() {
     rc=1
   fi
   echo "" >&2
+
+  if (( rust )); then
+    for pkg in "${packages[@]}"; do
+      echo "▶ rustfmt ($pkg)" >&2
+      if "${CARGO_BIN:-cargo}" fmt --check --manifest-path "$pkg"; then
+        echo "  ✓ rustfmt clean" >&2
+      else
+        echo "  ✗ rustfmt findings" >&2
+        rc=1
+      fi
+      echo "▶ clippy ($pkg)" >&2
+      if "${CARGO_BIN:-cargo}" clippy --all-targets --locked --manifest-path "$pkg" -- -D warnings; then
+        echo "  ✓ clippy clean" >&2
+      else
+        echo "  ✗ clippy findings" >&2
+        rc=1
+      fi
+      echo "" >&2
+    done
+  fi
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $rc -eq 0 ]]; then

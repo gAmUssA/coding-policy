@@ -21,6 +21,18 @@ any of these commands that reads an older record migrates it under the same lock
 read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
+The Rust port, `skills/rex-teamlead/rexlead-rs` (docs/adr/0047-rexlead-in-rust.md),
+implements this contract, writing the same bytes as `team.py` for every record whose
+text and file names are UTF-8, but is not yet the live `team` command, so `team.py`
+stays the one owner. Its store reads, validates and migrates every version
+under the same `<task>.lock` (`flock`) and the same temporary-file names, and flushes
+the temporary file to disk before the rename; its `board` and `rexlead-stop` are the
+same non-owner readers. `tests/compat.rs` in the crate runs both languages against
+the same records and locks. Its session commands (`up`, `spawn`, `assign`, `wait`,
+`status`, `suggest`, `down`, `standup`) take the same locks for the same spans as
+`team.py`; `tests/session_compat.rs` runs one round through both languages against the
+same fake `rex` and compares every answer and file.
+
 ## Record, `schema_version` 12
 
 Every field is required unless marked optional; none has a default. The
@@ -191,6 +203,19 @@ agent and its latest outcome.
 - `up` on a task whose session is gone opens a new session and keeps the base and the workers; their tabs are gone until `down` forgets them.
 - `spawn` of a role whose worker is live reconnects to it; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
 - `down` closes each live tab, removes a read-only checkout with `--force` only after `git worktree list` shows it is still detached at the recorded `commit`, keeps a writer's worktree, and forgets each worker once its own cleanup succeeded; a checkout it cannot remove keeps its worker recorded and fails the command with `worktree_remove_failed`, so the next `down` retries it. Reports stay.
+
+## Worker Environment
+
+Every worker runs on the operator's subscriptions, never on an API key. Rex
+starts the worker's argv through the login shell, whose profile may export
+API keys, so `spawn` removes them inside the argv itself:
+`env -u <name> … REX_TEAM_TASK=<task> REX_TEAM_ROLE=<role> [COPILOT_ALLOW_ALL=true] <agent argv>`.
+
+- The names are `WORKER_UNSET_ENV` in `skills/rex-teamlead/rexlead/team.py` (Rust: `WORKER_UNSET_ENV` in `rexlead-rs/src/commands/session/spawn.rs`): the provider API keys and cloud-billing switches found in the installed `claude`, `codex`, `grok`, `agy` and `pi`; copilot's own reads could not be listed.
+- Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`), cloud credentials (`AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`) and base URLs; a pi worker started on a cloud provider that reads those can still bill.
+- The removal applies to every agent kind, pi included, in allow-all and `--safe` mode alike; no flag keeps a variable.
+- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started before this removal keeps the environment it started with until `down` and a fresh `spawn`.
+- The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
 
 ## Lead Markers
 

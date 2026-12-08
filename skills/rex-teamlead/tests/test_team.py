@@ -207,6 +207,11 @@ class FakeRex:
         return Rex(binary="rex", runner=self.runner, events=self.events)
 
 
+def agent_part(argv):
+    """A launch argv past its `env` prefix: the billing variables removed and the two team markers."""
+    return argv[2 * len(teammod.WORKER_UNSET_ENV) + 3:]
+
+
 def git(*args, cwd):
     subprocess.run(["git"] + list(args), cwd=cwd, check=True, capture_output=True, text=True)
 
@@ -385,7 +390,8 @@ class SpawnTest(Fixture):
         self.assertEqual((out["branch"], out["state"]), ("team/t1-dev", "idle"))
         self.assertTrue(Path(out["worktree"], "lib.py").is_file())
         launch = fake.launched[0]
-        self.assertEqual(launch["argv"], ["env", "REX_TEAM_TASK=t1", "REX_TEAM_ROLE=dev", "claude", "--model", "haiku", "--permission-mode", "bypassPermissions"])
+        self.assertEqual(launch["argv"], teammod.worker_env("t1", "dev") + ["claude", "--model", "haiku", "--permission-mode", "bypassPermissions"])
+        self.assertEqual(launch["argv"][:5], ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN"])
         self.assertEqual((launch["label"], launch["cwd"]), ("t1-dev", out["worktree"]))
 
     def test_every_agent_starts_allow_all_and_safe_keeps_its_prompts(self):
@@ -403,8 +409,52 @@ class SpawnTest(Fixture):
                 argv = fake.launched[0]["argv"]
                 self.assertEqual(out["launch"], [agent] + ([] if safe else flags), agent)
                 env = ["COPILOT_ALLOW_ALL=true"] if agent == "copilot" and not safe else []
-                self.assertEqual(argv[3:], env + out["launch"], agent)
+                self.assertEqual(agent_part(argv), env + out["launch"], agent)
                 self.assertEqual(self.state()["workers"]["w"]["allow_all"], not safe, agent)
+
+    def test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_or_mode(self):
+        # Synthetic values; never credentials. The lead's shell exports such keys (issue #186).
+        keys = {name: "synthetic-{}-0000".format(name.lower()) for name in teammod.WORKER_UNSET_ENV}
+        required = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY",
+                    "GOOGLE_API_KEY", "GOOGLE_AI_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+        self.assertLessEqual(set(required), set(teammod.WORKER_UNSET_ENV))
+        # The list is the operator's decision (#186): a name dropped from it must fail here, not pass by construction.
+        self.assertEqual(teammod.WORKER_UNSET_ENV, (
+            "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_GATEWAY", "OPENAI_API_KEY", "CODEX_API_KEY",
+            "AZURE_OPENAI_API_KEY", "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_AI_API_KEY",
+            "GOOGLE_GENAI_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "OPENROUTER_API_KEY", "CURSOR_API_KEY", "GATEWAY_API_KEY", "AI_GATEWAY_API_KEY",
+            "TOGETHER_API_KEY", "ANT_LING_API_KEY", "BASETEN_API_KEY", "CEREBRAS_API_KEY", "CLOUDFLARE_API_KEY", "DEEPSEEK_API_KEY",
+            "FIREWORKS_API_KEY", "GOOGLE_CLOUD_API_KEY", "GROQ_API_KEY", "KIMI_API_KEY", "LLAMA_API_KEY", "META_API_KEY",
+            "MINIMAX_API_KEY", "MINIMAX_CN_API_KEY", "MISTRAL_API_KEY", "MOONSHOT_API_KEY", "NVIDIA_API_KEY", "OPENCODE_API_KEY",
+            "QWEN_TOKEN_PLAN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY", "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", "QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+            "XIAOMI_API_KEY", "XIAOMI_TOKEN_PLAN_AMS_API_KEY", "XIAOMI_TOKEN_PLAN_CN_API_KEY", "XIAOMI_TOKEN_PLAN_SGP_API_KEY", "ZAI_API_KEY", "ZAI_CODING_CN_API_KEY",
+        ))
+        bin_dir = Path(self.tmp.name) / "agents"
+        bin_dir.mkdir()
+        for agent in teammod.AGENTS:
+            # A fake agent that prints the environment it was started with, and nothing else.
+            (bin_dir / agent).write_text("#!/bin/sh\nexec /usr/bin/env\n")
+            (bin_dir / agent).chmod(0o755)
+        for agent in sorted(teammod.AGENTS):
+            for safe in (False, True):
+                self.setUp()
+                fake = FakeRex()
+                fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev"}
+                with mock.patch.dict(os.environ, keys):
+                    self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
+                    args = ["spawn", "--task", "t1", "--role", "w", "--agent", agent] + (["--model", "rec/flint"] if agent == "pi" else []) + (["--safe"] if safe else [])
+                    code, out, err = self.cli(fake, *args)
+                self.assertEqual(code, 0, err)
+                argv = fake.launched[0]["argv"]
+                self.assertEqual(argv[:2 * len(keys) + 1], ["env"] + [arg for name in teammod.WORKER_UNSET_ENV for arg in ("-u", name)], agent)
+                started = subprocess.run(argv, env=dict(os.environ, PATH="{}:/usr/bin:/bin".format(bin_dir), **keys),
+                                         capture_output=True, text=True, check=True).stdout
+                names = {line.split("=", 1)[0] for line in started.splitlines()}
+                self.assertEqual(names & set(keys), set(), (agent, safe))
+                self.assertIn("REX_TEAM_ROLE=w", started.splitlines(), agent)
+                shown = json.dumps([argv, out, err, self.state()])
+                self.assertFalse([value for value in keys.values() if value in shown], (agent, safe))
 
     def test_a_version_8_record_migrates_its_workers_to_prompted(self):
         fake = FakeRex()
@@ -457,7 +507,7 @@ class SpawnTest(Fixture):
         fake.footers = {"block:01a1b969-0000-7000-8000-000000000001": "Flint (rec) │ t1-dev │ 0%/65k"}
         code, out, err = self.pi_spawn(fake, "rec/flint", "--effort", "high")
         self.assertEqual((code, out["launch"]), (0, ["pi", "--model", "rec/flint", "--thinking", "high", "--approve"]), err)
-        self.assertEqual(fake.launched[0]["argv"][3:], out["launch"])
+        self.assertEqual(agent_part(fake.launched[0]["argv"]), out["launch"])
 
     def test_pi_safe_drops_the_trust_flag(self):
         fake = FakeRex()
@@ -593,7 +643,7 @@ class SpawnTest(Fixture):
         self.assertEqual((code, out["launch"]), (0, ["copilot", "--model", "gpt-5", "--reasoning-effort", "high", "--allow-all-tools", "--allow-all-paths", "--no-ask-user"]), err)
         code, out, _ = self.cli(fake, "spawn", "--task", "t1", "--role", "other", "--agent", "copilot")
         self.assertEqual((code, out["launch"][:1]), (0, ["copilot"]))
-        self.assertEqual(fake.launched[0]["argv"][3:5], ["COPILOT_ALLOW_ALL=true", "copilot"])
+        self.assertEqual(agent_part(fake.launched[0]["argv"])[:2], ["COPILOT_ALLOW_ALL=true", "copilot"])
 
     def test_copilot_can_review_a_developer_of_another_kind_and_not_its_own(self):
         fake = FakeRex()
@@ -622,7 +672,7 @@ class SpawnTest(Fixture):
         self.assertEqual(self.cli(fake, "up", "--task", "t1", "--repo", str(self.repo))[0], 0)
         code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "dev", "--agent", "agy", "--model", "gemini-3-pro", "--effort", "xhigh")
         self.assertEqual((code, out["launch"]), (0, ["agy", "--model", "gemini-3-pro", "--effort", "xhigh", "--dangerously-skip-permissions"]), err)
-        self.assertEqual(fake.launched[0]["argv"][3:], out["launch"])
+        self.assertEqual(agent_part(fake.launched[0]["argv"]), out["launch"])
         code, _, err = self.cli(fake, "spawn", "--task", "t1", "--role", "judge", "--agent", "agy", "--effort", "medium")
         self.assertEqual((code, err["error"]["code"]), (2, "usage_error"))
 
@@ -709,7 +759,7 @@ class SpawnTest(Fixture):
         code, out, err = self.cli(fake, "spawn", "--task", "t1", "--role", "review", "--agent", "codex", "--ref", candidate, "--read-only")
         self.assertEqual(code, 0, err)
         self.assertEqual((out["branch"], out["commit"]), (None, candidate))
-        self.assertEqual(fake.launched[1]["argv"][3:], ["codex", "--dangerously-bypass-approvals-and-sandbox"])
+        self.assertEqual(agent_part(fake.launched[1]["argv"]), ["codex", "--dangerously-bypass-approvals-and-sandbox"])
 
     def test_agent_that_never_reports_ready_is_not_ready(self):
         fake = FakeRex()
