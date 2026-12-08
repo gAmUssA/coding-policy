@@ -113,9 +113,9 @@ STUB
     command -v cargo >/dev/null || { fail "cargo is required on macOS — install Rust 1.100+"; }
     local real="$TMP/real"
     mkdir -p "$real" || die "could not create $real"
-    cp -R "$ROOT/skills/rex-teamlead/rexlead-rs/Cargo.toml" "$ROOT/skills/rex-teamlead/rexlead-rs/Cargo.lock" \
-      "$ROOT/skills/rex-teamlead/rexlead-rs/rust-toolchain.toml" \
-      "$ROOT/skills/rex-teamlead/rexlead-rs/src" "$ROOT/skills/rex-teamlead/rexlead-rs/tests" "$real/" || die "could not copy the crate"
+    cp -R "$ROOT/skills/rex-teamlead/rexlead/Cargo.toml" "$ROOT/skills/rex-teamlead/rexlead/Cargo.lock" \
+      "$ROOT/skills/rex-teamlead/rexlead/rust-toolchain.toml" \
+      "$ROOT/skills/rex-teamlead/rexlead/src" "$ROOT/skills/rex-teamlead/rexlead/tests" "$real/" || die "could not copy the crate"
     # These suites read the skill and the hooks beside the crate, which the copy lacks; they run in place.
     rm "$real/tests/board_terminal.rs" "$real/tests/registered.rs" || die "could not drop the in-place suites from the copy"
     guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"

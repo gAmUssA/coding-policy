@@ -201,7 +201,7 @@ main() {
     fail setup_error "build-rexlead: cannot resolve the script's own directory — run it by its full path from the installed plugin"
     return 1
   fi
-  src="${skill_dir}/rexlead-rs"
+  src="${skill_dir}/rexlead"
   if [[ ! -f "$src/Cargo.toml" || ! -f "$src/Cargo.lock" || ! -d "$src/src" ]]; then
     fail setup_error "build-rexlead: the Rust source is missing from ${src} — reinstall the plugin with \`tessl install gamussa/coding-policy\`"
     return 1

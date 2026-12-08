@@ -45,7 +45,7 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 LEAD="session:01a1b968-0000-7000-8000-000000000001"
 ACTIVE='{"stop_hook_active": true}'
 #: The crate directory build-rexlead.sh reads, relative to the skill.
-CRATE=rexlead-rs
+CRATE=rexlead
 
 # A plugin copy holding the hook (mode 0644), the real bootstrap and a minimal crate.
 mk_plugin() { # <dir>

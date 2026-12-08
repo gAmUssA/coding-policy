@@ -85,10 +85,10 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 mk_plugin() { # <dir>
   local skill dir="$1"
   skill="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  mkdir -p "$dir/rexlead-rs" || die "could not create $dir"
+  mkdir -p "$dir/rexlead" || die "could not create $dir"
   cp "$skill/build-rexlead.sh" "$dir/" || die "could not copy build-rexlead.sh into $dir"
-  cp "$skill/rexlead-rs/Cargo.toml" "$skill/rexlead-rs/Cargo.lock" "$dir/rexlead-rs/" || die "could not copy the manifests into $dir"
-  cp -R "$skill/rexlead-rs/src" "$dir/rexlead-rs/src" || die "could not copy the sources into $dir"
+  cp "$skill/rexlead/Cargo.toml" "$skill/rexlead/Cargo.lock" "$dir/rexlead/" || die "could not copy the manifests into $dir"
+  cp -R "$skill/rexlead/src" "$dir/rexlead/src" || die "could not copy the sources into $dir"
 }
 
 # A fake uname reporting <os> for -s and <arch> for -m, in <bindir>.
@@ -259,9 +259,9 @@ hardening_cases() {
   { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
   local unreadable="$TMP/hunreadable"
   mk_plugin "$unreadable"
-  chmod 000 "$unreadable/rexlead-rs/src/lib.rs" || die "could not make a source file unreadable"
+  chmod 000 "$unreadable/rexlead/src/lib.rs" || die "could not make a source file unreadable"
   build "$unreadable" "$TMP/h15b" PATH="$bin:$fake:/usr/bin:/bin"
-  chmod 644 "$unreadable/rexlead-rs/src/lib.rs" || die "could not restore the source file"
+  chmod 644 "$unreadable/rexlead/src/lib.rs" || die "could not restore the source file"
   { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
   home="$TMP/h15c"; cache="$home/Library/Caches/coding-policy/rexlead"
   { mkdir -p "$cache/${entry##*/}" && chmod 700 "$home/Library/Caches/coding-policy" "$cache" && chmod 500 "$cache/${entry##*/}"; } || die "could not make the entry read-only"
@@ -387,7 +387,7 @@ macos_cases() {
 
   local changed="$TMP/mchanged"
   mk_plugin "$changed"
-  printf '\n// A changed source file.\n' >> "$changed/rexlead-rs/src/main.rs" || die "could not change $changed"
+  printf '\n// A changed source file.\n' >> "$changed/rexlead/src/main.rs" || die "could not change $changed"
   build "$changed" "$home" PATH="$PATH"
   local second
   second="$(printf '%s' "$OUT" | jq -r 'select(.built == true) | .binary' 2>/dev/null)"
@@ -413,11 +413,11 @@ macos_cases() {
     pass; else fail "concurrent: expected three successes on one binary and no staging left, got paths=$paths errs=$(cat "$TMP"/c[123].err)"; fi
 
   local offline="$TMP/moffline"
-  mkdir -p "$offline/rexlead-rs/src" || die "could not create $offline"
+  mkdir -p "$offline/rexlead/src" || die "could not create $offline"
   cp "$plugin/build-rexlead.sh" "$offline/" || die "could not copy build-rexlead.sh into $offline"
-  printf '[package]\nname = "rexlead"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nitoa = "=1.0.11"\n' > "$offline/rexlead-rs/Cargo.toml" || die "could not write the offline manifest"
-  printf 'fn main() {}\n' > "$offline/rexlead-rs/src/main.rs" || die "could not write the offline source"
-  printf 'version = 4\n\n[[package]]\nname = "itoa"\nversion = "1.0.11"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566673b"\n\n[[package]]\nname = "rexlead"\nversion = "0.1.0"\ndependencies = [\n "itoa",\n]\n' > "$offline/rexlead-rs/Cargo.lock" || die "could not write the offline lock"
+  printf '[package]\nname = "rexlead"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nitoa = "=1.0.11"\n' > "$offline/rexlead/Cargo.toml" || die "could not write the offline manifest"
+  printf 'fn main() {}\n' > "$offline/rexlead/src/main.rs" || die "could not write the offline source"
+  printf 'version = 4\n\n[[package]]\nname = "itoa"\nversion = "1.0.11"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566673b"\n\n[[package]]\nname = "rexlead"\nversion = "0.1.0"\ndependencies = [\n "itoa",\n]\n' > "$offline/rexlead/Cargo.lock" || die "could not write the offline lock"
   home="$TMP/m10"
   build "$offline" "$home" PATH="$PATH" CARGO_NET_OFFLINE=true
   local log
@@ -428,7 +428,7 @@ macos_cases() {
 
   local broken="$TMP/mbroken"
   mk_plugin "$broken"
-  printf 'fn broken( {\n' >> "$broken/rexlead-rs/src/main.rs" || die "could not break $broken"
+  printf 'fn broken( {\n' >> "$broken/rexlead/src/main.rs" || die "could not break $broken"
   home="$TMP/m11"
   build "$broken" "$home" PATH="$PATH"
   if [[ $RC -eq 1 && -z "$OUT" ]] && setup_error_names "could not build rexlead" \

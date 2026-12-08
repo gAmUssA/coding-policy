@@ -15,13 +15,5 @@
     "hooks",
     "scripts"
   ],
-  "pythonVersion": "3.11",
-  "executionEnvironments": [
-    {
-      "root": "skills/rex-teamlead",
-      "extraPaths": [
-        "skills/rex-teamlead"
-      ]
-    }
-  ]
+  "pythonVersion": "3.11"
 }
