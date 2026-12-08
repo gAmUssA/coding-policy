@@ -57,23 +57,35 @@ pub fn shown(path: &Path) -> Text {
     Text::from_os_bytes(path.as_os_str().as_bytes())
 }
 
-/// `home/<task>/<leaf>`, created, after checking that `home/<task>` and the
-/// leaf are directories (not symlinks) this user owns.
+/// `home/<task>/<leaf>`, each level checked before the next is created: a
+/// directory (not a symlink) this user owns. Nothing is created through a link.
 pub fn owned_dir(home: &Path, task: &str, leaf: &str) -> Result<PathBuf, Failure> {
+    fs::create_dir_all(home)?;
     let task_dir = home.join(task);
     let directory = task_dir.join(leaf);
-    fs::create_dir_all(&directory)?;
     for path in [&task_dir, &directory] {
+        match fs::symlink_metadata(path) {
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => match fs::create_dir(path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err.into()),
+            },
+            Err(err) => return Err(err.into()),
+        }
         trusted_dir(path)?;
     }
     Ok(directory)
 }
 
+fn me() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
 fn trusted_dir(path: &Path) -> Result<(), Failure> {
     let meta = fs::symlink_metadata(path)?;
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let me = unsafe { libc::geteuid() };
-    if meta.file_type().is_dir() && meta.uid() == me {
+    if meta.file_type().is_dir() && meta.uid() == me() {
         return Ok(());
     }
     Err(Failure::team(
@@ -85,26 +97,39 @@ fn trusted_dir(path: &Path) -> Result<(), Failure> {
     ))
 }
 
-/// Whether nothing exists at `path`, or a regular file this user owns
-/// (never following a symlink there): `Ok(Some(bytes))` for that file.
+fn untrusted_file(path: &Path) -> Failure {
+    Failure::team(
+        "unsafe_path",
+        format!(
+            "{} is not a regular file this user owns (a symlink, a directory or another user's entry) — move it away, then run the command again",
+            path.display()
+        ),
+    )
+}
+
+/// The bytes of the regular file this user owns at `path`, or None when
+/// nothing is there. Opened without following a symlink and checked on the
+/// open handle, so the file read is the file checked.
 pub fn owned_file(path: &Path) -> Result<Option<Vec<u8>>, Failure> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let opened = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path);
+    let mut file = match opened {
+        Ok(file) => file,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => return Err(untrusted_file(path)),
         Err(err) => return Err(err.into()),
     };
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let me = unsafe { libc::geteuid() };
-    if !meta.file_type().is_file() || meta.uid() != me {
-        return Err(Failure::team(
-            "unsafe_path",
-            format!(
-                "{} is not a regular file this user owns (a symlink, a directory or another user's entry) — move it away, then run the command again",
-                path.display()
-            ),
-        ));
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() || meta.uid() != me() {
+        return Err(untrusted_file(path));
     }
-    Ok(Some(fs::read(path)?))
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 /// Writes `bytes` to `path` through a fresh temporary file beside it, then
@@ -167,6 +192,11 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, dir.join("t1")).expect("link");
         let refused = owned_dir(&dir, "t1", "memory").expect_err("a symlinked task directory");
         assert_eq!(refused.code(), "unsafe_path");
+        assert_eq!(
+            fs::read_dir(&elsewhere).expect("target").count(),
+            0,
+            "nothing is created through the link"
+        );
         assert!(owned_dir(&dir, "t2", "memory").is_ok());
         fs::remove_dir_all(&dir).expect("clean");
     }
