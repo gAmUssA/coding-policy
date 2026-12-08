@@ -12,13 +12,25 @@
 #         test can stub it.
 # stdout: one JSON object — {"manifest": "<path>", "passed": N, "ok": bool};
 #         N sums cargo's "test result: ok. <N> passed" lines.
-# stderr: cargo's own output, then the verdict's reason when it fails.
+# stderr: cargo's own output, then the verdict's reason when it fails; a
+#         temp file the exit cleanup cannot remove adds one warning line
+#         and never changes the exit status.
 # Exit:   0 cargo exited 0 and N > 0; 1 cargo failed or ran zero tests;
-#         2 usage error, a missing manifest or cargo not found.
+#         2 usage error, a missing manifest, cargo not found or no temp file.
 
 set -euo pipefail
 
 CARGO_RE='^test result: ok\. ([0-9]+) passed'
+
+# cargo's captured output; the EXIT trap removes it.
+OUTPUT=""
+# Under `set -e` a failing rm here would end the trap with rm's status.
+cleanup() {
+  if [[ -n "$OUTPUT" ]] && ! rm -f "$OUTPUT" 2>/dev/null; then
+    echo "run-cargo-tests: warning: could not remove the temp file ${OUTPUT} — remove it by hand" >&2
+  fi
+  return 0
+}
 
 # <text> as a JSON string body: quote, backslash and control bytes escaped.
 json_escape() { # <text>
@@ -52,17 +64,21 @@ main() {
     echo "run-cargo-tests: '${cargo}' not found on PATH — install Rust (https://rustup.rs) on this runner; a missing cargo is a setup error, never a skip" >&2
     return 2
   fi
-  local dir output rc=0 line passed=0
+  local dir rc=0 line passed=0
   dir="$(cd "$(dirname "$manifest")" && pwd)"
-  output="$(mktemp)"
-  (cd "$dir" && "$cargo" test --locked --manifest-path "$dir/Cargo.toml") > "$output" 2>&1 || rc=$?
-  cat "$output" >&2
+  trap cleanup EXIT
+  if ! OUTPUT="$(mktemp 2>/dev/null)"; then
+    OUTPUT=""
+    echo "run-cargo-tests: cannot create a temp file for cargo's output — make TMPDIR (${TMPDIR:-/tmp}) exist and be writable, then rerun" >&2
+    return 2
+  fi
+  (cd "$dir" && "$cargo" test --locked --manifest-path "$dir/Cargo.toml") > "$OUTPUT" 2>&1 || rc=$?
+  cat "$OUTPUT" >&2
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" =~ $CARGO_RE ]]; then
       passed=$((passed + BASH_REMATCH[1]))
     fi
-  done < "$output"
-  rm -f "$output"
+  done < "$OUTPUT"
   local ok=false
   if (( rc == 0 && passed > 0 )); then ok=true; fi
   printf '{"manifest":"%s","passed":%d,"ok":%s}\n' "$(json_escape "$manifest")" "$passed" "$ok"

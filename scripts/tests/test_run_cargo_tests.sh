@@ -13,7 +13,10 @@
 #   3. cargo failed        -> exit 1
 #   4. cargo's directory   -> runs from the manifest's directory, --locked
 #   5. usage               -> no argument, a missing manifest, no cargo: exit 2
-#   6. real crate (macOS)  -> passes as written, fails all-ignored
+#   6. no temp file        -> a failing mktemp is exit 2 naming TMPDIR, no verdict
+#   7. cleanup failure     -> a temp file rm cannot remove keeps the verdict
+#                             and exit, adds one warning naming the file
+#   8. real crate (macOS)  -> passes as written, fails all-ignored
 #
 # Run: bash scripts/tests/test_run_cargo_tests.sh
 set -uo pipefail
@@ -77,6 +80,34 @@ STUB
   guard CARGO_BIN="$stub" -- "$TMP/none/Cargo.toml"; [[ $RC -eq 2 ]] || bad=1
   guard CARGO_BIN="$TMP/absent-cargo" -- "$crate/Cargo.toml"; [[ $RC -eq 2 && "$ERR" == *"never a skip"* ]] || bad=1
   if (( bad == 0 )); then pass; else fail "usage: expected exit 2 for no argument, a missing manifest and no cargo"; fi
+
+  # Fakes first on PATH, for the guard's process only: a mktemp that fails,
+  # and an rm that refuses every path.
+  local nomk="$TMP/nomktemp" norm="$TMP/norm"
+  mkdir -p "$nomk" "$norm" || die "could not create the fake tool directories"
+  printf '#!/bin/sh\nexit 1\n' > "$nomk/mktemp" || die "could not write the failing mktemp"
+  printf '#!/bin/sh\nexit 1\n' > "$norm/rm" || die "could not write the failing rm"
+  chmod +x "$nomk/mktemp" "$norm/rm" || die "could not chmod the fake tools"
+  : > "$log" || die "could not reset $log"
+  guard PATH="$nomk:$PATH" CARGO_BIN="$stub" FAKE_CARGO_LOG="$log" FAKE_CARGO_OUT="$ran" FAKE_CARGO_RC=0 -- "$crate/Cargo.toml"
+  if [[ $RC -eq 2 && -z "$OUT" && ! -s "$log" && "$ERR" == *"cannot create a temp file"*TMPDIR* ]]; then
+    pass; else fail "no temp file: expected exit 2, no verdict and cargo not run, got rc=$RC out=$OUT err=$ERR"; fi
+
+  local kept
+  guard PATH="$norm:$PATH" CARGO_BIN="$stub" FAKE_CARGO_LOG="$log" FAKE_CARGO_OUT="$ran" FAKE_CARGO_RC=0 -- "$crate/Cargo.toml"
+  kept="$(printf '%s\n' "$ERR" | sed -n 's/^run-cargo-tests: warning: could not remove the temp file \(.*\) — remove it by hand$/\1/p')"
+  if [[ $RC -eq 0 && -n "$kept" && -f "$kept" && "$(printf '%s\n' "$ERR" | grep -c warning)" == 1 ]] && jq -e '.ok == true and .passed == 20' <<<"$OUT" >/dev/null; then
+    pass; else fail "cleanup failure: expected exit 0, the passing verdict and one warning naming the kept file, got rc=$RC out=$OUT err=$ERR"; fi
+  if [[ -n "$kept" && -f "$kept" ]] && ! /bin/rm -f "$kept"; then
+    echo "warn: could not remove $kept" >&2
+  fi
+  guard PATH="$norm:$PATH" CARGO_BIN="$stub" FAKE_CARGO_LOG="$log" FAKE_CARGO_OUT="$ignored" FAKE_CARGO_RC=0 -- "$crate/Cargo.toml"
+  kept="$(printf '%s\n' "$ERR" | sed -n 's/^run-cargo-tests: warning: could not remove the temp file \(.*\) — remove it by hand$/\1/p')"
+  if [[ $RC -eq 1 && -n "$kept" ]] && jq -e '.ok == false' <<<"$OUT" >/dev/null; then
+    pass; else fail "cleanup failure on a failing run: expected exit 1 kept, got rc=$RC out=$OUT err=$ERR"; fi
+  if [[ -n "$kept" && -f "$kept" ]] && ! /bin/rm -f "$kept"; then
+    echo "warn: could not remove $kept" >&2
+  fi
 
   if [[ "$(uname -s)" == Darwin ]]; then
     command -v cargo >/dev/null || { fail "cargo is required on macOS — install Rust 1.100+"; }
