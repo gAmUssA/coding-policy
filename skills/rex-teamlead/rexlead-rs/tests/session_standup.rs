@@ -1020,7 +1020,7 @@ fn due(f: &Fixture, fake: &Rc<FakeRex>) -> Value {
 }
 
 #[test]
-fn test_a_team_with_no_assignment_only_sets_its_baseline() {
+fn test_a_team_with_no_assignment_only_sets_its_baseline_through_status() {
     let f = Fixture::new("rc-baseline");
     let fake = started(&f, false);
     let retro = due(&f, &fake);
@@ -1032,7 +1032,7 @@ fn test_a_team_with_no_assignment_only_sets_its_baseline() {
 }
 
 #[test]
-fn test_work_with_no_retrospective_is_due_at_once() {
+fn test_work_with_no_retrospective_is_due_at_once_through_status() {
     let f = Fixture::new("rc-due");
     let fake = started(&f, true);
     let retro = due(&f, &fake);
@@ -1044,7 +1044,7 @@ fn test_work_with_no_retrospective_is_due_at_once() {
 }
 
 #[test]
-fn test_a_retrospective_inside_the_interval_means_not_due() {
+fn test_a_retrospective_inside_the_interval_means_not_due_through_status() {
     let f = Fixture::new("rc-inside");
     let fake = started(&f, true);
     retro_at(&f, 24 * HOUR - 1, Some(RETRO));
@@ -1056,7 +1056,7 @@ fn test_a_retrospective_inside_the_interval_means_not_due() {
 }
 
 #[test]
-fn test_a_retrospective_exactly_one_interval_old_is_due_again() {
+fn test_a_retrospective_exactly_one_interval_old_is_due_again_through_status() {
     let f = Fixture::new("rc-exact");
     let fake = started(&f, true);
     retro_at(&f, 24 * HOUR, Some(RETRO));
@@ -1066,7 +1066,7 @@ fn test_a_retrospective_exactly_one_interval_old_is_due_again() {
 }
 
 #[test]
-fn test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt() {
+fn test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt_through_status() {
     let f = Fixture::new("rc-missing");
     let fake = started(&f, true);
     retro_at(&f, HOUR, None);
@@ -1089,7 +1089,7 @@ fn test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_
 }
 
 #[test]
-fn test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one() {
+fn test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one_through_status() {
     let f = Fixture::new("rc-older-verified");
     let fake = started(&f, true);
     retro_at(&f, 30 * HOUR, Some(RETRO));
@@ -1102,7 +1102,7 @@ fn test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one() {
 }
 
 #[test]
-fn test_the_latest_retrospective_decides_not_the_oldest() {
+fn test_the_latest_retrospective_decides_not_the_oldest_through_status() {
     let f = Fixture::new("rc-latest");
     let fake = started(&f, true);
     retro_at(&f, 9 * 24 * HOUR, Some(RETRO));

@@ -138,7 +138,7 @@ fn test_a_lead_outside_rex_does_not_unbind_the_round() {
 }
 
 #[test]
-fn test_a_malformed_lead_session_is_corrupt() {
+fn test_a_malformed_lead_session_is_corrupt_through_status() {
     let f = Fixture::new("up-bad-lead");
     let fake = FakeRex::new();
     up(&f, &fake);
@@ -158,7 +158,7 @@ fn test_a_malformed_lead_session_is_corrupt() {
 }
 
 #[test]
-fn test_a_version_6_record_is_migrated_with_no_lead_bound() {
+fn test_a_version_6_record_is_migrated_with_no_lead_bound_through_status() {
     let f = Fixture::new("up-v6");
     let fake = FakeRex::new();
     up(&f, &fake);
