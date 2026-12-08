@@ -25,7 +25,10 @@ One Cargo package, `skills/rex-teamlead/rexlead-rs`, holds a library and the `re
 binary, with `Cargo.lock` committed and the toolchain pinned in `rust-toolchain.toml`.
 It ports the Python command line first: every subcommand and option parses as Python 3.13's
 argparse parses them, usage errors answer the same `{"error": …}` envelope with exit 2, and
-every command answers `not_ported` until a later slice ports it. Slices add a crate only
+every command answers `not_ported` until a later slice ports it. Numbers accept what
+Python 3.13's `int` and `float` accept: Unicode 15.1 decimal digits and whitespace, PEP 515
+underscores and at most 4,300 integer digits. The one bounded contract: an integer beyond
+`i64` keeps only its sign, which every option's range check refuses. Slices add a crate only
 when they use it, each with its version and the standard-library alternative rejected; the
 first slice uses none.
 
@@ -33,21 +36,25 @@ first slice uses none.
 `~/Library/Caches/coding-policy/rexlead/<arch>-<key>/`, keyed by the hash of the manifest,
 lock file and sources. Cargo runs `--locked` from the cache under a cleared environment.
 Concurrent first runs build in isolation and publish by atomic rename, and the binary is
-the only ready marker. Only macOS on Apple Silicon is supported.
+the only ready marker. Every cache directory and the binary must be the user's own, no
+symlink, and writable by nobody else, or the bootstrap refuses; the build log it keeps on
+failure is redacted of credentials. Only macOS on Apple Silicon is supported.
 
 `scripts/rexlead-coverage.tsv` maps every Python test to its Rust test, `pending`, or
 `dropped` with a reason, and `scripts/check-rexlead-coverage.py` keeps it complete.
 Python stays the only live implementation until a cutover slice selects the Rust binary
-in `rex-team.sh`.
+in `rex-team.sh`. The publish job runs rustfmt, clippy and the guarded `cargo test` on the
+commit it publishes, and publishes only that commit or its own release commit.
 
 ## Consequences
 
 Consumers need cargo 1.100 or later and, for the first build, the network when the lock
 names crates; a warm cache needs neither. Nothing compiled enters git or the published
-plugin (`target/` is in `.gitignore` and `.tesslignore`). Rust checks run only where
-`uname -s` is Darwin, in a macOS arm64 CI job and in `scripts/run-tests.sh` and
-`scripts/run-diagnostics.sh` on macOS; Linux jobs skip them with a note. Intel Macs and
-other systems need their own build evidence before they are supported. Old cache entries
-are not pruned yet. `hooks/stop-handoff-hygiene.sh` does not run the Rust checks on the
-changed set yet; a follow-up adds them. Each later slice ports commands with their
-Python tests moved from `pending` to a Rust test, and the Stop hook must never build.
+plugin (`target/` is in `.gitignore` and `.tesslignore`). The bootstrap and the
+Darwin-selected gates in `scripts/run-tests.sh` and `scripts/run-diagnostics.sh` are proven
+only by the PR's macOS arm64 job; Linux jobs skip them with a note, and the publish job
+proves the library and CLI on Linux. Intel Macs and other systems need their own build
+evidence before they are supported. Old cache entries are not pruned yet.
+`hooks/stop-handoff-hygiene.sh` does not run the Rust checks on the changed set; #187
+tracks adding them without the Stop hook building rexlead. Each later slice ports commands
+with their Python tests moved from `pending` to a Rust test.
