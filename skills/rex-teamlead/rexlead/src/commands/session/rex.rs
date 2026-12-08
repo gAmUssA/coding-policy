@@ -485,7 +485,8 @@ impl Rex {
         if accept(record.as_ref()) {
             return Ok(record);
         }
-        let deadline = Instant::now() + duration(timeout_sec);
+        // A budget past what the clock can hold never runs out, as Python's float deadline does not.
+        let deadline = Instant::now().checked_add(duration(timeout_sec));
         let mut pending: Vec<u8> = Vec::new();
         loop {
             while let Some(end) = pending.iter().position(|&b| b == b'\n') {
@@ -497,7 +498,9 @@ impl Rex {
                     return Ok(Some(record));
                 }
             }
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = deadline.map_or(Duration::MAX, |deadline| {
+                deadline.saturating_duration_since(Instant::now())
+            });
             if left.is_zero() {
                 return Err(RexError::Timeout(format!(
                     "block {} did not reach the awaited state within {}s",

@@ -150,7 +150,8 @@ pub fn run_check(shell: &OsStr, command: &OsStr, cwd: &Path, timeout: u64) -> Re
         }
     };
     let pgid = i32::try_from(child.id()).unwrap_or(0);
-    let deadline = started + Duration::from_secs(timeout);
+    // A timeout past what the clock can hold never expires, as Python's float deadline does not.
+    let deadline = started.checked_add(Duration::from_secs(timeout));
     let mut reasons = Vec::new();
     let status = loop {
         match child.try_wait() {
@@ -167,7 +168,7 @@ pub fn run_check(shell: &OsStr, command: &OsStr, cwd: &Path, timeout: u64) -> Re
             let _reaped = child.wait();
             return Err(interrupted());
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             kill_group(pgid);
             if !reaped_within(&mut child, CHECK_KILL_SETTLE) {
                 // The group remains ours while any member lives; try once more before giving up on it.

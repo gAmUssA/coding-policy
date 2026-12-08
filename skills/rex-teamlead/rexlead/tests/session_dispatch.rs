@@ -915,3 +915,20 @@ fn test_a_blocked_obligation_never_carries_rexs_own_kind_text() {
     assert!(detail.contains("dialog"));
     assert!(!detail.contains("secret"));
 }
+
+#[test]
+fn a_wait_whose_timeout_is_beyond_the_clock_still_waits_and_answers() {
+    let f = Fixture::new("wt-huge");
+    let fake = FakeRex::new();
+    let (block, sent) = dispatched(&f, &fake);
+    deliver(&sent, "done\n");
+    fake.queue(event(&block, &status("done", AFTER)));
+    // Past i64: the parser keeps its sign, and the deadline must saturate rather than overflow the clock.
+    let ran = wait(&f, &fake, "99999999999999999999");
+    assert_eq!(
+        (ran.code, ran.out(&["delivered"])),
+        (0, &Value::Bool(true)),
+        "{:?}",
+        ran.err
+    );
+}

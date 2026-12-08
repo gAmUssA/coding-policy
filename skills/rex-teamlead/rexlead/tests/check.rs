@@ -1523,3 +1523,15 @@ fn an_interrupt_while_the_tab_label_hangs_kills_rex_and_answers_check_interrupte
     // The verdict is saved before the label is set, as team.py does.
     assert_eq!(c.recorded_verdict(), "pass");
 }
+
+#[test]
+fn a_check_timeout_beyond_the_clock_never_expires_and_the_check_answers() {
+    let c = Checked::new("huge-timeout");
+    let (exit, out, err, stderr) =
+        c.check_as("dev", &c.tip, &["true"], Some("99999999999999999999"));
+    assert_eq!(
+        (exit, s(&out, &["verdict"])),
+        (0, "pass"),
+        "{err:?} {stderr}"
+    );
+}
