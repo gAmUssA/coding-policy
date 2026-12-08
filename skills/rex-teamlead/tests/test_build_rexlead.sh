@@ -107,12 +107,10 @@ portable_cases() {
   mk_plugin "$plugin"
   mk_uname "$bin" Darwin arm64
 
-  # 1. Usage.
   OUT="$(env HOME="$TMP/h1" PATH="$bin:$PATH" bash "$plugin/build-rexlead.sh" now 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
   if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERR" | jq -e '.error.code == "usage_error"' >/dev/null 2>&1; then
     pass; else fail "usage: expected exit 2 usage_error, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 2. Platform.
   local platform os arch
   for platform in "Linux x86_64" "Darwin x86_64"; do
     os="${platform% *}" arch="${platform#* }"
@@ -123,7 +121,6 @@ portable_cases() {
       pass; else fail "platform $platform: expected setup_error and no cache, got rc=$RC out=$OUT err=$ERR"; fi
   done
 
-  # 3. Unwritable cache.
   home="$TMP/h3"
   mkdir -p "$home/Library/Caches" || die "could not create $home/Library/Caches"
   chmod 555 "$home/Library/Caches" || die "could not make $home/Library/Caches read-only"
@@ -132,7 +129,6 @@ portable_cases() {
     && setup_error_names "\`ls -ld $home/Library/Caches\`"; then
     pass; else fail "unwritable cache: expected setup_error naming the cache, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 4. No cargo.
   local dir
   for dir in /usr/bin /bin; do
     [[ ! -e "$dir/cargo" ]] || die "$dir/cargo exists, so a PATH without cargo cannot be built here"
@@ -145,7 +141,6 @@ portable_cases() {
     && [[ -z "$(find "$cache" -type f -name rexlead -o -name '.stage.*')" ]]; then
     pass; else fail "no cargo: expected setup_error naming cargo and nothing published, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 5. Missing source.
   local bare="$TMP/bare"
   mkdir -p "$bare" || die "could not create $bare"
   cp "$plugin/build-rexlead.sh" "$bare/" || die "could not copy build-rexlead.sh into $bare"
@@ -193,7 +188,6 @@ hardening_cases() {
   mk_fake_cargo "$fake" build
   mk_fake_cargo "$leak" fetch-leak
 
-  # 13. Redaction.
   home="$TMP/h13"
   build "$plugin" "$home" PATH="$bin:$leak:/usr/bin:/bin"
   log="$(printf '%s' "$ERR" | jq -r '.error.message' 2>/dev/null | sed -n 's/.*output is in \(.*\)$/\1/p')"
@@ -201,7 +195,6 @@ hardening_cases() {
     && ! grep -q 'PLACEHOLDER' "$log" && [[ "$ERR" != *PLACEHOLDER* ]]; then
     pass; else fail "redaction: expected a kept log without credentials, got rc=$RC err=$ERR log=$(cat "$log" 2>&1)"; fi
 
-  # 14. Unsafe cache.
   home="$TMP/h14a"; cache="$home/Library/Caches/coding-policy/rexlead"
   { mkdir -p "$cache" && chmod 777 "$cache"; } || die "could not make $cache world-writable"
   : > "$fake/cargo.log"
@@ -226,7 +219,6 @@ hardening_cases() {
   { [[ $RC -eq 1 && -z "$OUT" && -z "$(ls -A "$TMP/elsewhere-cache")" ]] && one_envelope; } || bad=1
   if (( bad == 0 )); then pass; else fail "unsafe cache: expected every unsafe cache refused with nothing written"; fi
 
-  # 15. One envelope.
   bad=0
   mkdir -p "$TMP/hbadbin" || die "could not create $TMP/hbadbin"
   { printf '#!/bin/sh\necho probe-uname-failure >&2\nexit 7\n' > "$TMP/hbadbin/uname" && chmod +x "$TMP/hbadbin/uname"; } || die "could not write the failing uname"
@@ -257,7 +249,6 @@ macos_cases() {
   before="$(tree_state "$plugin")"
   chmod -R a-w "$plugin" || die "could not make $plugin read-only"
 
-  # 6. Cold build from a read-only plugin.
   build "$plugin" "$home" PATH="$PATH"
   cache="$home/Library/Caches/coding-policy/rexlead"
   binary="$(printf '%s' "$OUT" | jq -r 'select(.built == true) | .binary' 2>/dev/null)"
@@ -270,12 +261,10 @@ macos_cases() {
     && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
     pass; else fail "cold build: expected a built binary in the 0700 cache and an unchanged plugin, got rc=$RC out=$OUT err=$ERR mode=$mode answer=$answer"; fi
 
-  # 7. Warm cache without cargo.
   build "$plugin" "$home" PATH="/usr/bin:/bin"
   if [[ $RC -eq 0 && -z "$ERR" ]] && printf '%s' "$OUT" | jq -e --arg b "$binary" '.built == false and .binary == $b' >/dev/null 2>&1; then
     pass; else fail "warm cache: expected the cached binary without cargo, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 8. A changed source builds under a new key.
   local changed="$TMP/mchanged"
   mk_plugin "$changed"
   printf '\n// A changed source file.\n' >> "$changed/rexlead-rs/src/main.rs" || die "could not change $changed"
@@ -285,7 +274,6 @@ macos_cases() {
   if [[ $RC -eq 0 && -x "$second" && "$second" != "$binary" && -x "$binary" ]]; then
     pass; else fail "new source: expected a second binary under a new key, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 9. Concurrent first runs.
   home="$TMP/m9"
   local n
   for n in 1 2 3; do
@@ -304,7 +292,6 @@ macos_cases() {
     && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
     pass; else fail "concurrent: expected three successes on one binary and no staging left, got paths=$paths errs=$(cat "$TMP"/c[123].err)"; fi
 
-  # 10. Offline with a dependency the cache lacks.
   local offline="$TMP/moffline"
   mkdir -p "$offline/rexlead-rs/src" || die "could not create $offline"
   cp "$plugin/build-rexlead.sh" "$offline/" || die "could not copy build-rexlead.sh into $offline"
@@ -319,7 +306,6 @@ macos_cases() {
     && [[ -z "$(find "$home" -name rexlead -type f)" ]]; then
     pass; else fail "offline: expected a fetch setup_error naming a kept log, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 11. A compile error.
   local broken="$TMP/mbroken"
   mk_plugin "$broken"
   printf 'fn broken( {\n' >> "$broken/rexlead-rs/src/main.rs" || die "could not break $broken"
@@ -329,7 +315,6 @@ macos_cases() {
     && [[ -z "$(find "$home" -name rexlead -type f)" ]]; then
     pass; else fail "compile error: expected a build setup_error and nothing published, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 12. A consumer's cargo configuration does not reach the build.
   local consumer="$TMP/consumer"
   mkdir -p "$consumer/.cargo" || die "could not create $consumer"
   printf '[build]\ntarget-dir = "%s"\nrustflags = ["--bogus-flag"]\n' "$consumer/redirected" > "$consumer/.cargo/config.toml" || die "could not write the consumer config"

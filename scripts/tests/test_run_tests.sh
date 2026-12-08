@@ -412,7 +412,7 @@ else
 fi
 rm -rf "$base"
 
-# --- Cargo packages: suites on macOS, judged by cargo's own test counts ---
+# Cargo packages: suites on macOS, judged by cargo's own test counts.
 # The fake cargo logs its argv, prints $FAKE_CARGO_OUT and exits $FAKE_CARGO_RC.
 fakes="$(mktemp -d)"
 cat > "$fakes/cargo" <<'FAKE'

@@ -95,7 +95,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Choose 
 Python tooling requires Python 3.11+ and `uv`. `scripts/run-tests.sh` also runs each Python suite through that `uv run` form, and the tests and publish workflows install a pinned `uv` and run the command below. The Python suites use the standard library; no dependency lock file is needed for these commands.
 
 ```
-bash scripts/run-diagnostics.sh   # shellcheck + pyright at zero findings
+bash scripts/run-diagnostics.sh   # shellcheck + pyright (+ rustfmt, clippy on macOS) at zero findings
 bash scripts/check-rules-budget.sh      # rules/*.md total within its byte budget
 bash scripts/check-conflict-markers.sh  # no leftover merge-conflict markers
 uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh

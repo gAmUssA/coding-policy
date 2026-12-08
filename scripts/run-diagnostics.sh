@@ -6,7 +6,7 @@
 # scripts/run-tests.sh — CI calls it on every PR (tests.yml) before the
 # unit suites.
 #
-# Both engines always run (explicit rc capture, not error suppression per
+# Every engine always runs (explicit rc capture, not error suppression per
 # rules/error-handling.md) so one invocation surfaces every finding.
 #
 # Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
@@ -37,7 +37,7 @@
 #             a fixture tree.
 #             pyright always runs against pyrightconfig.json at the cwd,
 #             independent of base-dir.
-# Exit: 0 if both engines report zero findings, 1 on any finding, 2 on
+# Exit: 0 if every engine reports zero findings, 1 on any finding, 2 on
 #       setup error (base dir missing, no scripts found, engine absent).
 
 set -uo pipefail
