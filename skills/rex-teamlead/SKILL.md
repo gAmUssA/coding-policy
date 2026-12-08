@@ -13,11 +13,11 @@ description: >
 
 Process steps in order. Do not skip ahead.
 
-Every command below runs `team`, the `rex-team.sh` launcher; its header and
+Every command below runs `team`, the `skills/rex-teamlead/rex-team.sh` launcher; its header and
 `skills/rex-teamlead/rexlead/src/lib.rs` carry the contract: one JSON object on
 stdout, `{"error":{"code","message"}}` on stderr, exit 0, 1 or 2. Worker state
 and delivery come only from the command's JSON, never from reading a tab.
-`rex-team.sh` runs the Rust `rexlead` binary, built with cargo 1.100+ on the
+`skills/rex-teamlead/rex-team.sh` runs the Rust `rexlead` binary, built with cargo 1.100+ on the
 first command of each plugin version (macOS on Apple Silicon only); give that
 first call a few minutes. A `setup_error` from the build names its fix. The
 commands name the session, tabs, panes, branches and worktrees as the Naming
@@ -190,7 +190,9 @@ Allow-all mode (`rules/agent-team-operation.md` Workers):
 
 - `spawn` starts each worker in its agent's allow-all mode
 - `--safe` keeps the agent's prompts; the operator answers them in the tab
-- Every worker starts with the API-key and cloud-billing variables removed, and pi runs only on a local provider (`state-schema.md` Worker Environment); no flag keeps one
+- Every worker starts with the API-key and cloud-billing variables removed (`skills/rex-teamlead/state-schema.md` Worker Environment)
+- pi runs only on a local provider (`skills/rex-teamlead/state-schema.md` Worker Environment)
+- No flag keeps a removed variable or seats pi on a hosted provider
 
 `not_ready` means a startup dialog the agent does not report. Tell the
 operator which tab (`dev · <agent>`) waits on them, then run this step again:
