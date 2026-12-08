@@ -12,8 +12,10 @@
 # Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
 # Cargo package under the scanned roots (a Cargo.toml outside any target/
 # directory) also runs `cargo fmt --check` and `cargo clippy --all-targets
-# --locked -- -D warnings`, and cargo becomes a required engine. Elsewhere the
-# packages are skipped with a note: rexlead builds on macOS only.
+# --locked -- -D warnings`, and cargo becomes a required engine. Each cargo
+# command runs from its package's directory, so rustup honors the toolchain
+# that directory's rust-toolchain.toml pins. Elsewhere the packages are
+# skipped with a note: rexlead builds on macOS only.
 #
 # `set -uo pipefail`, not `set -euo pipefail`: this script takes
 # rules/error-handling.md Shell Error Handling's carve-out for a script
@@ -111,6 +113,12 @@ main() {
       return 2
     fi
   done
+  # An absolute cargo path survives the per-package cd below.
+  local cargo=""
+  if (( rust )); then
+    cargo="$(command -v "${CARGO_BIN:-cargo}")"
+    [[ "$cargo" == /* ]] || cargo="$PWD/$cargo"
+  fi
 
   # NUL-safe discovery (a Unix path may contain spaces or newlines). A temp
   # file keeps find's exit observable through the pipe (see run-tests.sh).
@@ -153,16 +161,22 @@ main() {
   echo "" >&2
 
   if (( rust )); then
+    local dir
     for pkg in "${packages[@]}"; do
+      if ! dir="$(cd "$(dirname "$pkg")" && pwd)"; then
+        echo "  ✗ cannot enter the directory of $pkg — check its permissions" >&2
+        rc=1
+        continue
+      fi
       echo "▶ rustfmt ($pkg)" >&2
-      if "${CARGO_BIN:-cargo}" fmt --check --manifest-path "$pkg"; then
+      if (cd "$dir" && "$cargo" fmt --check --manifest-path "$dir/Cargo.toml"); then
         echo "  ✓ rustfmt clean" >&2
       else
         echo "  ✗ rustfmt findings" >&2
         rc=1
       fi
       echo "▶ clippy ($pkg)" >&2
-      if "${CARGO_BIN:-cargo}" clippy --all-targets --locked --manifest-path "$pkg" -- -D warnings; then
+      if (cd "$dir" && "$cargo" clippy --all-targets --locked --manifest-path "$dir/Cargo.toml" -- -D warnings); then
         echo "  ✓ clippy clean" >&2
       else
         echo "  ✗ clippy findings" >&2

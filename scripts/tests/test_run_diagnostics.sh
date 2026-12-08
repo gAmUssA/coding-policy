@@ -180,7 +180,8 @@ t_missing_engine_exits_two() {
 }
 
 # Rust: a fixture with one Cargo package, a stub cargo logging its argv and
-# exiting $STUB_CARGO_RC, and a fake uname reporting <os>. Sets RC and LOG.
+# working directory and exiting $STUB_CARGO_RC, and a fake uname reporting
+# <os>. Sets RC and LOG.
 invoke_rust() { # <fixture> <os> <cargo-rc>
   local d="$1"
   mkdir -p "$d/base/skills/rs/crate" "$d/$2"
@@ -189,6 +190,7 @@ invoke_rust() { # <fixture> <os> <cargo-rc>
   cat > "$d/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 echo "cargo $*" >> "$STUB_LOG"
+echo "cwd $(pwd -P)" >> "$STUB_LOG"
 exit "${STUB_CARGO_RC:-0}"
 STUB
   chmod +x "$d/$2/uname" "$d/bin/cargo"
@@ -201,12 +203,16 @@ STUB
 t_rust_checks_run_on_macos() {
   local d; d=$(make_fixture)
   invoke_rust "$d" Darwin 0
-  local crate="$d/base/skills/rs/crate/Cargo.toml" fmt clippy
+  local crate="$d/base/skills/rs/crate/Cargo.toml" fmt clippy dir cwds
   fmt=$(grep -cxF "cargo fmt --check --manifest-path $crate" "$LOG")
   clippy=$(grep -cxF "cargo clippy --all-targets --locked --manifest-path $crate -- -D warnings" "$LOG")
+  # rustup selects the toolchain from the working directory's rust-toolchain.toml.
+  dir="$(cd "$d/base/skills/rs/crate" && pwd -P)"
+  cwds=$(grep -cxF "cwd $dir" "$LOG")
   rm -rf "$d"
   assert_eq "exit" "0" "$RC" || return 1
-  assert_eq "rustfmt and clippy each ran once" "1 1" "$fmt $clippy"
+  assert_eq "rustfmt and clippy each ran once" "1 1" "$fmt $clippy" || return 1
+  assert_eq "both ran from the package's directory" "2" "$cwds"
 }
 
 t_rust_finding_exits_one_and_runs_both() {
