@@ -108,9 +108,8 @@ main() {
     echo "run-diagnostics: note: skipped rustfmt and clippy for ${#packages[@]} Cargo package(s) — they run on macOS only" >&2
   fi
 
-  local engine engines="shellcheck pyright"
-  if (( rust )); then engines+=" ${CARGO_BIN:-cargo}"; fi
-  for engine in $engines; do
+  local engine
+  for engine in shellcheck pyright; do
     if ! command -v "$engine" >/dev/null 2>&1; then
       echo "run-diagnostics: $engine not installed — install it in CI (see .github/workflows/tests.yml)" >&2
       return 2
@@ -119,7 +118,10 @@ main() {
   # An absolute cargo path survives the per-package cd below.
   local cargo=""
   if (( rust )); then
-    cargo="$(command -v "${CARGO_BIN:-cargo}")"
+    if ! cargo="$(command -v "${CARGO_BIN:-cargo}" 2>/dev/null)"; then
+      echo "run-diagnostics: ${CARGO_BIN:-cargo} not installed — install it in CI (see .github/workflows/tests.yml)" >&2
+      return 2
+    fi
     [[ "$cargo" == /* ]] || cargo="$PWD/$cargo"
   fi
 

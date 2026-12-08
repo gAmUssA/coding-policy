@@ -511,6 +511,29 @@ while IFS= read -r k; do
 done <<<"$kept"
 rm -rf "$base" "$tools" "$errf"
 
+# --- the runner's own directory: a dirname that fails, or names a missing
+# directory, is a setup error with the JSON summary and runs no suite ---
+tools="$(mktemp -d)" || die "mktemp failed"
+{ mkdir -p "$tools/nodirname" "$tools/baddirname" \
+  && printf '#!/bin/sh\nexit 1\n' > "$tools/nodirname/dirname" \
+  && printf '#!/bin/sh\necho %s\n' "$tools/nowhere" > "$tools/baddirname/dirname" \
+  && chmod +x "$tools/nodirname/dirname" "$tools/baddirname/dirname"; } || die "could not write the fake dirnames"
+make_base
+# shellcheck disable=SC2016 # expands inside the generated fixture, by design
+add_sh_body "$base" ran 'touch "${0%/*}/ran"; echo "test-summary: passed=1 failed=0 token=$TEST_SUMMARY_TOKEN"'
+errf="$(mktemp)" || die "mktemp failed"
+for fake in nodirname baddirname; do
+  OUT="$(PATH="$tools/$fake:$PATH" "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+  ERR="$(cat "$errf")"
+  if [[ "$CODE" == 2 && "$(jq -r .suites <<<"$OUT")" == 0 && ! -e "$base/skills/ran/tests/ran" ]] \
+    && jq -e '.error | test("cannot resolve the runner.s own directory")' <<<"$OUT" >/dev/null; then
+    pass "a $fake runner directory -> exit 2 with a JSON setup error"
+  else
+    fail "$fake: code=$CODE out=$OUT err=$ERR"
+  fi
+done
+rm -rf "$base" "$tools" "$errf"
+
 echo ""
 echo "run-tests.sh: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"
 echo "test-summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} token=${SUMMARY_TOKEN}"

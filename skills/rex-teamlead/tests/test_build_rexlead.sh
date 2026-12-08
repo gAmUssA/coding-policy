@@ -41,7 +41,8 @@
 #  14. Unsafe cache     -> a group- or world-writable cache, a symlinked
 #                          cache, a symlinked entry and a non-file binary are
 #                          refused; nothing is written outside the cache.
-#  15. One envelope     -> a failing uname, an unreadable source and an
+#  15. One envelope     -> a failing uname, a dirname that fails or names a
+#                          missing directory, an unreadable source and an
 #                          unwritable entry each leave one JSON object on
 #                          stderr and exit 1.
 #  16. Cleanup failure  -> a staging directory the exit cleanup cannot remove
@@ -269,6 +270,16 @@ hardening_cases() {
   { printf '#!/bin/sh\necho probe-uname-failure >&2\nexit 7\n' > "$TMP/hbadbin/uname" && chmod +x "$TMP/hbadbin/uname"; } || die "could not write the failing uname"
   build "$plugin" "$TMP/h15a" PATH="$TMP/hbadbin:$fake:/usr/bin:/bin"
   { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
+  local fakedir
+  { mkdir -p "$TMP/hnodirname" "$TMP/hbaddirname" \
+    && printf '#!/bin/sh\nexit 1\n' > "$TMP/hnodirname/dirname" \
+    && printf '#!/bin/sh\necho %s\n' "$TMP/nowhere" > "$TMP/hbaddirname/dirname" \
+    && chmod +x "$TMP/hnodirname/dirname" "$TMP/hbaddirname/dirname"; } || die "could not write the fake dirnames"
+  for fakedir in hnodirname hbaddirname; do
+    build "$plugin" "$TMP/h15-$fakedir" PATH="$TMP/$fakedir:$bin:$fake:/usr/bin:/bin"
+    { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope && setup_error_names "cannot resolve the script's own directory"; } \
+      || { bad=1; echo "  $fakedir: rc=$RC err=$ERR" >&2; }
+  done
   local unreadable="$TMP/hunreadable"
   mk_plugin "$unreadable"
   chmod 000 "$unreadable/rexlead-rs/src/lib.rs" || die "could not make a source file unreadable"
@@ -279,7 +290,7 @@ hardening_cases() {
   { mkdir -p "$cache/${entry##*/}" && chmod 700 "$home/Library/Caches/coding-policy" "$cache" && chmod 500 "$cache/${entry##*/}"; } || die "could not make the entry read-only"
   build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
   { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
-  if (( bad == 0 )); then pass; else fail "one envelope: expected exit 1 and one JSON line for a failing uname, unreadable source and unwritable entry, last rc=$RC err=$ERR"; fi
+  if (( bad == 0 )); then pass; else fail "one envelope: expected exit 1 and one JSON line for a failing uname, a bad dirname, an unreadable source and an unwritable entry, last rc=$RC err=$ERR"; fi
 
   local pin="$TMP/hpin" stage
   mk_fake_cargo "$pin" pin-stage

@@ -177,7 +177,7 @@ main() {
   fi
 
   local skill_dir src
-  if ! skill_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; then
+  if ! skill_dir="$(dirname "${BASH_SOURCE[0]}")" || ! skill_dir="$(cd "$skill_dir" 2>/dev/null && pwd)"; then
     fail setup_error "build-rexlead: cannot resolve the script's own directory — run it by its full path from the installed plugin"
     return 1
   fi

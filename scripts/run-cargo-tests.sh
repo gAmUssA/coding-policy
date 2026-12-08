@@ -16,7 +16,8 @@
 #         temp file the exit cleanup cannot remove adds one warning line
 #         and never changes the exit status.
 # Exit:   0 cargo exited 0 and N > 0; 1 cargo failed or ran zero tests;
-#         2 usage error, a missing manifest, cargo not found or no temp file.
+#         2 usage error, a missing manifest, an unresolvable manifest
+#         directory, cargo not found or no temp file.
 
 set -euo pipefail
 
@@ -65,7 +66,10 @@ main() {
     return 2
   fi
   local dir rc=0 line passed=0
-  dir="$(cd "$(dirname "$manifest")" && pwd)"
+  if ! dir="$(dirname "$manifest")" || ! dir="$(cd "$dir" 2>/dev/null && pwd)"; then
+    echo "run-cargo-tests: cannot resolve the directory of ${manifest} — check that \`dirname\` runs and the directory is searchable, then rerun" >&2
+    return 2
+  fi
   trap cleanup EXIT
   if ! OUTPUT="$(mktemp 2>/dev/null)"; then
     OUTPUT=""
