@@ -27,7 +27,9 @@ never migrating, locking or writing, and groups tasks by the main checkout that
 record or settings file degrades only its own row or project. The board emits versioned
 JSON with a plain-text `markdown` projection no wider than `--width`; the terminal view is
 external `watch` running `skills/rex-teamlead/board-view.sh`, which renders that projection
-at the pane's width and pages it, not a TUI.
+at the pane's width and pages it, not a TUI. The operator reaches the board through its own
+read-only `rex-board` skill, an action router kept apart from the sequential `rex-teamlead`
+round workflow; the code and its references stay under `skills/rex-teamlead`.
 Each repository's operator-authored `.rex-team/board.json`, read from the main checkout's
 working copy, renames, reorders and combines the six fixed stages into display columns and
 defines nothing else. Unknown stays unknown. Contracts: `skills/rex-teamlead/state-schema.md`

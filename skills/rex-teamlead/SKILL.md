@@ -6,9 +6,7 @@ description: >
   its own worktree, dispatched with a brief and awaited on the agent's own Rex
   program status plus a nonce-bound report file. Use when the operator asks to
   run the team, dispatch workers, or have a change built and reviewed by
-  separate agents inside Rex. Also use when the operator asks to show the Rex
-  project board, the board of every team task, or the project status of Rex
-  rounds. Standalone tasks skip this skill.
+  separate agents inside Rex. Standalone tasks skip this skill.
 ---
 
 # Rex Team Lead Skill
@@ -59,12 +57,8 @@ Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
 
 The operator asking where everyone stands mid-round: run `standup`, which prints a
 table from the record and Rex's live status, and relay the table without commentary.
-The operator asking for a board of every task by project: run `board`, or open its live
-terminal view as the reference describes, and relay its `markdown` without commentary:
-
-```text
-skills/rex-teamlead/references/board.md
-```
+The operator asking for a board of every task by project: invoke `Skill(skill: "rex-board")`;
+this skill never shows the board.
 
 The operator asking each worker to speak for itself: run `standup --ask`, which sends the
 four-line question (DONE, PLAN, BLOCKED, REPORT) to every ready worker and relay the
