@@ -173,6 +173,7 @@ pub fn status(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             .map_or(Usage::Unknown(Reason::NoWindow), |agent| usage.usage(agent));
         let mut entry = object! {
             "agent" => worker.get("agent").cloned().unwrap_or(Value::Null),
+            "block" => worker.get("block").cloned().unwrap_or(Value::Null),
             "state" => state,
             "delivered" => delivered(worker)?,
             "check" => worker.get("check").cloned().unwrap_or(Value::Null),
@@ -496,8 +497,10 @@ pub fn down(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     }
     Ok(object! {
         "task" => task,
+        "session" => session,
         "closed" => closed,
         "worktrees_removed" => removed,
         "worktrees_kept" => kept,
+        "workers_left" => records::workers(&record).len(),
     })
 }
