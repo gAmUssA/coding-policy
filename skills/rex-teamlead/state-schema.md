@@ -201,15 +201,17 @@ agent and its latest outcome.
 
 ## Worker Environment
 
-Every worker runs on the operator's subscriptions, never on an API key. Rex
-starts the worker's argv through the login shell, whose profile may export
-API keys, so `spawn` removes them inside the argv itself:
+Every worker runs on the operator's subscriptions or a local model, never on an API
+key or other metered billing. Rex starts the worker's argv through the login shell,
+whose profile may export API keys, so `spawn` removes them inside the argv itself:
 `env -u <name> … REX_TEAM_TASK=<task> REX_TEAM_ROLE=<role> [COPILOT_ALLOW_ALL=true] <agent argv>`.
 
-- The names are `WORKER_UNSET_ENV` in `skills/rex-teamlead/rexlead/src/commands/session/spawn.rs`: the provider API keys and cloud-billing switches found in the installed `claude`, `codex`, `grok`, `agy` and `pi`; copilot's own reads could not be listed.
-- Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`), cloud credentials (`AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`) and base URLs; a pi worker started on a cloud provider that reads those can still bill.
-- The removal applies to every agent kind, pi included, in allow-all and `--safe` mode alike; no flag keeps a variable.
-- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started before this removal keeps the environment it started with until `down` and a fresh `spawn`.
+- The names are `WORKER_UNSET_ENV` in `skills/rex-teamlead/rexlead/src/commands/session/spawn.rs`: the provider API keys and cloud-billing switches found in the installed `claude`, `codex`, `grok`, `agy` and `pi`; copilot's own reads could not be listed. Without them no agent selects a metered provider through its environment; settings files an agent keeps on disk are not read here.
+- Pi runs only on a local model. `spawn` refuses, with a usage error before any tab, worktree or record write, a `--model` whose provider (the text before the first `/`) is not in `PI_LOCAL_PROVIDERS`: the `ollama` the docs and tests name, and the installed pi's own custom providers that serve from loopback. Every pi built-in provider is hosted and absent, and an unknown provider is refused.
+- A pi worker also starts without the cloud credentials pi's bundled AWS and Google SDKs read (`PI_UNSET_ENV`: the `AWS_*` key, session, profile, role, container and file variables, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_ACCESS_TOKEN`, `CLOUDSDK_CONFIG`). Other kinds keep those for the work itself; the Bedrock and Vertex switches they read are removed.
+- Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`) and base URLs.
+- The removal applies to every agent kind in allow-all and `--safe` mode alike; no flag keeps a variable.
+- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started by an earlier plugin version keeps the environment and model it started with until `down` and a fresh `spawn`.
 - The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
 
 ## Lead Markers

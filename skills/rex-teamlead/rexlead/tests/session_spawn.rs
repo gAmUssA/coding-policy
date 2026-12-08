@@ -9,7 +9,7 @@ use fake_rex::{
     AFTER, BEFORE, FIRST_BLOCK, Fail, FakeRex, Fixture, SESSION, Write, event, git, git_out, head,
     s, status,
 };
-use rexlead::commands::session::spawn::WORKER_UNSET_ENV;
+use rexlead::commands::session::spawn::{PI_LOCAL_PROVIDERS, PI_UNSET_ENV, WORKER_UNSET_ENV};
 use rexlead::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -32,8 +32,13 @@ fn keys(v: &Value) -> Vec<String> {
 }
 
 /// A launch argv past its `env` prefix: the removed variables and the two team markers.
+/// What follows the team markers: past `env`, its `-u <name>` pairs, `REX_TEAM_TASK=` and `REX_TEAM_ROLE=`.
 fn agent_part(argv: &[String]) -> Vec<String> {
-    argv[2 * WORKER_UNSET_ENV.len() + 3..].to_vec()
+    let mut i = 1;
+    while argv.get(i).is_some_and(|a| a == "-u") {
+        i += 2;
+    }
+    argv[i + 2..].to_vec()
 }
 
 fn worktree(f: &Fixture, role: &str) -> PathBuf {
@@ -454,6 +459,43 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
             "ZAI_CODING_CN_API_KEY",
         ]
     );
+    // The cloud credentials a pi worker starts without (pi's bundled AWS and Google SDKs read them).
+    assert_eq!(
+        PI_UNSET_ENV,
+        [
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+            "AWS_ACCESS_KEY",
+            "AWS_SECRET_KEY",
+            "AWS_CREDENTIAL_EXPIRATION",
+            "AWS_PROFILE",
+            "AWS_DEFAULT_PROFILE",
+            "AWS_SHARED_CREDENTIALS_FILE",
+            "AWS_CONFIG_FILE",
+            "AWS_WEB_IDENTITY_TOKEN_FILE",
+            "AWS_ROLE_ARN",
+            "AWS_ROLE_SESSION_NAME",
+            "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+            "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+            "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+            "AWS_LOGIN_CACHE_DIRECTORY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_GENAI_ACCESS_TOKEN",
+            "CLOUDSDK_CONFIG",
+        ]
+    );
+    let cloud: Vec<(String, String)> = PI_UNSET_ENV
+        .iter()
+        .filter(|n| !WORKER_UNSET_ENV.contains(n))
+        .map(|n| {
+            (
+                n.to_string(),
+                format!("synthetic-{}-0000", n.to_lowercase()),
+            )
+        })
+        .collect();
     for required in [
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
@@ -484,7 +526,7 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
                 std::os::unix::fs::PermissionsExt::from_mode(0o755),
             )
             .expect("chmod");
-            for (name, value) in &keys {
+            for (name, value) in keys.iter().chain(&cloud) {
                 f.set_env(name, value);
             }
             let fake = FakeRex::new();
@@ -504,16 +546,17 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
             assert_eq!(ran.code, 0, "{agent}: {:?}", ran.err);
             let argv = fake.launched()[0].argv.clone();
             let mut prefix = vec!["env".to_string()];
-            for name in WORKER_UNSET_ENV {
+            let pi_only: &[&str] = if agent == "pi" { &PI_UNSET_ENV } else { &[] };
+            for name in WORKER_UNSET_ENV.iter().chain(pi_only) {
                 prefix.push("-u".into());
-                prefix.push(name.into());
+                prefix.push((*name).into());
             }
             assert_eq!(argv.get(..prefix.len()), Some(&prefix[..]), "{agent}");
             let started = std::process::Command::new(&argv[0])
                 .args(&argv[1..])
                 .env_clear()
                 .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-                .envs(keys.iter().map(|(k, v)| (k, v)))
+                .envs(keys.iter().chain(&cloud).map(|(k, v)| (k, v)))
                 .output()
                 .expect("run the launch argv");
             assert!(started.status.success(), "{agent}");
@@ -528,6 +571,14 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
                     "{agent} safe={safe}: {name} reached the worker"
                 );
             }
+            // Pi loses the cloud credentials too; other kinds keep them for the work itself.
+            for (name, _) in &cloud {
+                assert_eq!(
+                    names.contains(&name.as_str()),
+                    agent != "pi",
+                    "{agent} safe={safe}: {name}"
+                );
+            }
             assert!(printed.lines().any(|l| l == "REX_TEAM_ROLE=w"), "{agent}");
             let shown = format!(
                 "{argv:?} {} {} {}",
@@ -535,7 +586,7 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
                 json::dumps(&ran.err),
                 json::dumps(&f.state())
             );
-            for (_, value) in &keys {
+            for (_, value) in keys.iter().chain(&cloud) {
                 assert!(
                     !shown.contains(value.as_str()),
                     "{agent}: a key value leaked"
@@ -685,7 +736,7 @@ fn test_pi_refuses_a_footer_that_shows_another_model_or_none() {
 fn test_pi_accepts_a_display_name_an_ollama_tag_and_a_thinking_suffix() {
     for (model, shown) in [
         (
-            "anthropic/claude-haiku-4-5",
+            "omlx/claude-haiku-4-5",
             "Claude Haiku 4.5 (latest) │ t1-dev",
         ),
         (
@@ -708,7 +759,7 @@ fn test_pi_refuses_a_footer_that_names_the_model_only_outside_its_model_field() 
         ("rec/dev", "Other Model │ t1-dev │ 0%/65k"),
         ("ollama/llama3", "llama3.1 │ t1-dev"),
         ("ollama/qwen3", "Qwen3.8-27B-oQ4e-mtp │ t1-dev"),
-        ("openai/gpt-5", "gpt-5-mini │ t1-dev"),
+        ("omlx/gpt-5", "gpt-5-mini │ t1-dev"),
         ("ollama/qwen3", "Qwen3 Coder 30B │ t1-dev"),
         ("rec/flint", "Flint Mini (rec) │ t1-dev"),
     ] {
@@ -1951,4 +2002,51 @@ fn a_refused_paste_keeps_no_dispatch_and_names_the_failure() {
     );
     assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
     assert_eq!(dispatch_count(&f, "dev"), 0);
+}
+
+#[test]
+fn pi_refuses_every_provider_but_a_local_one_before_anything_starts() {
+    // The operator's rule: subscription only, so pi runs only on a local model server.
+    assert_eq!(
+        PI_LOCAL_PROVIDERS,
+        [
+            "ollama", "omlx", "rec", "splash", "unsloth", "mtplx", "inferd"
+        ]
+    );
+    for model in [
+        "anthropic/claude-haiku-4-5",
+        "openai/gpt-5",
+        "amazon-bedrock/anthropic.claude",
+        "google-vertex/gemini-2.5-pro",
+        "openrouter/qwen/qwen3",
+        "nebius/qwen3",
+        "OLLAMA/qwen3",
+        "ollamax/qwen3",
+        "ollama.example.com/qwen3",
+    ] {
+        let f = Fixture::new("sp-pi-hosted");
+        let fake = FakeRex::new();
+        let ran = pi_spawn(&f, &fake, model, &[]);
+        assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{model}");
+        assert!(ran.message().contains("only on a local model"), "{model}");
+        assert!(fake.launched().is_empty(), "{model}: a tab started");
+        assert!(keys(at(&f.state(), &["workers"])).is_empty(), "{model}");
+        assert!(
+            !worktree(&f, "dev").exists(),
+            "{model}: a worktree was made"
+        );
+    }
+}
+
+#[test]
+fn pi_starts_on_each_local_provider() {
+    for provider in PI_LOCAL_PROVIDERS {
+        let f = Fixture::new("sp-pi-local");
+        let fake = FakeRex::new();
+        footer(&fake, "Flint │ t1-dev");
+        let model = format!("{provider}/flint");
+        let ran = pi_spawn(&f, &fake, &model, &[]);
+        assert_eq!(ran.code, 0, "{model}: {:?}", ran.err);
+        assert_eq!(fake.launched().len(), 1, "{model}");
+    }
 }

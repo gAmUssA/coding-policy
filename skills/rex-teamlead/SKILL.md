@@ -190,7 +190,7 @@ Allow-all mode (`rules/agent-team-operation.md` Workers):
 
 - `spawn` starts each worker in its agent's allow-all mode
 - `--safe` keeps the agent's prompts; the operator answers them in the tab
-- Every worker starts with the API-key and cloud-billing variables removed (`state-schema.md` Worker Environment); no flag keeps one
+- Every worker starts with the API-key and cloud-billing variables removed, and pi runs only on a local provider (`state-schema.md` Worker Environment); no flag keeps one
 
 `not_ready` means a startup dialog the agent does not report. Tell the
 operator which tab (`dev · <agent>`) waits on them, then run this step again:
@@ -200,7 +200,7 @@ operator, and once they fix the agent, run `down --task <task> --role dev` and
 this step again.
 Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. Without it (`--safe`) the dialog surfaces as `not_ready`. `assign` to a copilot worker presses Enter again until its status moves, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/src/commands/session/dispatch.rs`; a worker that never reacts, or whose status cannot be read, is `delivery_unconfirmed`.
 Agy's trust dialog is not skipped by allow-all; it surfaces as `not_ready` once per worktree and the operator answers it in the tab.
-Pi seats a developer only and needs `--model <provider>/<id>`; `--effort` is its
+Pi seats a developer only and needs `--model <provider>/<id>` on a local provider (`PI_LOCAL_PROVIDERS`; any other is a usage error); `--effort` is its
 thinking level. `model_mismatch` means pi's footer did not name that model
 within the confirm budget, `model_confirm_sec` in `skills/rex-teamlead/rexlead/src/commands/session.rs`:
 the tab and what that `spawn` created are already removed (an adopted worktree and branch stay): tell the operator to start the model's

@@ -34,6 +34,47 @@ pub const ARCHITECT_EFFORT_FLOOR: &str = "high";
 /// API-key and cloud-billing variables every worker starts without, whatever
 /// its kind or mode: agents run on the operator's subscriptions (state-schema.md
 /// Worker Environment).
+/// The providers a pi worker may run on: local model servers only, never a
+/// metered API (state-schema.md Worker Environment). `ollama` is the one the
+/// docs and tests name; the rest are the installed pi's custom providers whose
+/// endpoint is on loopback. Every pi built-in provider is hosted and absent.
+pub const PI_LOCAL_PROVIDERS: [&str; 7] = [
+    "ollama", "omlx", "rec", "splash", "unsloth", "mtplx", "inferd",
+];
+
+/// Cloud credential variables pi's bundled AWS and Google SDKs read; a pi
+/// worker starts without them as well as without [`WORKER_UNSET_ENV`].
+pub const PI_UNSET_ENV: [&str; 21] = [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_ACCESS_KEY",
+    "AWS_SECRET_KEY",
+    "AWS_CREDENTIAL_EXPIRATION",
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CONFIG_FILE",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_ROLE_ARN",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AWS_LOGIN_CACHE_DIRECTORY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_GENAI_ACCESS_TOKEN",
+    "CLOUDSDK_CONFIG",
+];
+
+/// A pi `--model`'s provider, the text before its first `/`, when it is one of [`PI_LOCAL_PROVIDERS`].
+pub fn pi_local(model: &Text) -> bool {
+    let text = model.to_lossy();
+    text.split_once('/')
+        .is_some_and(|(provider, _)| PI_LOCAL_PROVIDERS.contains(&provider))
+}
+
 pub const WORKER_UNSET_ENV: [&str; 54] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -164,12 +205,13 @@ pub fn launch_argv(
 }
 
 /// `team.py` `worker_env` and `launch_env`: `env`, the billing variables
-/// removed, the team markers, and copilot's allow-all variable.
+/// removed (pi's cloud credentials too), the team markers, and copilot's allow-all variable.
 pub fn worker_env(task: &str, role: &str, agent: &str, allow_all: bool) -> Vec<Text> {
     let mut argv = vec![Text::from("env")];
-    for name in WORKER_UNSET_ENV {
+    let pi_only: &[&str] = if agent == "pi" { &PI_UNSET_ENV } else { &[] };
+    for name in WORKER_UNSET_ENV.iter().chain(pi_only) {
         argv.push(Text::from("-u"));
-        argv.push(Text::from(name));
+        argv.push(Text::from(*name));
     }
     argv.push(Text::from(format!("REX_TEAM_TASK={task}")));
     argv.push(Text::from(format!("REX_TEAM_ROLE={role}")));
@@ -228,6 +270,13 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     {
         return Err(Failure::Usage(format!(
             "{agent} has no default model: pass `--model` as `<provider>/<id>`"
+        )));
+    }
+    // Subscription only: pi never runs on a hosted, metered provider.
+    if agent == "pi" && !given(&model).is_some_and(|m| pi_local(&m)) {
+        return Err(Failure::Usage(format!(
+            "pi runs only on a local model, never a metered API: pass `--model` with one of the providers {} (`PI_LOCAL_PROVIDERS` in rexlead/src/commands/session/spawn.rs)",
+            PI_LOCAL_PROVIDERS.join(", ")
         )));
     }
     if read_only && !READ_ONLY_AGENTS.contains(&agent) {
