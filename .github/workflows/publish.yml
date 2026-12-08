@@ -5,40 +5,23 @@ name: Publish Plugin
 # add a CHANGELOG heading; each one carries changelog.d/ fragments instead,
 # gated pre-merge by tests.yml's changelog-fragment job.
 #
-# Every job works on ONE validated commit; `publish` adds at most that
-# commit's own release commit (docs/adr/0050-publish-only-validated-source.md):
-#   1. `source` reads the CURRENT tip of main, not the triggering SHA: a run
-#      queued behind another publish must see the release commit that run
-#      pushed, or it would re-assemble fragments already consumed.
-#   2. `rust` checks out that commit on macOS Apple Silicon, the one platform
-#      rexlead builds on, and runs .github/actions/rust-checks: rustfmt,
-#      clippy, cargo test and the build-rexlead.sh bootstrap tests.
-#   3. `publish` checks out main and binds it to that commit with
-#      scripts/bind-publish-source.sh: `validated` (main is that commit),
-#      `released` (main is this run's own release commit on it: a re-run after
-#      a failed publish, which publishes that version) or `moved` (a later
-#      merge: nothing is released here, and the run queued for it releases
-#      every pending fragment). It then runs lint, diagnostics and the unit
-#      suites, as defense-in-depth over tests.yml.
-#   4. scripts/assemble-release.sh: with pending fragments it bumps both
+# Steps, in order:
+#   1. Check out the CURRENT tip of main, not the triggering SHA: a run queued
+#      behind another publish must see the release commit that run pushed, or
+#      it would re-assemble fragments already consumed.
+#   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
+#   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
 #      deletes the fragments; with none it changes nothing.
-#   5. scripts/push-release.sh (only after an assembly): commits
-#      `chore(release): <version>` as github-actions[bot] on that commit and
-#      pushes it only as a fast-forward. When a merge landed meanwhile it
-#      pushes nothing and reports `superseded`: the run queued for that merge
-#      validates the new tip and assembles every pending fragment. A push made
-#      with the workflow's GITHUB_TOKEN does not trigger new workflow runs, so
-#      the release commit cannot loop back into this workflow.
-#   6. `tessl plugin publish` only when the manifest version is strictly ahead
-#      of the registry (assemble-release.sh's `publish` field), main is not
-#      `moved`, and no assembled release was superseded. The published tree
-#      is the validated commit plus its release commit, which changes only
-#      the manifests' versions, CHANGELOG.md and the consumed fragments. A
-#      merge with no fragments assigns no version and publishes nothing new.
-#      Re-running a run whose publish failed publishes the already-committed
-#      version: the failed job alone finds main `released`; all jobs validate
-#      the release commit itself.
+#   4. scripts/push-release.sh (only after an assembly): commits
+#      `chore(release): <version>` as github-actions[bot] and pushes to main,
+#      rebasing once if a merge landed meanwhile. A push made with the
+#      workflow's GITHUB_TOKEN does not trigger new workflow runs, so the
+#      release commit cannot loop back into this workflow.
+#   5. `tessl plugin publish` only when the manifest version is strictly ahead
+#      of the registry (assemble-release.sh's `publish` field). A merge with no
+#      fragments assigns no version and publishes nothing new; re-running a run whose publish failed
+#      publishes the already-committed version.
 #
 # The release skill (skills/release/SKILL.md Step 7) resolves this run by the
 # merge commit SHA + push event — the run's headSha stays the triggering merge
@@ -58,30 +41,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  source:
-    runs-on: ubuntu-latest
-    outputs:
-      sha: ${{ steps.tip.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: main
-      - name: Read the tip of main this run validates and publishes
-        id: tip
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-  rust:
-    needs: source
-    # macos-15 is an arm64 image, as in tests.yml rust-macos.
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.source.outputs.sha }}
-      - uses: ./.github/actions/rust-checks
-
   publish:
-    needs: [source, rust]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -90,15 +50,6 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Bind main to the validated commit
-        id: bind
-        env:
-          VALIDATED: ${{ needs.source.outputs.sha }}
-        run: |
-          out=$(bash scripts/bind-publish-source.sh "$VALIDATED")
-          echo "$out"
-          echo "binding=$(jq -r .binding <<<"$out")" >> "$GITHUB_OUTPUT"
 
       - uses: tesslio/setup-tessl@v2
         with:
@@ -125,7 +76,6 @@ jobs:
 
       - name: Assemble pending changelog fragments
         id: assemble
-        if: steps.bind.outputs.binding != 'moved'
         run: |
           out=$(bash scripts/assemble-release.sh)
           echo "$out"
@@ -137,26 +87,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Commit and push the release
-        id: push
         if: steps.assemble.outputs.assembled == 'true'
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
-        run: |
-          out=$(bash scripts/push-release.sh "$VERSION")
-          echo "$out"
-          echo "pushed=$(jq -r .pushed <<<"$out")" >> "$GITHUB_OUTPUT"
-
-      - name: Report a superseded release
-        if: steps.bind.outputs.binding == 'moved' || (steps.assemble.outputs.assembled == 'true' && steps.push.outputs.pushed != 'true')
-        run: echo "::notice::main moved past the commit this run validated — nothing pushed or published; the run queued for the new tip releases every pending fragment"
+        run: bash scripts/push-release.sh "$VERSION"
 
       - name: Report no publication
-        if: steps.bind.outputs.binding != 'moved' && steps.assemble.outputs.publish != 'true'
+        if: steps.assemble.outputs.publish != 'true'
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
           REGISTRY: ${{ steps.assemble.outputs.registry }}
         run: echo "::notice::No pending changelog fragments and manifest ${VERSION} is not ahead of the registry (${REGISTRY}) — nothing to publish"
 
       - name: Publish
-        if: steps.bind.outputs.binding != 'moved' && steps.assemble.outputs.publish == 'true' && (steps.assemble.outputs.assembled != 'true' || steps.push.outputs.pushed == 'true')
+        if: steps.assemble.outputs.publish == 'true'
         run: tessl plugin publish

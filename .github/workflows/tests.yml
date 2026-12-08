@@ -22,8 +22,9 @@ name: Tests
 #   5. changelog-fragment — PR only: a change to shipped content carries a
 #      changelog.d/ fragment, and the PR edits no manifest version and adds no
 #      CHANGELOG version heading; publish.yml assigns the version on merge.
-# publish.yml reruns lint, diagnostics, the suites and these Rust checks on
-# the one commit it publishes (docs/adr/0050-publish-only-validated-source.md).
+# publish.yml reruns lint + diagnostics + the suites before release as
+# defense-in-depth. It runs no Rust check: rust-macos on the PR is the Rust
+# gate until #191 binds publication to the Rust-validated source.
 on:
   pull_request:
   push:

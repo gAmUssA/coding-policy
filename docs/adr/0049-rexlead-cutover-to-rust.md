@@ -58,5 +58,7 @@ hold-once fallback that ADR 0029 gives a missing interpreter.
   rename.
 - Behavior specification now lives only in the Rust suites. A change to the commands
   changes Rust and its tests together.
-- Publication is bound to the commit its run validated, the Rust checks included
-  (ADR 0050).
+- The pull request checks (`tests.yml` `rust-macos`) are the Rust gate today: the publish
+  job runs no Rust check, so a merge landing between a pull request's checks and the
+  publish run is published without a Rust check of the merged tree. The publish-time gate
+  is pending in [#191](https://github.com/gAmUssA/coding-policy/issues/191).
