@@ -273,9 +273,10 @@ BEANS-GUIDE line two"
   local manifest="$ROOT/.tessl-plugin/plugin.json"
   if jq -e '
       ([.hooks.SessionStart[].hooks[]] | length == 1 and .[0].args == ["${TESSL_PLUGIN_DIR}/hooks/session-start.sh"])
+      and ([.hooks.SessionStart[].matcher] == ["startup|resume|clear"])
       and ([.nativeHooks["claude-code"].SessionStart[].hooks[]] | length == 1 and .[0].command == "bash \"${TESSL_PLUGIN_DIR}/hooks/session-start.sh\"")
     ' "$manifest" >/dev/null 2>&1; then
-    pass; else fail "manifest: expected session-start.sh as the only portable and native claude-code SessionStart hook"; fi
+    pass; else fail "manifest: expected session-start.sh as the only portable and native claude-code SessionStart hook, the portable one matched to startup|resume|clear"; fi
   local missing="" name count=0
   while IFS= read -r name || [[ -n "$name" ]]; do
     [[ -n "$name" ]] || continue
