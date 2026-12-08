@@ -30,6 +30,12 @@ the temporary file to disk before the rename; its `board` and `rexlead-stop` are
 same non-owner readers. `tests/compat.rs` in the crate runs both languages against
 the same records and locks.
 
+Its gate commands (`candidate`, `check`, `verdict`, `package`, `authority`,
+`diagnose`, `resolve`, `stow`, `retro`) write the same records, packages, notes
+and retrospectives. Where they write under `$REX_TEAM_HOME/<task>/`, a symlink or
+another user's entry is refused (`unsafe_path`), where `team.py` follows it.
+`tests/gate_compat.rs` runs each of them in both languages from the same home.
+
 ## Record, `schema_version` 12
 
 Every field is required unless marked optional; none has a default. The
