@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Build the Rust rexlead binary on first use into a private per-user cache
-# and print where it is (docs/adr/0047-rexlead-in-rust.md). Not yet wired
-# into rex-team.sh, which still runs the Python implementation.
+# Build the Rust rexlead binaries on first use into a private per-user
+# cache and print where they are (docs/adr/0047-rexlead-in-rust.md).
+# rex-team.sh runs it before every command; hooks/rex-team-stop.sh runs it
+# with --locate only.
 #
 # Contract:
-#   argv  : none.
-#   stdout: {"binary":"<absolute path>","built":<bool>} on success; built
-#           is false when a cached binary for this source answered.
+#   argv  : none, or --locate: answer only binaries already built and
+#           private, never running cargo, creating or removing anything,
+#           or taking a lock; none ready is setup_error code `not_built`.
+#   stdout: {"binary":"<absolute path>","stop":"<absolute path>","built":<bool>}
+#           on success: `binary` is rexlead, `stop` is rexlead-stop, the
+#           Stop gate; built is false when cached binaries answered.
 #   stderr: one {"error":{"code","message"}} line on failure, and nothing
 #           else: tool diagnostics are dropped for the message's own advice.
 #           A staging path the exit cleanup cannot remove, or a build log a
@@ -17,11 +21,13 @@
 #           on failure and removed on success, with URL userinfo, `Bearer` values and the
 #           values of token, password, secret and authorization fields
 #           replaced by `***` before it is written.
-#   exit  : 0 the binary is ready; 1 setup_error; 2 usage_error.
-#   cache : ~/Library/Caches/coding-policy/rexlead (mode 0700). A binary
-#           lives at <arch>-<key>/rexlead, keyed by the SHA-256 of
-#           Cargo.toml, Cargo.lock, src/ and BUILD_RECIPE. The renamed
-#           binary is the only ready marker; there is no metadata file.
+#   exit  : 0 the binaries are ready; 1 setup_error or not_built;
+#           2 usage_error.
+#   cache : ~/Library/Caches/coding-policy/rexlead (mode 0700). The
+#           binaries live at <arch>-<key>/rexlead and rexlead-stop, keyed by
+#           the SHA-256 of Cargo.toml, Cargo.lock, src/ and BUILD_RECIPE.
+#           rexlead-stop is published first and rexlead last, so a present
+#           rexlead is the only ready marker; there is no metadata file.
 #           Every cache directory and the binary must belong to this user,
 #           be no symlink and be writable by nobody else; anything else is
 #           refused, never repaired or used.
@@ -42,7 +48,7 @@
 set -euo pipefail
 
 #: Bump when the build steps below change, so cached binaries rebuild.
-readonly BUILD_RECIPE=1
+readonly BUILD_RECIPE=2
 #: The only platform rexlead builds on (ADR 0047): macOS on Apple Silicon.
 readonly SUPPORTED_ARCH=arm64
 readonly CARGO_TARGET_TRIPLE=aarch64-apple-darwin
@@ -140,18 +146,16 @@ source_files() { # <source>
   printf '%s\n' "$listing" | LC_ALL=C sort
 }
 
-# The cache key of the files under <source> that <files> lists.
+# The cache key of the files under <source> that <files> lists: one
+# shasum run over every file, so --locate stays cheap on every stop.
 source_key() { # <source> <files>
-  local src="$1" files="$2" f digest
-  {
-    printf 'recipe %s\n' "$BUILD_RECIPE"
-    while IFS= read -r f; do
-      if ! digest="$( { shasum -a 256 < "$src/$f"; } 2>/dev/null)"; then
-        return 1
-      fi
-      printf '%s  %s\n' "${digest%% *}" "$f"
-    done <<< "$files"
-  } | shasum -a 256 | cut -d' ' -f1
+  local src="$1" files="$2" digests
+  local -a list=()
+  while IFS= read -r f; do list+=("$f"); done <<< "$files"
+  if ! digests="$(cd "$src" 2>/dev/null && shasum -a 256 -- "${list[@]}" 2>/dev/null)"; then
+    return 1
+  fi
+  printf 'recipe %s\n%s\n' "$BUILD_RECIPE" "$digests" | shasum -a 256 | cut -d' ' -f1
 }
 
 # Runs cargo from <dir> with only the allowed environment; output to <log>.
@@ -165,9 +169,17 @@ run_cargo() { # <cargo> <cache> <dir> <log> <cargo args...>
   (cd "$dir" && env -i "${env_args[@]}" "$cargo" "$@") 2>&1 | redact >> "$log"
 }
 
+# The success answer for the binaries in <entry>.
+answer() { # <entry> <built>
+  printf '{"binary":"%s","stop":"%s","built":%s}\n' "$(json_escape "$1/rexlead")" "$(json_escape "$1/rexlead-stop")" "$2"
+}
+
 main() {
-  if (( $# > 0 )); then
-    fail usage_error "build-rexlead: takes no arguments — run it as \`bash build-rexlead.sh\`"
+  local locate=false
+  if (( $# == 1 )) && [[ "$1" == --locate ]]; then
+    locate=true
+  elif (( $# > 0 )); then
+    fail usage_error "build-rexlead: takes no argument but --locate — run it as \`bash build-rexlead.sh\` or \`bash build-rexlead.sh --locate\`"
     return 2
   fi
   local os arch
@@ -176,7 +188,7 @@ main() {
     return 1
   fi
   if [[ "$os" != Darwin || "$arch" != "$SUPPORTED_ARCH" ]]; then
-    fail setup_error "build-rexlead: rexlead builds only on macOS on Apple Silicon (this is ${os} ${arch}) — run the team commands through rex-team.sh, which uses the Python implementation"
+    fail setup_error "build-rexlead: rexlead builds and runs only on macOS on Apple Silicon (this is ${os} ${arch}) — run the Rex team lead from a Mac with Apple Silicon"
     return 1
   fi
   if [[ -z "${HOME:-}" ]]; then
@@ -210,12 +222,18 @@ main() {
     fi
   done
   if [[ -e "$entry/rexlead" || -L "$entry/rexlead" ]]; then
-    if ! private_binary "$entry/rexlead"; then
-      unsafe "$entry/rexlead"
-      return 1
-    fi
-    printf '{"binary":"%s","built":false}\n' "$(json_escape "$entry/rexlead")"
+    for f in rexlead rexlead-stop; do
+      if ! private_binary "$entry/$f"; then
+        unsafe "$entry/$f"
+        return 1
+      fi
+    done
+    answer "$entry" false
     return 0
+  fi
+  if [[ "$locate" == true ]]; then
+    fail not_built "build-rexlead: rexlead is not built for this plugin version yet — run any \`rex-team.sh\` command once to build it"
+    return 1
   fi
 
   umask 077
@@ -267,26 +285,35 @@ main() {
     return 1
   fi
 
-  local built="$STAGE/target/$CARGO_TARGET_TRIPLE/release/rexlead"
+  local built="$STAGE/target/$CARGO_TARGET_TRIPLE/release"
   if [[ -e "$entry" || -L "$entry" ]] && ! private_dir "$entry"; then
     unsafe "$entry"
     return 1
   fi
-  if [[ -e "$entry/rexlead" || -L "$entry/rexlead" ]] && ! private_binary "$entry/rexlead"; then
-    unsafe "$entry/rexlead"
+  for f in rexlead-stop rexlead; do
+    if [[ -e "$entry/$f" || -L "$entry/$f" ]] && ! private_binary "$entry/$f"; then
+      unsafe "$entry/$f"
+      return 1
+    fi
+  done
+  if ! mkdir -p "$entry" 2>/dev/null || ! private_dir "$entry"; then
+    fail setup_error "build-rexlead: cannot publish the binaries into ${entry} — check free space and permissions under ${cache}, then rerun"
     return 1
   fi
-  if ! mkdir -p "$entry" 2>/dev/null || ! private_dir "$entry" || ! STAGED="$(mktemp "$entry/.rexlead.XXXXXX" 2>/dev/null)" \
-    || ! cp "$built" "$STAGED" 2>/dev/null || ! chmod 700 "$STAGED" 2>/dev/null || ! mv -f "$STAGED" "$entry/rexlead" 2>/dev/null; then
-    fail setup_error "build-rexlead: cannot publish the binary into ${entry} — check free space and permissions under ${cache}, then rerun"
-    return 1
-  fi
-  STAGED=""
+  # rexlead goes last: its presence is the ready marker.
+  for f in rexlead-stop rexlead; do
+    if ! STAGED="$(mktemp "$entry/.${f}.XXXXXX" 2>/dev/null)" || ! cp "$built/$f" "$STAGED" 2>/dev/null \
+      || ! chmod 700 "$STAGED" 2>/dev/null || ! mv -f "$STAGED" "$entry/$f" 2>/dev/null; then
+      fail setup_error "build-rexlead: cannot publish ${f} into ${entry} — check free space and permissions under ${cache}, then rerun"
+      return 1
+    fi
+    STAGED=""
+  done
   # Under `set -e` a failing bare rm here would skip the success answer.
   if ! rm -f "$log" 2>/dev/null; then
     warn cleanup_failed "build-rexlead: could not remove the build log ${log} — remove it by hand (\`rm -f ${log}\`)"
   fi
-  printf '{"binary":"%s","built":true}\n' "$(json_escape "$entry/rexlead")"
+  answer "$entry" true
 }
 
 # Entry-point guard (rules/file-hygiene.md Standalone Scripts).

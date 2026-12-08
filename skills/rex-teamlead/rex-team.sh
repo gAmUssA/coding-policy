@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
 # Rex-native team rounds (docs/adr/0016-rex-native-team-lead.md): the `team`
-# command skills/rex-teamlead/SKILL.md runs.
+# command skills/rex-teamlead/SKILL.md runs, implemented by the Rust `rexlead`
+# binary (docs/adr/0049-rexlead-cutover-to-rust.md).
 #
 # Contract:
 #   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-#           `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `standup`, `retro`, `retros`, `suggest`, `status`, `down`, `board`; see rexlead/team.py,
-#           forwarded verbatim to `uv run … python -m rexlead`.
+#           `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `standup`, `retro`, `retros`, `suggest`, `status`, `down`, `board`; see rexlead/src/cli.rs,
+#           forwarded verbatim to the binary build-rexlead.sh answers,
+#           which it builds on first use for each plugin version.
 #   stdout: one JSON object per command; nothing on failure.
 #   stderr: `{"error":{"code","message"}}` on every failure, and nothing else:
-#           the module's own envelope (the last stderr line it writes) passes
-#           through; this launcher's failures, and any uv failure before the
-#           module answers, use code `setup_error`. Raw uv or interpreter
-#           stderr is never forwarded, as it may echo arguments.
+#           the binary's own envelope (the last stderr line it writes) passes
+#           through; this launcher's failures, a bootstrap failure, and a
+#           binary that ends without an envelope use code `setup_error`.
+#           Raw cargo, bootstrap or binary text is never forwarded, as it may
+#           echo arguments. The one addition: a first-use build's
+#           `{"warning":{"code":"cleanup_failed",…}}` lines, which name a
+#           cache path to remove by hand, precede the answer.
 #   exit  : 0 success; 1 Rex-side or setup failure; 2 usage error.
-#   env   : HOME (worktrees go under ~/.worktrees), REX_TEAM_HOME, REX_TEAM_REX_BIN, UV_BIN
-#           (default uv). The module runs through `uv run` per
-#           rules/dependency-management.md Python Execution, standard library
-#           only, Python 3.11+. PYTHONPATH is prefixed, never replaced.
+#   env   : HOME (worktrees go under ~/.worktrees; the build cache under
+#           ~/Library/Caches/coding-policy), REX_TEAM_HOME, REX_TEAM_REX_BIN,
+#           REX_TEAM_GH_BIN, and what build-rexlead.sh reads.
 set -euo pipefail
-
-UV_BIN="${UV_BIN:-uv}"
 
 # <text> as a JSON string body: quote, backslash and every control byte
 # escaped. Bytes run in the C locale, so UTF-8 passes through unchanged.
@@ -51,31 +53,47 @@ main() {
     setup_error "rex-team: cannot resolve the launcher's own directory — run it by its full path from the installed plugin"
     return 1
   fi
-
-  if ! command -v "$UV_BIN" >/dev/null 2>&1; then
-    setup_error "rex-team: '${UV_BIN}' not found on PATH — install uv (https://docs.astral.sh/uv/getting-started/installation/) or point UV_BIN at it"
-    return 1
-  fi
-  if [[ ! -f "${skill_dir}/rexlead/team.py" ]]; then
-    setup_error "rex-team: rexlead/team.py is missing from ${skill_dir} — reinstall the plugin with \`tessl install gamussa/coding-policy\`"
+  if [[ ! -f "${skill_dir}/build-rexlead.sh" ]]; then
+    setup_error "rex-team: build-rexlead.sh is missing from ${skill_dir} — reinstall the plugin with \`tessl install gamussa/coding-policy\`"
     return 1
   fi
 
-  export PYTHONPATH="${skill_dir}${PYTHONPATH:+:${PYTHONPATH}}"
-  local rc=0 err last
+  # Every line the bootstrap writes, on either stream, is one JSON object
+  # (build-rexlead.sh header): its answer, a warning, or its error envelope.
+  local boot boot_rc=0 line built="" failure=""
+  boot="$(bash "${skill_dir}/build-rexlead.sh" 2>&1)" || boot_rc=$?
+  while IFS= read -r line; do
+    case "$line" in
+      '{"binary":'*) built="$line" ;;
+      '{"warning":'*) printf '%s\n' "$line" >&2 ;;
+      '{"error":'*) failure="$line" ;;
+    esac
+  done <<< "$boot"
+  if (( boot_rc != 0 )); then
+    if [[ -n "$failure" ]]; then
+      printf '%s\n' "$failure" >&2
+    else
+      setup_error "rex-team: build-rexlead.sh failed (exit ${boot_rc}) without an answer — run \`bash ${skill_dir}/build-rexlead.sh\` to see why"
+    fi
+    return 1
+  fi
+  if [[ ! "$built" =~ ^\{\"binary\":\"([^\"\\]*)\", ]]; then
+    setup_error "rex-team: build-rexlead.sh named no usable binary path (a path holding a quote or backslash is not supported) — run \`bash ${skill_dir}/build-rexlead.sh\` to see its answer"
+    return 1
+  fi
+  local binary="${BASH_REMATCH[1]}" rc=0 err last
   # stdout passes straight through on fd 3; stderr is captured, never forwarded.
-  { err="$("$UV_BIN" run --no-project --no-python-downloads --python '>=3.11' python -m rexlead "$@" 2>&1 1>&3 3>&-)" || rc=$?; } 3>&1
+  { err="$("$binary" "$@" 2>&1 1>&3 3>&-)" || rc=$?; } 3>&1
   if (( rc == 0 )); then
     return 0
   fi
-  # The module ends every failure with one JSON-encoded envelope line; uv or
-  # interpreter warnings may precede it. No envelope means uv failed first.
+  # The binary ends every failure with one envelope line; warnings may precede it.
   last="${err##*$'\n'}"
   if [[ "$last" == '{"error":'* ]]; then
     printf '%s\n' "$last" >&2
     return "$rc"
   fi
-  setup_error "rex-team: uv could not run the team command (exit ${rc}) — run \`${UV_BIN} run --no-project --no-python-downloads --python '>=3.11' python -V\` to see uv's error, and check that Python 3.11+ is installed"
+  setup_error "rex-team: rexlead exited ${rc} without an answer — run \`bash ${skill_dir}/build-rexlead.sh\` and check that the binary it names runs"
   return 1
 }
 

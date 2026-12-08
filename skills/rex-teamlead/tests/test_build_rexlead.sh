@@ -8,21 +8,22 @@
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
-# Selection: cases 1-5 and 13-18 run on every host; a fake `uname` first on PATH
+# Selection: cases 1-5 and 13-21 run on every host; a fake `uname` first on PATH
 # reports the platform each needs. Cases 6-12 build with the real cargo and
 # run only where `uname -s` is Darwin and `uname -m` is arm64, the one
 # platform the script builds on; elsewhere the harness names them skipped.
 # On that platform a missing cargo or jq fails the run, never skips it.
 #
 # Covers:
-#   1. Usage            -> any argument is usage_error, exit 2.
+#   1. Usage            -> any argument but a lone --locate is usage_error, exit 2.
 #   2. Platform         -> Linux and Intel macOS are setup_error, no cache.
 #   3. Unwritable cache -> setup_error naming the cache, nothing written.
 #   4. No cargo         -> setup_error naming cargo, no binary, no staging.
 #   5. Missing source   -> setup_error naming the reinstall command.
-#   6. Cold build       -> a read-only plugin builds into the 0700 cache, the
-#                          binary answers, the plugin tree is unchanged.
-#   7. Warm cache       -> answers without cargo on PATH, built false.
+#   6. Cold build       -> a read-only plugin builds into the 0700 cache, both
+#                          binaries answer, the plugin tree is unchanged.
+#   7. Warm cache       -> answers without cargo on PATH, built false; so
+#                          does --locate.
 #   8. New source       -> a changed source file builds under a new key.
 #   9. Concurrent       -> three first runs all succeed with one binary and
 #                          leave no staging directory.
@@ -49,8 +50,14 @@
 #  18. Log leftover     -> a build log a successful build cannot remove keeps
 #                          exit 0 and the built answer and adds one
 #                          cleanup_failed line naming the log.
-# Cases 13-18 run everywhere, with a fake cargo whose build writes a script
-# where the binary goes.
+#  19. Locate, not built -> not_built, exit 1; cargo never runs and nothing is
+#                          created, not even the cache directory.
+#  20. Locate, built    -> both binaries' paths, built false, cargo never runs
+#                          and the cache is unchanged.
+#  21. Locate, half     -> a cache holding rexlead without rexlead-stop is
+#                          refused as unsafe, never answered.
+# Cases 13-21 run everywhere, with a fake cargo whose build writes a script
+# where each binary goes.
 #
 # Run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
 set -uo pipefail
@@ -117,9 +124,14 @@ portable_cases() {
   mk_plugin "$plugin"
   mk_uname "$bin" Darwin arm64
 
-  OUT="$(env HOME="$TMP/h1" PATH="$bin:$PATH" bash "$plugin/build-rexlead.sh" now 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERR" | jq -e '.error.code == "usage_error"' >/dev/null 2>&1; then
-    pass; else fail "usage: expected exit 2 usage_error, got rc=$RC out=$OUT err=$ERR"; fi
+  local args bad=0
+  for args in now "--locate now" "now --locate"; do
+    # shellcheck disable=SC2086 # each case is a word list on purpose
+    OUT="$(env HOME="$TMP/h1" PATH="$bin:$PATH" bash "$plugin/build-rexlead.sh" $args 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
+    { [[ $RC -eq 2 && -z "$OUT" && ! -e "$TMP/h1" ]] && printf '%s' "$ERR" | jq -e '.error.code == "usage_error"' >/dev/null 2>&1; } || bad=1
+  done
+  if (( bad == 0 )); then
+    pass; else fail "usage: expected exit 2 usage_error for every argument list, last rc=$RC out=$OUT err=$ERR"; fi
 
   local platform os arch
   for platform in "Linux x86_64" "Darwin x86_64"; do
@@ -180,6 +192,8 @@ case "\$1" in
     fi ;;
   build)
     mkdir -p "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
+    printf '#!/bin/sh\\necho fake-rexlead-stop\\n' > "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead-stop"
+    chmod +x "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead-stop"
     if [ "$2" = dir-binary ]; then
       mkdir -p "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead"
     else
@@ -298,6 +312,45 @@ FAKERM
     && printf '%s' "$OUT" | jq -e '.built == true' >/dev/null 2>&1 \
     && printf '%s' "$ERR" | jq -e --arg l "$kept" '.warning.code == "cleanup_failed" and (.warning.message | contains($l))' >/dev/null 2>&1; then
     pass; else fail "log leftover: expected exit 0, the built answer and one cleanup_failed line naming the log, got rc=$RC out=$OUT err=$ERR"; fi
+
+  locate_cases "$plugin" "$bin"
+}
+
+# Runs build-rexlead.sh --locate of <plugin> with HOME=<home>; sets OUT, ERR, RC.
+locate() { # <plugin> <home> [env assignments...]
+  local plugin="$1" home="$2"
+  shift 2
+  OUT="$(env HOME="$home" "$@" bash "$plugin/build-rexlead.sh" --locate 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+}
+
+locate_cases() { # <plugin> <uname bindir>
+  local plugin="$1" bin="$2" rec="$TMP/lrec" home before entry
+  mk_fake_cargo "$rec" build
+
+  home="$TMP/h19"
+  : > "$rec/cargo.log" || die "could not reset $rec/cargo.log"
+  locate "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  if [[ $RC -eq 1 && -z "$OUT" && ! -e "$home" && ! -s "$rec/cargo.log" ]] \
+    && printf '%s' "$ERR" | jq -e '.error.code == "not_built" and (.error.message | contains("rex-team.sh"))' >/dev/null 2>&1; then
+    pass; else fail "locate, not built: expected not_built, no cache and no cargo call, got rc=$RC out=$OUT err=$ERR cargo=$(cat "$rec/cargo.log")"; fi
+
+  home="$TMP/h20"
+  build "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  [[ $RC -eq 0 ]] || die "the fake build for the locate case failed: rc=$RC err=$ERR"
+  entry="$(printf '%s' "$OUT" | jq -r .binary)"; entry="${entry%/rexlead}"
+  before="$(tree_state "$home")" || die "could not record $home"
+  : > "$rec/cargo.log" || die "could not reset $rec/cargo.log"
+  locate "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  if [[ $RC -eq 0 && -z "$ERR" && ! -s "$rec/cargo.log" && "$(tree_state "$home")" == "$before" ]] \
+    && printf '%s' "$OUT" | jq -e --arg e "$entry" '.built == false and .binary == ($e + "/rexlead") and .stop == ($e + "/rexlead-stop")' >/dev/null 2>&1 \
+    && [[ "$("$entry/rexlead-stop")" == fake-rexlead-stop ]]; then
+    pass; else fail "locate, built: expected both paths, no cargo call and an unchanged cache, got rc=$RC out=$OUT err=$ERR"; fi
+
+  rm -f "$entry/rexlead-stop" || die "could not remove $entry/rexlead-stop"
+  locate "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  if [[ $RC -eq 1 && -z "$OUT" && ! -s "$rec/cargo.log" ]] && one_envelope && setup_error_names "$entry/rexlead-stop"; then
+    pass; else fail "locate, half: expected the entry without rexlead-stop refused, got rc=$RC out=$OUT err=$ERR"; fi
 }
 
 macos_cases() {
@@ -315,18 +368,22 @@ macos_cases() {
   build "$plugin" "$home" PATH="$PATH"
   cache="$home/Library/Caches/coding-policy/rexlead"
   binary="$(printf '%s' "$OUT" | jq -r 'select(.built == true) | .binary' 2>/dev/null)"
-  local answer mode
+  local answer mode stopped stop_rc=0
   answer="$(env -i HOME="$TMP/probe" REX_TEAM_HOME="$TMP/probe/state" "$binary" status --task t1 2>&1)"
+  stopped="$(printf '{}' | env -i HOME="$TMP/probe" REX_TEAM_HOME="$TMP/probe/state" "${binary}-stop" 2>&1)" || stop_rc=$?
   mode="$(stat -f '%Lp' "$cache" 2>/dev/null)"
-  if [[ $RC -eq 0 && -z "$ERR" && "$binary" == "$cache"/arm64-*/rexlead && "$mode" == 700 ]] \
+  if [[ $RC -eq 0 && -z "$ERR" && "$binary" == "$cache"/arm64-*/rexlead && "$mode" == 700 && $stop_rc -eq 0 && -z "$stopped" ]] \
+    && printf '%s' "$OUT" | jq -e --arg b "$binary" '.stop == ($b + "-stop")' >/dev/null 2>&1 \
     && printf '%s' "$answer" | jq -e '.error.code == "no_task"' >/dev/null 2>&1 \
     && [[ "$(tree_state "$plugin")" == "$before" ]] \
     && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
-    pass; else fail "cold build: expected a built binary in the 0700 cache and an unchanged plugin, got rc=$RC out=$OUT err=$ERR mode=$mode answer=$answer"; fi
+    pass; else fail "cold build: expected both binaries in the 0700 cache and an unchanged plugin, got rc=$RC out=$OUT err=$ERR mode=$mode answer=$answer stop=$stop_rc/$stopped"; fi
 
   build "$plugin" "$home" PATH="/usr/bin:/bin"
-  if [[ $RC -eq 0 && -z "$ERR" ]] && printf '%s' "$OUT" | jq -e --arg b "$binary" '.built == false and .binary == $b' >/dev/null 2>&1; then
-    pass; else fail "warm cache: expected the cached binary without cargo, got rc=$RC out=$OUT err=$ERR"; fi
+  local warm="$OUT"
+  locate "$plugin" "$home" PATH="/usr/bin:/bin"
+  if [[ $RC -eq 0 && -z "$ERR" && "$OUT" == "$warm" ]] && printf '%s' "$OUT" | jq -e --arg b "$binary" '.built == false and .binary == $b' >/dev/null 2>&1; then
+    pass; else fail "warm cache: expected the cached binaries without cargo from both modes, got rc=$RC out=$OUT warm=$warm err=$ERR"; fi
 
   local changed="$TMP/mchanged"
   mk_plugin "$changed"
