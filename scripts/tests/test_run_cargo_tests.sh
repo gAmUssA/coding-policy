@@ -83,6 +83,7 @@ STUB
     local real="$TMP/real"
     mkdir -p "$real" || die "could not create $real"
     cp -R "$ROOT/skills/rex-teamlead/rexlead-rs/Cargo.toml" "$ROOT/skills/rex-teamlead/rexlead-rs/Cargo.lock" \
+      "$ROOT/skills/rex-teamlead/rexlead-rs/rust-toolchain.toml" \
       "$ROOT/skills/rex-teamlead/rexlead-rs/src" "$ROOT/skills/rex-teamlead/rexlead-rs/tests" "$real/" || die "could not copy the crate"
     guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"
     local as_written=$RC passed_written
