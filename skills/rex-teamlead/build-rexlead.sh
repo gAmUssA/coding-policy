@@ -9,14 +9,14 @@
 #           is false when a cached binary for this source answered.
 #   stderr: one {"error":{"code","message"}} line on failure, and nothing
 #           else: tool diagnostics are dropped for the message's own advice.
-#           A staging path the exit cleanup cannot remove, or a build log a
-#           successful build cannot remove, adds one
+#           A failed cargo step's message names the step, cargo's exit
+#           status and the command to run by hand to see cargo's output.
+#           A staging path the exit cleanup cannot remove adds one
 #           {"warning":{"code":"cleanup_failed","message"}} line naming it,
 #           on success or failure; it never changes the exit status.
-#           cargo's output goes to the build log the message names, kept
-#           on failure and removed on success, with URL userinfo, `Bearer` values and the
-#           values of token, password, secret and authorization fields
-#           replaced by `***` before it is written.
+#   output: cargo's stdout and stderr go to /dev/null. No file, cache entry
+#           or envelope ever holds them, so a credential cargo prints is
+#           never persisted.
 #   exit  : 0 the binary is ready; 1 setup_error; 2 usage_error.
 #   cache : ~/Library/Caches/coding-policy/rexlead (mode 0700). A binary
 #           lives at <arch>-<key>/rexlead, keyed by the SHA-256 of
@@ -103,14 +103,6 @@ existing_ancestor() { # <path>
   printf '%s' "${dir:-/}"
 }
 
-# stdin to stdout with credential values replaced by `***` (see header).
-redact() {
-  sed -E \
-    -e 's#(://)[^/@[:space:]]+@#\1***@#g' \
-    -e 's#([Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+)[^[:space:]]+#\1***#g' \
-    -e 's#(([Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])[[:space:]]*[:=][[:space:]]*)[^[:space:]]+#\1***#g'
-}
-
 # Refuses a cache path that is not private to this user.
 unsafe() { # <path>
   fail setup_error "build-rexlead: ${1} is not private to $(id -un 2>/dev/null) (a symlink, another owner, not the expected file type, or writable by group or others), so nothing there can be trusted — remove it (\`rm -rf ${1}\`), then rerun"
@@ -154,15 +146,15 @@ source_key() { # <source> <files>
   } | shasum -a 256 | cut -d' ' -f1
 }
 
-# Runs cargo from <dir> with only the allowed environment; output to <log>.
-run_cargo() { # <cargo> <cache> <dir> <log> <cargo args...>
-  local cargo="$1" cache="$2" dir="$3" log="$4" name
-  shift 4
+# Runs cargo from <dir> with only the allowed environment, its output discarded.
+run_cargo() { # <cargo> <cache> <dir> <cargo args...>
+  local cargo="$1" cache="$2" dir="$3" name
+  shift 3
   local -a env_args=("HOME=$HOME" "PATH=$PATH" "CARGO_HOME=$cache/cargo-home" "CARGO_TARGET_DIR=$dir/target")
   for name in $CARGO_PASSTHROUGH; do
     if [[ -n "${!name+set}" ]]; then env_args+=("$name=${!name}"); fi
   done
-  (cd "$dir" && env -i "${env_args[@]}" "$cargo" "$@") 2>&1 | redact >> "$log"
+  (cd "$dir" && env -i "${env_args[@]}" "$cargo" "$@") > /dev/null 2>&1
 }
 
 main() {
@@ -237,7 +229,7 @@ main() {
     return 1
   fi
 
-  local f snapshot="$STAGE/source" snapshot_key log
+  local f snapshot="$STAGE/source" snapshot_key
   while IFS= read -r f; do
     if ! mkdir -p "$snapshot/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$snapshot/$f" 2>/dev/null; then
       fail setup_error "build-rexlead: cannot copy ${src}/${f} into the cache ${cache} — check free space and permissions, then rerun"
@@ -249,21 +241,26 @@ main() {
     return 1
   fi
 
-  # The log outlives a failed run so the message can name it; a success removes it.
-  if ! log="$(mktemp "$cache/build-log.XXXXXX" 2>/dev/null)"; then
-    fail setup_error "build-rexlead: cannot write the cache ${cache} — check free space and permissions, then rerun"
+  # The staging snapshot is gone after exit, so the by-hand command reads
+  # the plugin's manifest and writes its target outside the plugin.
+  local q_cache q_cargo q_manifest by_hand rc=0
+  printf -v q_cache '%q' "$cache"
+  printf -v q_cargo '%q' "$cargo"
+  printf -v q_manifest '%q' "$src/Cargo.toml"
+  by_hand="cd ${q_cache} && CARGO_HOME=${q_cache}/cargo-home ${q_cargo}"
+  run_cargo "$cargo" "$cache" "$STAGE" --version || rc=$?
+  if (( rc != 0 )); then
+    fail setup_error "build-rexlead: the toolchain check failed: \`cargo --version\` exited ${rc} — set up a working Rust toolchain (\`rustup default stable\` for rustup), then rerun; to see cargo's output, run \`${by_hand} --version\`"
     return 1
   fi
-  if ! run_cargo "$cargo" "$cache" "$STAGE" "$log" --version; then
-    fail setup_error "build-rexlead: \`${cargo} --version\` failed — set up a working Rust toolchain (\`rustup default stable\` for rustup), then rerun; cargo's output is in ${log}"
+  run_cargo "$cargo" "$cache" "$STAGE" fetch --locked --manifest-path "$snapshot/Cargo.toml" || rc=$?
+  if (( rc != 0 )); then
+    fail setup_error "build-rexlead: the fetch step failed: \`cargo fetch\` exited ${rc}, so cargo could not fetch the crates Cargo.lock names — the first build needs the network once; check the connection and proxy settings, then rerun; to see cargo's output, run \`${by_hand} fetch --locked --manifest-path ${q_manifest}\`"
     return 1
   fi
-  if ! run_cargo "$cargo" "$cache" "$STAGE" "$log" fetch --locked --manifest-path "$snapshot/Cargo.toml"; then
-    fail setup_error "build-rexlead: cargo could not fetch the crates Cargo.lock names — the first build needs the network once; check the connection and proxy settings, then rerun; cargo's output is in ${log}"
-    return 1
-  fi
-  if ! run_cargo "$cargo" "$cache" "$STAGE" "$log" build --release --locked --offline --target "$CARGO_TARGET_TRIPLE" --manifest-path "$snapshot/Cargo.toml"; then
-    fail setup_error "build-rexlead: cargo could not build rexlead — it needs Rust 1.100 or later (\`cargo --version\`) and the Xcode command line tools (\`xcode-select -p\`); cargo's output is in ${log}"
+  run_cargo "$cargo" "$cache" "$STAGE" build --release --locked --offline --target "$CARGO_TARGET_TRIPLE" --manifest-path "$snapshot/Cargo.toml" || rc=$?
+  if (( rc != 0 )); then
+    fail setup_error "build-rexlead: the build step failed: \`cargo build\` exited ${rc}, so cargo could not build rexlead — it needs Rust 1.100 or later (\`cargo --version\`) and the Xcode command line tools (\`xcode-select -p\`); to see cargo's output, run \`${by_hand} build --release --locked --offline --target ${CARGO_TARGET_TRIPLE} --manifest-path ${q_manifest} --target-dir \"\$(mktemp -d)\"\`"
     return 1
   fi
 
@@ -282,10 +279,6 @@ main() {
     return 1
   fi
   STAGED=""
-  # Under `set -e` a failing bare rm here would skip the success answer.
-  if ! rm -f "$log" 2>/dev/null; then
-    warn cleanup_failed "build-rexlead: could not remove the build log ${log} — remove it by hand (\`rm -f ${log}\`)"
-  fi
   printf '{"binary":"%s","built":true}\n' "$(json_escape "$entry/rexlead")"
 }
 
