@@ -4,7 +4,7 @@
 # The script is copied into a temp skill dir beside a fake `rex-team.sh` that
 # records its arguments and prints a fixed board, and a fake `less` on PATH
 # records what it was handed. The real board behind the documented commands
-# is tests/test_board.py `Terminal`.
+# is rexlead/tests/board_terminal.rs.
 #
 # Every argument and environment string stays under Linux's per-string limit
 # (check_exec_strings); larger fixtures travel as file paths.

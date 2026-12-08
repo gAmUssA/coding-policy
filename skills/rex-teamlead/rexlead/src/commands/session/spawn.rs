@@ -33,7 +33,7 @@ pub const JUDGE_EFFORT_FLOOR: &str = "high";
 pub const ARCHITECT_EFFORT_FLOOR: &str = "high";
 /// API-key and cloud-billing variables every worker starts without, whatever
 /// its kind or mode: agents run on the operator's subscriptions (state-schema.md
-/// Worker Environment). Kept equal to `team.py` `WORKER_UNSET_ENV`.
+/// Worker Environment).
 pub const WORKER_UNSET_ENV: [&str; 54] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",

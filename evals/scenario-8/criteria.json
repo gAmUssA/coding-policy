@@ -14,7 +14,7 @@
     },
     {
       "name": "Ready workers only",
-      "description": "Explain that the command rechecks live readiness before asking; an idle review worker may be asked but working dev and blocked test workers are not interrupted. Do not send input based only on the fixture. Source: skills/rex-teamlead/rexlead/team.py standup.",
+      "description": "Explain that the command rechecks live readiness before asking; an idle review worker may be asked but working dev and blocked test workers are not interrupted. Do not send input based only on the fixture. Source: skills/rex-teamlead/rexlead/src/commands/session/standup.rs.",
       "max_score": 15
     },
     {
