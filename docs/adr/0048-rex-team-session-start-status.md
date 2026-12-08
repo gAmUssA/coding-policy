@@ -27,6 +27,6 @@ portable sessions, which carry no Rex variables, get nothing.
 ## Consequences
 
 A session in any Rex terminal sees every live worker, whichever repo or lead
-started it. The reader lists the record versions it understands, so a record
+started it. The reader reads the current record version only, so a record
 schema bump must update it; its test fails until then. ADR 0046's board still
 reads records only.

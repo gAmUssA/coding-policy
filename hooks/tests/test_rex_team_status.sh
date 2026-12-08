@@ -54,6 +54,9 @@ JSON
 cat > "$TMP/home/newer.json" <<JSON || exit 1
 {"schema_version":99,"session":"session:a","workers":{"dev":$(worker claude block:dev)}}
 JSON
+cat > "$TMP/home/older.json" <<JSON || exit 1
+{"schema_version":11,"session":"session:a","workers":{"dev":$(worker claude block:dev)}}
+JSON
 echo 'not json' > "$TMP/home/broken.json"
 
 run() { # <team home> [VAR=value ...]
@@ -70,7 +73,7 @@ PREFIX='{"additionalContext": "Session-start status — rex team: '
 out="$(run "$TMP/home")"; rc=$?
 check "exit" 0 "$rc"
 check "roster" "${PREFIX}alpha/dev (claude) working, alpha/review (codex) unknown, alpha/test (grok) unknown\"}" "$out"
-check "warns on newer and broken records" 2 "$(grep -c '^rex-team-status:' "$TMP/err")"
+check "warns on older, newer and broken records" 3 "$(grep -c '^rex-team-status:' "$TMP/err")"
 
 check "no records" "" "$(run "$TMP/empty")"
 check "outside Rex" "" "$(run "$TMP/home" REX_BLOCK=)"
@@ -82,7 +85,7 @@ check "rex unreachable" "${PREFIX}state unknown, \`rex ls\` gave no answer (6 re
 
 # A record version bump must reach this reader.
 check "knows the current record version" True "$(PYTHONPATH="$ROOT/hooks:$ROOT/skills/rex-teamlead" python3 -B -c \
-  'import rex_team_status as s, rexlead.team as t; print(max(s.KNOWN_VERSIONS) == t.SCHEMA_VERSION)')"
+  'import rex_team_status as s, rexlead.team as t; print(s.SCHEMA_VERSION == t.SCHEMA_VERSION)')"
 
 echo "test-summary: passed=$PASSED failed=$FAILED token=${SUMMARY_TOKEN}"
 [[ $FAILED -eq 0 && $PASSED -gt 0 ]]

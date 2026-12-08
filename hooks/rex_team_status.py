@@ -5,7 +5,8 @@ Contract:
           pane, never listed), `SESSION_START_CHILD_DEADLINE_SEC` (the budget all
           `rex` calls share). `REX_TEAM_REX_BIN` overrides the `rex` binary.
   reads : task records only, as a non-owner: nothing is written, migrated or
-          locked, and a record of an unknown version is skipped with a warning.
+          locked, and a record of any other version is skipped with a warning
+          (skills/rex-teamlead/state-schema.md Session-Start Reader).
   stdout: one `{"additionalContext": "Session-start status — rex team: ..."}`
           object listing each live worker as `<task>/<role> (<agent>) <state>`,
           or nothing. A state Rex cannot vouch for, including one older than the
@@ -25,8 +26,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-#: Record versions that carry `session` and `workers.<role>.{agent,block,dispatches}`.
-KNOWN_VERSIONS = range(1, 13)
+#: The one record version read; an older record is its owner's to migrate.
+SCHEMA_VERSION = 12
 STATES = ("idle", "working", "blocked", "done", "error")
 NAME = re.compile(r"[a-z][a-z0-9-]{0,40}")
 MARKER = "Session-start status — rex team: "
@@ -46,10 +47,12 @@ def recorded(home: Path) -> list[tuple[str, str, str, str, str, str | None]]:
     for path in sorted(home.glob("*.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            if not record["workers"]:
-                continue
-            if record["schema_version"] not in KNOWN_VERSIONS:
-                warn(f"{path.name} has an unknown schema_version — update coding-policy to list it")
+            version = record["schema_version"]
+            if version != SCHEMA_VERSION:
+                if type(version) is int and version < SCHEMA_VERSION:
+                    warn(f"{path.name} is an older record — run `team status --task {path.stem}` to migrate it")
+                else:
+                    warn(f"{path.name} has an unknown schema_version — update coding-policy to list it")
                 continue
             for role, worker in sorted(record["workers"].items()):
                 dispatches = worker["dispatches"]
@@ -83,7 +86,8 @@ class Rex:
 
 def listed(value: object, key: str, field: str) -> set[str] | None:
     try:
-        return {str(item[field]) for item in value[key]}  # type: ignore[index]
+        items = cast("list[dict[str, object]]", cast("dict[str, object]", value)[key])
+        return {str(item[field]) for item in items}
     except (KeyError, TypeError):
         return None
 

@@ -2,7 +2,7 @@
 
 Owner: `skills/rex-teamlead/rexlead/team.py` (the `team` command). It is the
 only writer. It is the only reader that migrates; `skills/rex-teamlead/rexlead/supervision_hook.py`
-(the Stop gate, `hooks/rex-team-stop.sh`) and `skills/rex-teamlead/rexlead/board.py` (the `board` command)
+(the Stop gate, `hooks/rex-team-stop.sh`), `hooks/rex_team_status.py` (Session-Start Reader, below) and `skills/rex-teamlead/rexlead/board.py` (the `board` command)
 are non-owner readers, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`)
@@ -272,6 +272,17 @@ state, a newer one is the owner's to read (the gate warns to update coding-polic
 `sha256`. A record the gate cannot read holds a lead in a Rex terminal once, naming the
 task, because it might be that lead's; a stowed note must be strictly newer than
 the assignment or obligation it covers.
+
+## Session-Start Reader
+
+`hooks/rex_team_status.py` (`hooks/rex-team-status.sh`) is a non-owner reader. It reads every
+`$REX_TEAM_HOME/*.json` and never locks, migrates or writes one. It reads the current
+`schema_version` alone: an older record has no usable prior state, and the reader names the
+`team status --task <task>` that migrates it; a newer one is skipped with the instruction to
+update coding-policy. From a current record it uses `session` and, per `workers.<role>`,
+`agent`, `block` and the last dispatch's `sent_at`; an empty `dispatches` means no assignment.
+A task, role or agent outside `[a-z0-9-]`, and a record it cannot parse, are skipped with a
+warning. A schema bump updates this reader in the same change.
 
 ## Stalls and Fix Rounds
 
