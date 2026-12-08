@@ -120,7 +120,7 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
             "--role",
             "judge",
             "--assessment",
-            "inv",
+            "spec-investigator",
             "--candidate",
             "abc",
         ],
@@ -186,11 +186,31 @@ fn every_ported_task_command_parses_every_option_and_reads_the_record() {
             !matches!(*name, "board" | "up") && rexlead::commands::find(name).is_some()
         })
         .collect();
-    assert_eq!(
-        ported.len(),
-        11,
-        "attention, ledger, retros, resume; spawn, assign, wait, status, suggest, down, standup"
-    );
+    let names: Vec<&str> = ported.iter().map(|(name, _, _)| *name).collect();
+    for name in [
+        "attention",
+        "ledger",
+        "retros",
+        "resume",
+        "spawn",
+        "assign",
+        "wait",
+        "status",
+        "suggest",
+        "down",
+        "standup",
+        "candidate",
+        "check",
+        "verdict",
+        "package",
+        "authority",
+        "diagnose",
+        "resolve",
+        "stow",
+        "retro",
+    ] {
+        assert!(names.contains(&name), "{name} is ported");
+    }
     for (name, options, _) in ported {
         let mut argv = vec!["--rex", "/bin/rex", *name];
         argv.extend_from_slice(options);
