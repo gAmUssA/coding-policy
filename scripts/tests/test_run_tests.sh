@@ -412,6 +412,73 @@ else
 fi
 rm -rf "$base"
 
+# --- Cargo packages: suites on macOS, judged by cargo's own test counts ---
+# The fake cargo logs its argv, prints $FAKE_CARGO_OUT and exits $FAKE_CARGO_RC.
+fakes="$(mktemp -d)"
+cat > "$fakes/cargo" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_CARGO_LOG"
+printf '%b' "$FAKE_CARGO_OUT"
+exit "$FAKE_CARGO_RC"
+FAKE
+mkdir -p "$fakes/darwin" "$fakes/linux"
+printf '#!/bin/sh\necho Darwin\n' > "$fakes/darwin/uname"
+printf '#!/bin/sh\necho Linux\n' > "$fakes/linux/uname"
+chmod +x "$fakes/cargo" "$fakes/darwin/uname" "$fakes/linux/uname"
+add_cargo_package() { mkdir -p "$1/skills/$2/crate" && printf '[package]\nname = "x"\n' > "$1/skills/$2/crate/Cargo.toml"; }
+# invoke_cargo <base> <os> <stdout> <rc>: invoke with the fakes; sets LOG too.
+invoke_cargo() {
+  local errf; errf="$(mktemp)"
+  LOG="$fakes/log"; : > "$LOG"
+  OUT="$(PATH="$fakes/$2:$PATH" CARGO_BIN="$fakes/cargo" FAKE_CARGO_LOG="$LOG" FAKE_CARGO_OUT="$3" FAKE_CARGO_RC="$4" "$RUNNER" "$1" 2>"$errf")"; CODE=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+ok_two='test result: ok. 2 passed; 0 failed\ntest result: ok. 0 passed; 0 failed\n'
+
+base="$(make_base)"; add_cargo_package "$base" rs
+invoke_cargo "$base" darwin "$ok_two" 0
+if [[ "$CODE" == 0 && "$(jq -r .passed <<<"$OUT")" == 1 ]] && grep -qx "test --locked --manifest-path $base/skills/rs/crate/Cargo.toml" "$LOG"; then
+  pass "macOS: a Cargo package is a suite run with cargo test --locked"
+else
+  fail "cargo suite: code=$CODE out=$OUT log=$(cat "$LOG") err=$ERR"
+fi
+invoke_cargo "$base" darwin 'test result: ok. 0 passed; 0 failed\n' 0
+if [[ "$CODE" == 1 ]] && [[ "$ERR" == *"cargo ran zero tests"* ]]; then
+  pass "macOS: a Cargo suite running zero tests fails"
+else
+  fail "cargo zero tests: code=$CODE out=$OUT err=$ERR"
+fi
+invoke_cargo "$base" darwin "$ok_two" 101
+if [[ "$CODE" == 1 && "$(jq -r .failed <<<"$OUT")" == 1 ]]; then
+  pass "macOS: a failing cargo test fails the suite"
+else
+  fail "cargo failure: code=$CODE out=$OUT err=$ERR"
+fi
+LOG="$fakes/log"; : > "$LOG"
+OUT="$(PATH="$fakes/darwin:$PATH" CARGO_BIN="$fakes/absent-cargo" "$RUNNER" "$base" 2>/dev/null)"; CODE=$?
+if [[ "$CODE" == 2 ]] && jq -e '.error | test("Cargo.toml")' <<<"$OUT" >/dev/null; then
+  pass "macOS: a missing cargo is a setup error, never a skip"
+else
+  fail "cargo missing: code=$CODE out=$OUT"
+fi
+add_suite "$base" alpha 0
+invoke_cargo "$base" linux "$ok_two" 0
+if [[ "$CODE" == 0 && "$(jq -r .suites <<<"$OUT")" == 1 && ! -s "$LOG" ]] && [[ "$ERR" == *"skipped 1 Cargo package(s)"* ]]; then
+  pass "elsewhere: Cargo packages are skipped with a note"
+else
+  fail "cargo off macOS: code=$CODE out=$OUT err=$ERR"
+fi
+rm -rf "$base"
+base="$(make_base)"; add_suite "$base" alpha 0
+mkdir -p "$base/skills/rs/crate/target/package" && printf '[package]\n' > "$base/skills/rs/crate/target/package/Cargo.toml"
+invoke_cargo "$base" darwin "$ok_two" 0
+if [[ "$CODE" == 0 && "$(jq -r .suites <<<"$OUT")" == 1 && ! -s "$LOG" ]]; then
+  pass "a Cargo.toml under target/ is build output, not a suite"
+else
+  fail "cargo target dir: code=$CODE out=$OUT err=$ERR"
+fi
+rm -rf "$base" "$fakes"
+
 echo ""
 echo "run-tests.sh: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"
 echo "test-summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} token=${SUMMARY_TOKEN}"

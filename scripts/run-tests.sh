@@ -33,6 +33,13 @@
 # suite exiting 0 passes only when unittest's final "Ran <N> test(s)" line
 # reports N > 0 (Python 3.11 exits 0 on zero tests).
 #
+# Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
+# Cargo package (a Cargo.toml outside any target/ directory) is a suite run
+# with `cargo test --locked`. It passes only when cargo exits 0 and its
+# "test result: ok. <N> passed" lines sum to N > 0. Elsewhere the packages
+# are skipped with a note on stderr: rexlead builds on macOS only, and a
+# missing cargo on macOS is the setup error, never a skip.
+#
 # Output contract (rules/script-delegation.md — structured stdout):
 #   stdout: one JSON object, the run summary —
 #     {"suites": N, "passed": P, "failed": F, "failures": ["<path>", ...]}
@@ -65,6 +72,7 @@ set -euo pipefail
 # is testable without breaking PATH for the harness itself.
 SH_BIN="${SH_BIN:-bash}"
 UV_BIN="${UV_BIN:-uv}"
+CARGO_BIN="${CARGO_BIN:-cargo}"
 PY_REQUIRES=">=3.11"
 
 # A dispatcher fault must be distinguishable from a suite's own exit code.
@@ -84,6 +92,7 @@ run_suite() {
   case "$suite" in
     *.sh) interp="$SH_BIN" ;;
     *.py) interp="$UV_BIN" ;;
+    */Cargo.toml) interp="$CARGO_BIN" ;;
     *)
       DISPATCH_FAULT_SUITE="$suite"
       echo "run-tests: no interpreter for suite type: $suite" >&2
@@ -104,6 +113,7 @@ run_suite() {
   # under `set -u` on bash 3.2 (stock macOS).
   case "$suite" in
     *.py) "$interp" run --no-project --no-python-downloads --python "$PY_REQUIRES" "$suite" ;;
+    */Cargo.toml) "$interp" test --locked --manifest-path "$suite" ;;
     *) "$interp" "$suite" ;;
   esac
 }
@@ -152,6 +162,22 @@ python_verdict() {
   fi
   if (( ran == 0 )); then
     echo "exited 0 but ran zero tests"
+    return 1
+  fi
+}
+
+# Judge a Cargo suite that exited 0 by the sum of cargo's "test result: ok.
+# <N> passed" lines; prints the reason on stdout when it fails the contract.
+CARGO_RE='^test result: ok\. ([0-9]+) passed'
+cargo_verdict() {
+  local output="$1" line ran=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ $CARGO_RE ]]; then
+      ran=$((ran + BASH_REMATCH[1]))
+    fi
+  done < "$output"
+  if (( ran == 0 )); then
+    echo "exited 0 but cargo ran zero tests"
     return 1
   fi
 }
@@ -227,6 +253,33 @@ main() {
   done < "$tmplist"
   rm -f "$tmplist"
 
+  # Cargo packages: suites on macOS, a note elsewhere (see header).
+  local packages=() os
+  tmplist="$(mktemp)"
+  if ! find "$base" -type f -name Cargo.toml -not -path '*/target/*' -print0 | sort -z > "$tmplist"; then
+    rm -f "$tmplist"
+    echo "run-tests: Cargo package discovery (find) failed under $base" >&2
+    printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' \
+      "$(json_str "Cargo package discovery failed under $base")"
+    return 2
+  fi
+  while IFS= read -r -d '' s; do
+    [[ -n "$s" ]] && packages+=("$s")
+  done < "$tmplist"
+  rm -f "$tmplist"
+  if [[ ${#packages[@]} -gt 0 ]]; then
+    if ! os="$(uname -s)"; then
+      echo "run-tests: uname -s failed — cannot tell whether the Cargo suites apply" >&2
+      printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "uname -s failed")"
+      return 2
+    fi
+    if [[ "$os" == Darwin ]]; then
+      suites+=("${packages[@]}")
+    else
+      echo "run-tests: note: skipped ${#packages[@]} Cargo package(s) — Rust suites run on macOS only" >&2
+    fi
+  fi
+
   if [[ ${#suites[@]} -eq 0 ]]; then
     echo "run-tests: no test suites found under ${base}/**/tests/test_*.{sh,py}" >&2
     # Bash 3.2 expands braces inside nested command-substitution quotes. Build
@@ -275,6 +328,9 @@ main() {
       echo "  ✗ $s — $reason" >&2
       failed+=("$s")
     elif [[ $suite_rc -eq 0 && "$s" == *.py ]] && ! reason="$(python_verdict "$suite_out")"; then
+      echo "  ✗ $s — $reason" >&2
+      failed+=("$s")
+    elif [[ $suite_rc -eq 0 && "$s" == */Cargo.toml ]] && ! reason="$(cargo_verdict "$suite_out")"; then
       echo "  ✗ $s — $reason" >&2
       failed+=("$s")
     elif [[ $suite_rc -eq 0 ]]; then
