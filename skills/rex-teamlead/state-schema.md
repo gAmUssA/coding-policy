@@ -21,6 +21,15 @@ any of these commands that reads an older record migrates it under the same lock
 read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
+The Rust port, `skills/rex-teamlead/rexlead-rs` (docs/adr/0047-rexlead-in-rust.md),
+implements this contract, writing the same bytes as `team.py` for every record whose
+text and file names are UTF-8, but is not yet the live `team` command, so `team.py`
+stays the one owner. Its store reads, validates and migrates every version
+under the same `<task>.lock` (`flock`) and the same temporary-file names, and flushes
+the temporary file to disk before the rename; its `board` and `rexlead-stop` are the
+same non-owner readers. `tests/compat.rs` in the crate runs both languages against
+the same records and locks.
+
 ## Record, `schema_version` 12
 
 Every field is required unless marked optional; none has a default. The
