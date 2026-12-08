@@ -1422,3 +1422,104 @@ fn an_interrupt_while_git_hangs_kills_git_and_records_nothing() {
     assert!(!ran.exists());
     assert!(c.recorded().is_null());
 }
+
+#[test]
+fn a_rex_that_cannot_start_keeps_the_verdict_and_names_the_label_failure() {
+    let c = Checked::new("label-eacces");
+    let rex = c.round.root().join("fake-rex");
+    fs::write(&rex, "#!/bin/sh\nexit 0\n").expect("fake rex");
+    // Readable but not executable: spawning it fails with EACCES.
+    fs::set_permissions(&rex, std::os::unix::fs::PermissionsExt::from_mode(0o644)).expect("chmod");
+    let (exit, out, _, stderr) = c.check(&["true"]);
+    assert_eq!(
+        (exit, s(&out, &["verdict"]), at(&out, &["tab_label"])),
+        (0, "pass", &Value::Null),
+        "{stderr}"
+    );
+    assert!(
+        s(&out, &["tab_label_error"]).contains("could not be started (PermissionError)"),
+        "{out:?}"
+    );
+    assert_eq!(s(&c.recorded(), &["verdict"]), "pass");
+}
+
+#[test]
+fn an_interrupt_while_the_tab_label_hangs_kills_rex_and_answers_check_interrupted() {
+    let c = Checked::new("interrupt-label");
+    let marker = c.round.root().join("rex-hangs.pid");
+    script(
+        &c.round.root().join("fake-rex"),
+        &format!(
+            "#!/bin/sh\necho $$ > {}\nexec sleep 300\n",
+            quote(&marker.display().to_string())
+        ),
+    );
+    let mut child = c
+        .round
+        .binary(
+            &[
+                "check",
+                "--task",
+                "t1",
+                "--role",
+                "dev",
+                "--candidate",
+                &c.tip,
+                "--run",
+                "true",
+            ],
+            &[],
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("rexlead");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut hung: Option<i32> = None;
+    while Instant::now() < deadline && hung.is_none() {
+        hung = fs::read_to_string(&marker)
+            .ok()
+            .and_then(|p| p.trim().parse().ok());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Some(hung) = hung else {
+        let _killed = child.kill();
+        panic!("the label's rex call never started");
+    };
+    let pid = i32::try_from(child.id()).expect("pid");
+    let signalled = Instant::now();
+    // SAFETY: kill has no memory preconditions; the target is the rexlead child this test spawned.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let answered = loop {
+        if let Ok(Some(_)) = child.try_wait() {
+            break true;
+        }
+        if signalled.elapsed() > INTERRUPT_BOUND {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !answered {
+        let _killed = child.kill();
+    }
+    let gone = gone_within(&[hung], Duration::from_secs(5));
+    if !gone {
+        // SAFETY: kill has no memory preconditions; this is the test's own hanging fake rex.
+        unsafe { libc::kill(hung, libc::SIGKILL) };
+    }
+    let done = child.wait_with_output().expect("rexlead exits");
+    assert!(
+        answered,
+        "the check ignored SIGTERM while its tab label hung"
+    );
+    assert!(gone, "the hanging rex outlived the interrupted check");
+    let stderr = String::from_utf8_lossy(&done.stderr).into_owned();
+    let err = support::j(stderr.lines().last().unwrap_or("{}"));
+    assert_eq!(
+        (done.status.code(), done.stdout.is_empty(), code(&err)),
+        (Some(1), true, "check_interrupted"),
+        "{stderr}"
+    );
+    // The verdict is saved before the label is set, as team.py does.
+    assert_eq!(c.recorded_verdict(), "pass");
+}
