@@ -9,7 +9,9 @@ name: Publish Plugin
 #   1. Check out the CURRENT tip of main, not the triggering SHA: a run queued
 #      behind another publish must see the release commit that run pushed, or
 #      it would re-assemble fragments already consumed.
-#   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
+#   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml,
+#      with the rust-macos job's Rust checks on macOS Apple Silicon
+#      (.github/actions/rust-checks) gating the publish job.
 #   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
 #      deletes the fragments; with none it changes nothing.
@@ -41,7 +43,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  rust-macos:
+    # macos-15 is an arm64 image; keep it in step with tests.yml.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: ./.github/actions/rust-checks
+
   publish:
+    needs: [rust-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
