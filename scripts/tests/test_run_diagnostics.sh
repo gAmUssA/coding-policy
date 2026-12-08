@@ -24,6 +24,10 @@ RUNNER="$(cd "$(dirname "$0")/.." && pwd)/run-diagnostics.sh"
 FAIL_COUNT=0
 PASS_COUNT=0
 
+# A failed fixture write aborts the run: an aggregate harness never reports
+# a verdict on a fixture it could not build (rules/error-handling.md).
+die() { echo "fatal: $*" >&2; exit 2; }
+
 assert_eq() {
   local label="$1" expected="$2" actual="$3"
   if [[ "$expected" == "$actual" ]]; then
@@ -46,21 +50,21 @@ run() {
 # script, plus a PATH dir with stub shellcheck/pyright executables whose
 # exit codes are read from env vars and whose invocations are logged.
 make_fixture() {
-  local d; d=$(mktemp -d)
-  mkdir -p "$d/base/scripts"
-  printf '#!/usr/bin/env bash\necho hi\n' > "$d/base/scripts/dummy.sh"
-  mkdir -p "$d/bin"
-  cat > "$d/bin/shellcheck" <<'STUB'
+  local d; d=$(mktemp -d) || die "mktemp failed"
+  mkdir -p "$d/base/scripts" || die "could not create $d/base/scripts"
+  printf '#!/usr/bin/env bash\necho hi\n' > "$d/base/scripts/dummy.sh" || die "could not write the fixture script"
+  mkdir -p "$d/bin" || die "could not create $d/bin"
+  cat > "$d/bin/shellcheck" <<'STUB' || die "could not write the stub shellcheck"
 #!/usr/bin/env bash
 echo "shellcheck $*" >> "$STUB_LOG"
 exit "${STUB_SHELLCHECK_RC:-0}"
 STUB
-  cat > "$d/bin/pyright" <<'STUB'
+  cat > "$d/bin/pyright" <<'STUB' || die "could not write the stub pyright"
 #!/usr/bin/env bash
 echo "pyright $*" >> "$STUB_LOG"
 exit "${STUB_PYRIGHT_RC:-0}"
 STUB
-  chmod +x "$d/bin/shellcheck" "$d/bin/pyright"
+  chmod +x "$d/bin/shellcheck" "$d/bin/pyright" || die "could not chmod the stubs"
   echo "$d"
 }
 
@@ -68,35 +72,35 @@ STUB
 # $1=fixture-dir $2=shellcheck-rc $3=pyright-rc. Sets globals RC and LOG.
 invoke() {
   local d="$1" sc_rc="$2" py_rc="$3"
-  LOG="$d/stub.log"; : > "$LOG"
+  LOG="$d/stub.log"; : > "$LOG" || die "could not reset $LOG"
   RC=0
   PATH="$d/bin:$PATH" STUB_LOG="$LOG" STUB_SHELLCHECK_RC="$sc_rc" STUB_PYRIGHT_RC="$py_rc" \
     bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
 }
 
 t_both_clean_exits_zero() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke "$d" 0 0
   rm -rf "$d"
   assert_eq "exit" "0" "$RC"
 }
 
 t_shellcheck_finding_exits_one() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke "$d" 1 0
   rm -rf "$d"
   assert_eq "exit" "1" "$RC"
 }
 
 t_pyright_finding_exits_one() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke "$d" 0 1
   rm -rf "$d"
   assert_eq "exit" "1" "$RC"
 }
 
 t_both_findings_exit_one() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke "$d" 1 1
   rm -rf "$d"
   assert_eq "exit" "1" "$RC"
@@ -105,7 +109,7 @@ t_both_findings_exit_one() {
 # Regression guard: a shellcheck finding must NOT short-circuit pyright —
 # both engines run so one invocation surfaces every finding.
 t_pyright_runs_even_when_shellcheck_fails() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke "$d" 1 0
   local py_calls; py_calls=$(grep -c '^pyright ' "$d/stub.log")
   rm -rf "$d"
@@ -117,20 +121,20 @@ t_pyright_runs_even_when_shellcheck_fails() {
 # shell script lives under that root and asserts the stub shellcheck received
 # it — proves the new root is gated, not just declared.
 t_gates_codex_review_root() {
-  local d; d=$(mktemp -d)
-  mkdir -p "$d/base/.github/codex-review" "$d/bin"
-  printf '#!/usr/bin/env bash\necho hi\n' > "$d/base/.github/codex-review/driver.sh"
-  cat > "$d/bin/shellcheck" <<'STUB'
+  local d; d=$(mktemp -d) || die "mktemp failed"
+  mkdir -p "$d/base/.github/codex-review" "$d/bin" || die "could not create the fixture directories"
+  printf '#!/usr/bin/env bash\necho hi\n' > "$d/base/.github/codex-review/driver.sh" || die "could not write the fixture script"
+  cat > "$d/bin/shellcheck" <<'STUB' || die "could not write the stub shellcheck"
 #!/usr/bin/env bash
 echo "shellcheck $*" >> "$STUB_LOG"
 exit 0
 STUB
-  cat > "$d/bin/pyright" <<'STUB'
+  cat > "$d/bin/pyright" <<'STUB' || die "could not write the stub pyright"
 #!/usr/bin/env bash
 exit 0
 STUB
-  chmod +x "$d/bin/shellcheck" "$d/bin/pyright"
-  local log="$d/stub.log"; : > "$log"
+  chmod +x "$d/bin/shellcheck" "$d/bin/pyright" || die "could not chmod the stubs"
+  local log="$d/stub.log"; : > "$log" || die "could not reset $log"
   # Capture the exit code explicitly (never `|| true` — rules/error-handling.md
   # Shell Error Handling): both stub engines exit 0, so a clean run is exit 0.
   local rc=0
@@ -144,7 +148,7 @@ STUB
 }
 
 t_missing_base_exits_two() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   RC=0
   PATH="$d/bin:$PATH" bash "$RUNNER" "$d/nonexistent" >/dev/null 2>&1 || RC=$?
   rm -rf "$d"
@@ -152,17 +156,17 @@ t_missing_base_exits_two() {
 }
 
 t_no_scripts_exits_two() {
-  local d; d=$(mktemp -d)
-  mkdir -p "$d/base/scripts" "$d/bin"   # scripts/ exists but holds no .sh
-  cat > "$d/bin/shellcheck" <<'STUB'
+  local d; d=$(mktemp -d) || die "mktemp failed"
+  mkdir -p "$d/base/scripts" "$d/bin" || die "could not create the fixture directories"   # scripts/ exists but holds no .sh
+  cat > "$d/bin/shellcheck" <<'STUB' || die "could not write the stub shellcheck"
 #!/usr/bin/env bash
 exit 0
 STUB
-  cat > "$d/bin/pyright" <<'STUB'
+  cat > "$d/bin/pyright" <<'STUB' || die "could not write the stub pyright"
 #!/usr/bin/env bash
 exit 0
 STUB
-  chmod +x "$d/bin/shellcheck" "$d/bin/pyright"
+  chmod +x "$d/bin/shellcheck" "$d/bin/pyright" || die "could not chmod the stubs"
   RC=0
   PATH="$d/bin:$PATH" bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
   rm -rf "$d"
@@ -170,9 +174,9 @@ STUB
 }
 
 t_missing_engine_exits_two() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   # Point PATH at a bin/ that has shellcheck but no pyright.
-  rm -f "$d/bin/pyright"
+  rm -f "$d/bin/pyright" || die "could not remove the stub pyright"
   RC=0
   PATH="$d/bin:/usr/bin:/bin" bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
   rm -rf "$d"
@@ -184,24 +188,24 @@ t_missing_engine_exits_two() {
 # <os>. Sets RC and LOG.
 invoke_rust() { # <fixture> <os> <cargo-rc>
   local d="$1"
-  mkdir -p "$d/base/skills/rs/crate" "$d/$2"
-  printf '[package]\nname = "x"\n' > "$d/base/skills/rs/crate/Cargo.toml"
-  printf '#!/bin/sh\necho %s\n' "$2" > "$d/$2/uname"
-  cat > "$d/bin/cargo" <<'STUB'
+  mkdir -p "$d/base/skills/rs/crate" "$d/$2" || die "could not create the Rust fixture directories"
+  printf '[package]\nname = "x"\n' > "$d/base/skills/rs/crate/Cargo.toml" || die "could not write the fixture Cargo.toml"
+  printf '#!/bin/sh\necho %s\n' "$2" > "$d/$2/uname" || die "could not write the fake uname"
+  cat > "$d/bin/cargo" <<'STUB' || die "could not write the stub cargo"
 #!/usr/bin/env bash
 echo "cargo $*" >> "$STUB_LOG"
 echo "cwd $(pwd -P)" >> "$STUB_LOG"
 exit "${STUB_CARGO_RC:-0}"
 STUB
-  chmod +x "$d/$2/uname" "$d/bin/cargo"
-  LOG="$d/stub.log"; : > "$LOG"
+  chmod +x "$d/$2/uname" "$d/bin/cargo" || die "could not chmod the Rust fakes"
+  LOG="$d/stub.log"; : > "$LOG" || die "could not reset $LOG"
   RC=0
   PATH="$d/$2:$d/bin:$PATH" STUB_LOG="$LOG" STUB_CARGO_RC="$3" CARGO_BIN="$d/bin/cargo" \
     bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
 }
 
 t_rust_checks_run_on_macos() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke_rust "$d" Darwin 0
   local crate="$d/base/skills/rs/crate/Cargo.toml" fmt clippy dir cwds
   fmt=$(grep -cxF "cargo fmt --check --manifest-path $crate" "$LOG")
@@ -216,7 +220,7 @@ t_rust_checks_run_on_macos() {
 }
 
 t_rust_finding_exits_one_and_runs_both() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke_rust "$d" Darwin 1
   local calls; calls=$(grep -c '^cargo ' "$LOG")
   rm -rf "$d"
@@ -225,7 +229,7 @@ t_rust_finding_exits_one_and_runs_both() {
 }
 
 t_rust_checks_skip_off_macos() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke_rust "$d" Linux 1
   local calls; calls=$(grep -c '^cargo ' "$LOG")
   rm -rf "$d"
@@ -234,9 +238,9 @@ t_rust_checks_skip_off_macos() {
 }
 
 t_rust_without_cargo_exits_two() {
-  local d; d=$(make_fixture)
+  local d; d=$(make_fixture) || die "could not build the fixture"
   invoke_rust "$d" Darwin 0
-  rm -f "$d/bin/cargo"
+  rm -f "$d/bin/cargo" || die "could not remove the stub cargo"
   RC=0
   PATH="$d/Darwin:$d/bin:$PATH" CARGO_BIN="$d/bin/cargo" bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
   rm -rf "$d"
