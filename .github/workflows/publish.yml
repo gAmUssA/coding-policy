@@ -12,9 +12,11 @@ name: Publish Plugin
 #   2. Lint, diagnostics, unit suites and the portable Rust checks (rustfmt,
 #      clippy, cargo test through scripts/run-cargo-tests.sh), as
 #      defense-in-depth over tests.yml, all in this job on the one checkout
-#      it publishes. Linux proves the rexlead library and CLI; only macOS
-#      proves the build-rexlead.sh bootstrap and the Darwin-selected gates,
-#      which tests.yml's rust-macos job runs on every PR.
+#      it publishes. Linux proves the rexlead library and CLI; only
+#      tests.yml's rust-macos job, on every PR, proves the build-rexlead.sh
+#      bootstrap. The Darwin branches of run-tests.sh and run-diagnostics.sh
+#      are proven by their own suites with a fake uname; no CI job runs
+#      either script against the real crate on macOS.
 #   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
 #      deletes the fragments; with none it changes nothing.

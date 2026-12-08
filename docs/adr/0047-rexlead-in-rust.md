@@ -50,10 +50,12 @@ commit it publishes, and publishes only that commit or its own release commit.
 
 Consumers need cargo 1.100 or later and, for the first build, the network when the lock
 names crates; a warm cache needs neither. Nothing compiled enters git or the published
-plugin (`target/` is in `.gitignore` and `.tesslignore`). The bootstrap and the
-Darwin-selected gates in `scripts/run-tests.sh` and `scripts/run-diagnostics.sh` are proven
-only by the PR's macOS arm64 job; Linux jobs skip them with a note, and the publish job
-proves the library and CLI on Linux. Intel Macs and other systems need their own build
+plugin (`target/` is in `.gitignore` and `.tesslignore`). The bootstrap is proven only by
+the PR's macOS arm64 job, which runs the cargo checks directly. The Darwin branches of
+`scripts/run-tests.sh` and `scripts/run-diagnostics.sh` are proven by their own suites
+under a fake `uname`; no CI job runs either script against the real crate on macOS. Linux
+jobs skip the Cargo packages with a note, and the publish job proves the library and CLI on
+Linux. Intel Macs and other systems need their own build
 evidence before they are supported. Old cache entries are not pruned yet.
 `hooks/stop-handoff-hygiene.sh` does not run the Rust checks on the changed set; #187
 tracks adding them without the Stop hook building rexlead. Each later slice ports commands
