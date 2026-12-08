@@ -258,7 +258,7 @@ fn check_answers_as_python_does() {
     let round = Round::new("compat-check");
     let (worktree, tip) = round.committed();
     let base = |argv: &[&'static str]| -> Vec<String> {
-        let mut all = vec![
+        let mut all = [
             "check",
             "--task",
             "t1",

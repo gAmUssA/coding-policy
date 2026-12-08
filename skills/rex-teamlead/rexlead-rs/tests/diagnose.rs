@@ -14,6 +14,17 @@ use std::fs;
 use std::path::Path;
 use support::{SENT, at, code, j, message, set};
 
+/// What a judge's report says, and which judge role writes it.
+#[derive(Clone, Copy)]
+struct Ruling<'a> {
+    remedy: &'a str,
+    bound: &'a str,
+    extra: &'a str,
+    reviewed: Option<&'a str>,
+    assessment: Option<&'a str>,
+    judge: &'a str,
+}
+
 struct Loop {
     round: Round,
     tip: String,
@@ -100,15 +111,15 @@ impl Loop {
     }
 
     /// test_team.py DiagnoseTest.diagnosis.
-    fn diagnosis(
-        &self,
-        remedy: &str,
-        bound: &str,
-        extra: &str,
-        reviewed: Option<&str>,
-        assessment: Option<&str>,
-        judge: &str,
-    ) -> (u8, Value, Value, String) {
+    fn diagnosis(&self, r: Ruling) -> (u8, Value, Value, String) {
+        let Ruling {
+            remedy,
+            bound,
+            extra,
+            reviewed,
+            assessment,
+            judge,
+        } = r;
         let found = self.report("spec-investigator", "assessment of the loop\n");
         let mut lines = vec![
             format!("reviewed: {}", reviewed.unwrap_or(&self.tip)),
@@ -124,20 +135,18 @@ impl Loop {
     }
 
     fn ruled(&self, remedy: &str, bound: &str) -> (u8, Value, Value, String) {
-        self.diagnosis(remedy, bound, "", None, None, "judge")
+        self.diagnosis(Ruling {
+            remedy,
+            bound,
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge",
+        })
     }
 
-    fn refused(
-        &self,
-        expected: &str,
-        remedy: &str,
-        bound: &str,
-        extra: &str,
-        reviewed: Option<&str>,
-        assessment: Option<&str>,
-        judge: &str,
-    ) {
-        let result = self.diagnosis(remedy, bound, extra, reviewed, assessment, judge);
+    fn refused(&self, expected: &str, r: Ruling) {
+        let result = self.diagnosis(r);
         assert_eq!((result.0, code(&result.2)), (1, expected), "{result:?}");
     }
 
@@ -201,7 +210,17 @@ fn exhausted_obligation(id: &str, role: &str) -> Value {
 fn test_a_diagnosis_before_the_allowance_is_spent_is_refused() {
     let l = Loop::new("early");
     l.fix_round();
-    l.refused("not_exhausted", "continue", "2", "", None, None, "judge");
+    l.refused(
+        "not_exhausted",
+        Ruling {
+            remedy: "continue",
+            bound: "2",
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge",
+        },
+    );
 }
 
 /// test_team.py DiagnoseTest.test_a_continue_remedy_adds_its_bound_to_the_allowance
@@ -351,7 +370,17 @@ fn test_a_diagnosis_after_a_stop_is_refused() {
     let l = Loop::new("after-stop");
     l.exhaust();
     l.ruled("stop", "none");
-    l.refused("fix_stopped", "continue", "2", "", None, None, "judge-2");
+    l.refused(
+        "fix_stopped",
+        Ruling {
+            remedy: "continue",
+            bound: "2",
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge-2",
+        },
+    );
 }
 
 /// test_team.py DiagnoseTest.test_the_ladder_never_runs_backwards
@@ -363,12 +392,14 @@ fn test_the_ladder_never_runs_backwards() {
     l.exhaust();
     l.refused(
         "ladder_backwards",
-        "continue",
-        "1",
-        "",
-        None,
-        None,
-        "judge-2",
+        Ruling {
+            remedy: "continue",
+            bound: "1",
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge-2",
+        },
     );
 }
 
@@ -381,12 +412,14 @@ fn test_repeating_a_rung_needs_a_progress_line() {
     l.exhaust();
     l.refused(
         "progress_missing",
-        "continue",
-        "1",
-        "",
-        None,
-        None,
-        "judge-2",
+        Ruling {
+            remedy: "continue",
+            bound: "1",
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge-2",
+        },
     );
 }
 
@@ -398,26 +431,28 @@ fn test_a_rung_may_repeat_once_with_progress_and_then_is_spent() {
     l.ruled("continue", "1");
     l.exhaust();
     assert_eq!(
-        l.diagnosis(
-            "continue",
-            "1",
-            "progress: the parser now rejects it",
-            None,
-            None,
-            "judge-2"
-        )
+        l.diagnosis(Ruling {
+            remedy: "continue",
+            bound: "1",
+            extra: "progress: the parser now rejects it",
+            reviewed: None,
+            assessment: None,
+            judge: "judge-2"
+        })
         .0,
         0
     );
     l.exhaust();
     l.refused(
         "rung_spent",
-        "continue",
-        "1",
-        "progress: more",
-        None,
-        None,
-        "judge-3",
+        Ruling {
+            remedy: "continue",
+            bound: "1",
+            extra: "progress: more",
+            reviewed: None,
+            assessment: None,
+            judge: "judge-3",
+        },
     );
 }
 
@@ -434,14 +469,28 @@ fn test_the_ladder_ends_a_task_before_a_sixth_diagnosis() {
     ];
     for (number, (remedy, extra)) in remedies.iter().enumerate() {
         let judge = format!("judge-{}", number + 1);
-        let result = l.diagnosis(remedy, "1", extra, None, None, &judge);
+        let result = l.diagnosis(Ruling {
+            remedy,
+            bound: "1",
+            extra,
+            reviewed: None,
+            assessment: None,
+            judge: &judge,
+        });
         assert_eq!(result.0, 0, "{result:?}");
         l.exhaust();
     }
     assert_eq!(
         code(
-            &l.diagnosis("restructure", "1", "progress: p", None, None, "judge-9")
-                .2
+            &l.diagnosis(Ruling {
+                remedy: "restructure",
+                bound: "1",
+                extra: "progress: p",
+                reviewed: None,
+                assessment: None,
+                judge: "judge-9"
+            })
+            .2
         ),
         "rung_spent"
     );
@@ -458,7 +507,17 @@ fn test_a_bound_above_the_ceiling_or_missing_or_on_a_stop_is_refused() {
         ("continue", "none"),
         ("stop", "3"),
     ] {
-        l.refused("bound_invalid", remedy, bound, "", None, None, "judge");
+        l.refused(
+            "bound_invalid",
+            Ruling {
+                remedy,
+                bound,
+                extra: "",
+                reviewed: None,
+                assessment: None,
+                judge: "judge",
+            },
+        );
     }
 }
 
@@ -467,7 +526,17 @@ fn test_a_bound_above_the_ceiling_or_missing_or_on_a_stop_is_refused() {
 fn test_a_remedy_outside_the_ladder_is_no_verdict() {
     let l = Loop::new("retry");
     l.exhaust();
-    l.refused("no_verdict", "retry", "2", "", None, None, "judge");
+    l.refused(
+        "no_verdict",
+        Ruling {
+            remedy: "retry",
+            bound: "2",
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge",
+        },
+    );
 }
 
 /// test_team.py DiagnoseTest.test_a_report_that_reviews_another_commit_is_refused
@@ -477,12 +546,14 @@ fn test_a_report_that_reviews_another_commit_is_refused() {
     l.exhaust();
     l.refused(
         "review_mismatch",
-        "continue",
-        "2",
-        "",
-        Some(&"0".repeat(40)),
-        None,
-        "judge",
+        Ruling {
+            remedy: "continue",
+            bound: "2",
+            extra: "",
+            reviewed: Some(&"0".repeat(40)),
+            assessment: None,
+            judge: "judge",
+        },
     );
 }
 
@@ -493,12 +564,14 @@ fn test_a_judge_that_does_not_cite_the_investigators_report_is_refused() {
     l.exhaust();
     l.refused(
         "assessment_mismatch",
-        "continue",
-        "2",
-        "",
-        None,
-        Some("/elsewhere.md"),
-        "judge",
+        Ruling {
+            remedy: "continue",
+            bound: "2",
+            extra: "",
+            reviewed: None,
+            assessment: Some("/elsewhere.md"),
+            judge: "judge",
+        },
     );
 }
 
@@ -554,12 +627,14 @@ fn test_a_tampered_earlier_report_blocks_the_next_diagnosis() {
     fs::write(&report, text + "tampered\n").expect("tamper");
     l.refused(
         "diagnosis_unverified",
-        "restructure",
-        "1",
-        "",
-        None,
-        None,
-        "judge-2",
+        Ruling {
+            remedy: "restructure",
+            bound: "1",
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge-2",
+        },
     );
 }
 
@@ -745,12 +820,14 @@ fn test_a_non_ascii_digit_bound_is_refused_not_a_crash() {
     l.exhaust();
     l.refused(
         "bound_invalid",
-        "continue",
-        "\u{b2}",
-        "",
-        None,
-        None,
-        "judge",
+        Ruling {
+            remedy: "continue",
+            bound: "\u{b2}",
+            extra: "",
+            reviewed: None,
+            assessment: None,
+            judge: "judge",
+        },
     );
 }
 
