@@ -39,13 +39,17 @@ Never rebase, and bind every job of a publish run to one commit.
 
 - `publish.yml` reads the tip of `main` once (job `source`). Job `rust` checks out that
   commit on `macos-15` and runs `.github/actions/rust-checks`. Job `publish` checks out
-  the same commit, runs lint, diagnostics and the suites, then assembles.
+  `main` and binds it with `scripts/bind-publish-source.sh`: `validated` when it is that
+  commit; `released` when it is one commit on it that changes only the release paths, a
+  re-run after this run's own push; `moved` otherwise, which releases nothing. It then
+  runs lint, diagnostics and the suites, and assembles unless `moved`.
 - `scripts/push-release.sh` commits `chore(release): <version>` on the validated commit
   and pushes it only as a fast-forward. When `main` has moved past the validated commit,
   it pushes nothing and answers `superseded`, exit 0. A push refused while `main` still
   sits at the validated commit is a failure, exit 1.
-- `tessl plugin publish` runs only when an assembled release was pushed, or when no
-  assembly happened and the committed version is still ahead of the registry.
+- `tessl plugin publish` runs only when `main` is not `moved` and an assembled release was
+  pushed, or when no assembly happened and the committed version is still ahead of the
+  registry.
 - This supersedes ADR 0003's rebase-once push and its consequence that a published
   artifact can hold a merge its run did not test. The rest of ADR 0003 stands.
 
@@ -58,6 +62,10 @@ Never rebase, and bind every job of a publish run to one commit.
   skips a version. `scripts/tests/test_push_release.sh` runs a mid-run merge carrying its
   own fragment: nothing is pushed, and the next run publishes both fragments as one
   version contiguous with the last release.
+- A publish that fails after the push is recovered by re-running the run. Re-running the
+  failed job alone binds `main` as `released`; re-running all jobs validates the release
+  commit itself. Either way no fragment is left and the committed version publishes
+  (`scripts/tests/test_bind_publish_source.sh`).
 - A superseded run ends green with its `Publish` step skipped, so the release skill's
   `publish-outcome.sh` reads that merge as `no_publication`. Its fragment ships with the
   next run; the merge that superseded it reports the publication.
