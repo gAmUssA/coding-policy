@@ -137,7 +137,8 @@ STUB
       "$ROOT/skills/rex-teamlead/rexlead/rust-toolchain.toml" \
       "$ROOT/skills/rex-teamlead/rexlead/src" "$ROOT/skills/rex-teamlead/rexlead/tests" "$real/" || die "could not copy the crate"
     # These suites read the skill and the hooks beside the crate, which the copy lacks; they run in place.
-    rm "$real/tests/board_terminal.rs" "$real/tests/registered.rs" || die "could not drop the in-place suites from the copy"
+    rm "$real/tests/board_terminal.rs" "$real/tests/registered.rs" "$real/tests/status_reader.rs" \
+      || die "could not drop the in-place suites from the copy"
     guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"
     local as_written=$RC passed_written
     if (( as_written != 0 )); then
