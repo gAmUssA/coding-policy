@@ -140,6 +140,10 @@ STUB
     rm "$real/tests/board_terminal.rs" "$real/tests/registered.rs" || die "could not drop the in-place suites from the copy"
     guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"
     local as_written=$RC passed_written
+    if (( as_written != 0 )); then
+      # Name the failing tests: cargo's own output is otherwise dropped with ERR.
+      grep -E '^test .* FAILED$|panicked at' <<<"$ERR" >&2 || echo "  (no failing test named in cargo's output)" >&2
+    fi
     passed_written="$(jq -r .passed <<<"$OUT")"
     local f files
     files="$(find "$real/src" "$real/tests" -name '*.rs')" || die "could not list the copied sources"
