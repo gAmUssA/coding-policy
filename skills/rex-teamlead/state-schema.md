@@ -201,6 +201,19 @@ agent and its latest outcome.
 - `spawn` of a role whose worker is live reconnects to it; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
 - `down` closes each live tab, removes a read-only checkout with `--force` only after `git worktree list` shows it is still detached at the recorded `commit`, keeps a writer's worktree, and forgets each worker once its own cleanup succeeded; a checkout it cannot remove keeps its worker recorded and fails the command with `worktree_remove_failed`, so the next `down` retries it. Reports stay.
 
+## Worker Environment
+
+Every worker runs on the operator's subscriptions, never on an API key. Rex
+starts the worker's argv through the login shell, whose profile may export
+API keys, so `spawn` removes them inside the argv itself:
+`env -u <name> … REX_TEAM_TASK=<task> REX_TEAM_ROLE=<role> [COPILOT_ALLOW_ALL=true] <agent argv>`.
+
+- The names are `WORKER_UNSET_ENV` in `skills/rex-teamlead/rexlead/team.py` (Rust: `WORKER_UNSET_ENV` in `rexlead-rs/src/commands/session/spawn.rs`): every Anthropic, OpenAI, xAI and Google API key and cloud-billing switch the installed agent CLIs read.
+- The removal applies to every agent kind, pi included, in allow-all and `--safe` mode alike; no flag keeps a variable.
+- A subscription login (`claude` and `codex` logins, copilot's `GH_TOKEN`/`GITHUB_TOKEN`) is not on the list and still reaches the worker.
+- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started before this removal keeps the environment it started with until `down` and a fresh `spawn`.
+- The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
+
 ## Lead Markers
 
 `up` writes `$REX_TEAM_HOME/leads/<session id>` (the terminal's `REX_SESSION`

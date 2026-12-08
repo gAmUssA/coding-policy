@@ -97,6 +97,7 @@ test_team.py::RexStderrTest::test_a_failing_rex_command_withholds_its_stderr	pen
 test_team.py::RexStderrTest::test_a_succeeding_rex_command_still_returns_its_output	pending	-
 test_team.py::SpawnTest::test_writer_gets_its_own_branch_worktree_and_a_marked_agent	pending	-
 test_team.py::SpawnTest::test_every_agent_starts_allow_all_and_safe_keeps_its_prompts	pending	-
+test_team.py::SpawnTest::test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_or_mode	pending	-
 test_team.py::SpawnTest::test_a_version_8_record_migrates_its_workers_to_prompted	pending	-
 test_team.py::SpawnTest::test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9	pending	-
 test_team.py::SpawnTest::test_a_malformed_allow_all_never_reaches_the_launch_flags	pending	-
