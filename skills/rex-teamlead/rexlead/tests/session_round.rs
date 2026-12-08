@@ -928,7 +928,8 @@ fn test_a_record_that_cannot_be_read_keeps_the_marker() {
     let (f, marker) = lead("mk-unreadable");
     let fake = FakeRex::new();
     up(&f, &fake, "t1");
-    up(&f, &fake, "t2");
+    // Written directly: an `up t2` here would take t2's lock in this process, and a git child another
+    // test thread forks meanwhile can hold that lock past its release, which reads as busy, not unreadable.
     std::fs::write(record_of(&f, "t2"), "{not json").expect("unreadable");
     let ran = down_task(&f, &fake, "t1");
     assert!(marker.exists());
