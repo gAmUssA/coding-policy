@@ -160,10 +160,10 @@ macos_cases() {
   cache="$home/Library/Caches/coding-policy/rexlead"
   binary="$(printf '%s' "$OUT" | jq -r 'select(.built == true) | .binary' 2>/dev/null)"
   local answer mode
-  answer="$("$binary" status --task t1 2>&1)"
+  answer="$(env -i HOME="$TMP/probe" REX_TEAM_HOME="$TMP/probe/state" "$binary" status --task t1 2>&1)"
   mode="$(stat -f '%Lp' "$cache" 2>/dev/null)"
   if [[ $RC -eq 0 && -z "$ERR" && "$binary" == "$cache"/arm64-*/rexlead && "$mode" == 700 ]] \
-    && printf '%s' "$answer" | jq -e '.error.code == "not_ported"' >/dev/null 2>&1 \
+    && printf '%s' "$answer" | jq -e '.error.code == "no_task"' >/dev/null 2>&1 \
     && [[ "$(tree_state "$plugin")" == "$before" ]] \
     && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
     pass; else fail "cold build: expected a built binary in the 0700 cache and an unchanged plugin, got rc=$RC out=$OUT err=$ERR mode=$mode answer=$answer"; fi
@@ -196,9 +196,9 @@ macos_cases() {
   done
   paths="$(cat "$TMP"/c[123].out | jq -r .binary 2>/dev/null | sort -u)"
   cache="$home/Library/Caches/coding-policy/rexlead"
-  answer="$("$paths" status --task t1 2>&1)"
+  answer="$(env -i HOME="$TMP/probe" REX_TEAM_HOME="$TMP/probe/state" "$paths" status --task t1 2>&1)"
   if (( ok )) && [[ "$(printf '%s\n' "$paths" | wc -l | tr -d ' ')" == 1 && -x "$paths" ]] \
-    && printf '%s' "$answer" | jq -e '.error.code == "not_ported"' >/dev/null 2>&1 \
+    && printf '%s' "$answer" | jq -e '.error.code == "no_task"' >/dev/null 2>&1 \
     && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
     pass; else fail "concurrent: expected three successes on one binary and no staging left, got paths=$paths errs=$(cat "$TMP"/c[123].err)"; fi
 
