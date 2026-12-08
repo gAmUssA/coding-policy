@@ -198,12 +198,26 @@ impl Board {
 
     /// (exit, stdout, stderr) of `team board <args>` with REX_TEAM_HOME `home`.
     fn run_board_in(&self, home: &Path, args: &[OsString]) -> (u8, String, String) {
+        self.run_board_with(home, args, None)
+    }
+
+    /// [`Board::run_board_in`] with `REX_TEAM_OPENUSAGE_BIN` set to `openusage` when given.
+    fn run_board_with(
+        &self,
+        home: &Path,
+        args: &[OsString],
+        openusage: Option<&Path>,
+    ) -> (u8, String, String) {
         let mut argv = vec![OsString::from("board")];
         argv.extend(args.iter().cloned());
-        let env = rexlead::context::Env::of([
+        let mut vars = vec![
             ("REX_TEAM_HOME", home.as_os_str().to_os_string()),
             ("HOME", self.tmp().join("h").into_os_string()),
-        ]);
+        ];
+        if let Some(bin) = openusage {
+            vars.push(("REX_TEAM_OPENUSAGE_BIN", bin.as_os_str().to_os_string()));
+        }
+        let env = rexlead::context::Env::of(vars);
         let now = rexlead::isotime::Stamp::parse(NOW).expect("clock");
         let outcome = rexlead::run_with(
             &argv,
@@ -406,7 +420,10 @@ fn test_git_repository_variables_in_the_environment_never_redirect_grouping() {
     // The variables reach git only through the process environment: the binary runs with them set.
     let run = |vars: &[(&str, String)]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rexlead"));
-        command.arg("board").env("REX_TEAM_HOME", b.home());
+        command
+            .arg("board")
+            .env("REX_TEAM_HOME", b.home())
+            .env("REX_TEAM_OPENUSAGE_BIN", b.tmp().join("no-openusage"));
         for (name, value) in vars {
             command.env(name, value);
         }
@@ -1580,4 +1597,122 @@ fn test_an_unresolvable_project_fails() {
     assert_eq!((exit, out.as_str()), (1, ""));
     let envelope = json::loads(err.trim_end(), json::Options::default()).expect("envelope");
     assert_eq!(at(&envelope, &["error", "code"]), &s("project_unresolved"));
+}
+
+// ---- Agent usage (docs/adr/0050-rex-agent-usage-from-openusage.md)
+
+/// A fake `openusage` that prints `stdout` and exits `code`.
+fn openusage(b: &Board, stdout: &str, code: i32) -> PathBuf {
+    let out = b.tmp().join("openusage.out");
+    fs::write(&out, stdout).expect("fake output");
+    let bin = b.tmp().join("openusage");
+    fs::write(
+        &bin,
+        format!("#!/bin/sh\ncat '{}'\nexit {code}\n", out.display()),
+    )
+    .expect("fake openusage");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    bin
+}
+
+fn usage_board(b: &Board, bin: &Path, width: &str) -> Value {
+    let args = [OsString::from("--width"), OsString::from(width)];
+    let (exit, out, err) = b.run_board_with(&b.home(), &args, Some(bin));
+    assert_eq!((exit, err.as_str()), (0, ""), "{err}");
+    json::loads(&out, json::Options::default()).expect("JSON")
+}
+
+const UNKNOWN: &str =
+    r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null}"#;
+const NOT_APPLICABLE: &str =
+    r#"{"state": "not_applicable", "used_percent": null, "window": null, "resets_at": null}"#;
+
+#[test]
+fn test_the_board_shows_every_kinds_usage_within_forty_columns() {
+    let b = Board::new("usage");
+    b.put(&record("a", &b.main_repo, Rec::default()));
+    let account = |stale: bool, resources: &str| {
+        format!(
+            r#"{{"displayName": "Copilot · someone@example.com", "plan": "Pro someone@example.com", "fetchedAt": "2026-12-07T14:30:00.000Z", "expiresAt": "2026-12-07T14:40:00.000Z", "stale": {stale}, "resources": {resources}}}"#
+        )
+    };
+    let bin = openusage(
+        &b,
+        &format!(
+            r#"{{"schema": "openusage.limits.v2", "generatedAt": "2026-12-07T14:32:00.000Z", "providers": {{"codex@acct-1": {}, "copilot@acct-2": {}, "claude@acct-3": {}}}}}"#,
+            account(
+                false,
+                r#"{"weekly": {"utilization": 0.42, "resetsAt": "2026-12-10T00:00:00.000Z"}}"#
+            ),
+            account(
+                false,
+                r#"{"premiumCredits": {"utilization": 1, "resetsAt": "2027-01-01T00:00:00.000Z"}}"#
+            ),
+            account(true, r#"{"weekly": {"utilization": 0.1}}"#),
+        ),
+        0,
+    );
+    let result = usage_board(&b, &bin, "40");
+    assert_eq!(
+        at(&result, &["usage"]),
+        &j(&format!(
+            r#"{{"agy": {UNKNOWN}, "claude": {UNKNOWN},
+                "codex": {{"state": "known", "used_percent": 42, "window": "weekly", "resets_at": "2026-12-10T00:00:00+00:00"}},
+                "copilot": {{"state": "known", "used_percent": 100, "window": "premiumCredits", "resets_at": "2027-01-01T00:00:00+00:00"}},
+                "grok": {UNKNOWN}, "pi": {NOT_APPLICABLE}}}"#
+        ))
+    );
+    let text = markdown(&result);
+    for line in [
+        "USAGE now, from openusage",
+        "codex    42% weekly 12-10 00:00Z",
+        "copilot 100% premiumCredits 01-01 00:00Z",
+        "claude  unknown",
+        "pi      not applicable",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+    }
+    let widest = text.lines().map(rexlead::board::cells).max().unwrap_or(0);
+    assert!(widest <= 40, "{widest}\n{text}");
+    let all = json::dumps(&result);
+    for secret in ["example.com", "acct-", "Pro "] {
+        assert!(!all.contains(secret), "{secret} leaked");
+    }
+}
+
+#[test]
+fn test_a_failing_or_missing_openusage_never_fails_the_board() {
+    let b = Board::new("usage-failing");
+    b.put(&record("a", &b.main_repo, Rec::default()));
+    let unknown = j(&format!(
+        r#"{{"agy": {UNKNOWN}, "claude": {UNKNOWN}, "codex": {UNKNOWN}, "copilot": {UNKNOWN}, "grok": {UNKNOWN}, "pi": {NOT_APPLICABLE}}}"#
+    ));
+    for (stdout, code) in [
+        ("not json", 0),
+        (r#"{"schema": "openusage.limits.v2", "providers": {}}"#, 4),
+        (r#"{"schema": "openusage.limits.v2", "providers": {}}"#, 2),
+        (r#"{"schema": "other", "providers": {}}"#, 0),
+    ] {
+        let bin = openusage(&b, stdout, code);
+        let result = usage_board(&b, &bin, "80");
+        assert_eq!(at(&result, &["usage"]), &unknown, "{stdout} {code}");
+        assert_eq!(at(&result, &["projects"]).as_array().map(Vec::len), Some(1));
+    }
+    let gone = usage_board(&b, &b.tmp().join("no-openusage"), "80");
+    assert_eq!(at(&gone, &["usage"]), &unknown);
+    assert!(markdown(&gone).contains("codex   unknown"));
+}
+
+#[test]
+fn test_an_openusage_that_cannot_start_warns_and_never_fails_the_board() {
+    let b = Board::new("usage-broken");
+    let bin = b.tmp().join("openusage");
+    fs::write(&bin, "#!/nonexistent/interpreter\n").expect("bad shebang");
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let (exit, out, err) = b.run_board_with(&b.home(), &[], Some(&bin));
+    assert_eq!(exit, 0, "{err}");
+    assert!(err.starts_with("openusage could not be read ("), "{err}");
+    let result = json::loads(&out, json::Options::default()).expect("JSON");
+    assert_eq!(at(&result, &["usage", "codex", "state"]), &s("unknown"));
+    assert!(json::dumps(at(&result, &["warnings"])).contains("openusage could not be read"));
 }

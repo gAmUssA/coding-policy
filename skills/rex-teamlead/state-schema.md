@@ -348,9 +348,29 @@ spent. `stop` is terminal: `assign --fix` answers `fix_stopped` and no later
 diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 `BOUND_CEILING`; a value outside it is refused, never clamped.
 
+## Agent Usage
+
+`suggest`, `status` and `board` read agent usage from the optional `openusage` CLI
+(`skills/rex-teamlead/rexlead/src/usage.rs`; `docs/adr/0050-rex-agent-usage-from-openusage.md`).
+Usage is a live reading: no record, cache or file holds it, and the record schema is unchanged.
+
+- Each command runs `openusage` at most once, with no argument, stdin closed and stderr discarded, bounded by `OPENUSAGE_TIMEOUT` and `OPENUSAGE_MAX_BYTES`
+- The executable is `REX_TEAM_OPENUSAGE_BIN` when set, else `openusage`, resolved on `PATH`; nothing installs it
+- Kinds: claude reads `claude`, codex `codex`, copilot `copilot`, grok `cursor` (Grok Build; the `grok` entry is ignored), agy `antigravity`; pi is `not_applicable`
+- Counted windows: claude and codex `session`, `weekly`; grok `totalUsage`, `requests`; agy `geminiSession`, `geminiWeekly`; copilot `premiumCredits`, `orgCredits`
+- Per-model windows are ignored: `suggest` takes no model
+- A kind's accounts are the `providers` keys `<kind>` or `<kind>@<id>`; their highest counted `utilization` counts
+- A fresh account at `LIMIT_UTILIZATION` or above makes the kind `known` at that window, whatever its other accounts show
+- Otherwise the kind is `unknown` when openusage is missing, exits non-zero, times out, writes more than the cap, prints anything but UTF-8 JSON with `schema` `openusage.limits.v2`, or has no entry for it
+- It is also `unknown` when any of its accounts is `stale`, past `expiresAt`, or has no counted window with a `utilization`
+- A spawn or read error, or output past the cap, also adds a `warnings` entry to the command's result; the other unknown cases add none
+- Unknown usage is usable, ranked after known usage, and never counted as free
+- The usage object is `{state, used_percent, window, resets_at}`: `state` is `known`, `unknown` or `not_applicable`; `used_percent` is the whole percent; `resets_at` is UTC ISO-8601 or null; the other fields are null unless `known`
+- No account id, `displayName`, `plan` or other openusage string is output, logged or stored
+
 ## Board
 
-`board` (`skills/rex-teamlead/rexlead/src/board.rs`) is a non-owner reader. It reads every
+`board` (`skills/rex-teamlead/rexlead/src/board.rs`) is a non-owner reader of records. It reads every
 regular `$REX_TEAM_HOME/*.json`, never through a symlink, never one larger than
 `RECORD_MAX_BYTES`, and never a report, lock or memory file. It takes no lock, migrates
 nothing, creates nothing, and keeps no cache: a missing home is an empty board. It reads
@@ -382,7 +402,8 @@ Output, `schema_version` 1; every field is required, and null means unknown:
 | `projects[].settings` | object | `path` (null when unresolved), `status` (`default`, `loaded`, `invalid` or `unavailable`), `schema_version` (null unless a file named one), `error` (`{code, message}` or null) |
 | `projects[].columns[]` | array | `{id, label, includes}` in configured order, then the system column `{id: "unknown", label: "Unknown", includes: ["unknown"]}` |
 | `projects[].tasks[]` | array | One row per record, sorted by `task`, below |
-| `markdown` | string | Plain fixed-width text of the same rows, no line wider than `--width` cells; presentation only, never parsed |
+| `usage` | object | Each agent kind's usage object (Agent Usage), keyed by kind in sorted order; read live from `openusage`, never from a record |
+| `markdown` | string | Plain fixed-width text of the same rows, then one usage line per kind, no line wider than `--width` cells; presentation only, never parsed |
 
 Task row: `task` (the file name's stem), `record_schema_version`, `session`, `stage`
 (`develop`, `check`, `review`, `test`, `gate`, `needs-human` or `unknown`), `column`, `stage_at`
@@ -410,3 +431,4 @@ Stage, from the record alone, never from Rex, a report or a guess, first match w
    at all, are `unknown`.
 
 A stage is the last recorded activity, never proof that an agent is working now.
+Usage is the one live reading on the board: a failing `openusage` makes it `unknown`, never fails the board.

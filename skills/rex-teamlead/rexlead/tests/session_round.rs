@@ -1378,3 +1378,341 @@ fn test_a_bad_avoid_is_a_usage_error() {
         "--avoid must be one of agy, claude, codex, copilot, grok, pi"
     );
 }
+
+// ---- Usage from a fake openusage (docs/adr/0050-rex-agent-usage-from-openusage.md)
+
+/// An account entry whose identifiers must never reach the output.
+fn account(stale: bool, resources: &str) -> String {
+    format!(
+        r#"{{"displayName": "Claude · someone@example.com", "plan": "Max someone@example.com", "fetchedAt": "2026-11-07T11:58:00.000Z", "expiresAt": "2026-11-08T12:00:00.000Z", "stale": {stale}, "resources": {resources}}}"#
+    )
+}
+
+/// Installs a fake `openusage` that prints `providers` in a v2 envelope, exits `code` and logs each run.
+fn openusage(f: &Fixture, providers: &str, code: i32) -> PathBuf {
+    let (bin, log) = fake_openusage(f, f.root(), providers, code);
+    f.set_env("REX_TEAM_OPENUSAGE_BIN", &bin.display().to_string());
+    log
+}
+
+/// Writes that fake as `<dir>/openusage`; answers it and its log.
+fn fake_openusage(f: &Fixture, dir: &Path, providers: &str, code: i32) -> (PathBuf, PathBuf) {
+    std::fs::create_dir_all(dir).expect("fake dir");
+    let bin = dir.join("openusage");
+    let out = f.root().join("openusage.json");
+    let log = f.root().join("openusage.log");
+    std::fs::write(
+        &out,
+        format!(
+            r#"{{"schema": "openusage.limits.v2", "generatedAt": "2026-11-07T12:00:00.000Z", "providers": {providers}}}"#
+        ),
+    )
+    .expect("fake output");
+    std::fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\necho \"$#\" >> '{}'\ncat '{}'\nexit {code}\n",
+            log.display(),
+            out.display()
+        ),
+    )
+    .expect("fake openusage");
+    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    (bin, log)
+}
+
+fn agents(out: &Value) -> Vec<String> {
+    candidates(out).into_iter().map(|(a, _)| a).collect()
+}
+
+fn usage_of(out: &Value, agent: &str) -> Value {
+    at(out, &["candidates"])
+        .as_array()
+        .and_then(|a| a.iter().find(|c| s(c, &["agent"]) == agent))
+        .map(|c| at(c, &["usage"]).clone())
+        .unwrap_or(Value::Null)
+}
+
+fn shows_no_identifier(ran: &fake_rex::Ran) {
+    let text = format!("{} {}", json::dumps(&ran.out), json::dumps(&ran.err));
+    for secret in ["example.com", "acct-1", "Max "] {
+        assert!(!text.contains(secret), "{secret} leaked: {text}");
+    }
+}
+
+#[test]
+fn test_known_room_ranks_before_unknown_and_seats_before_usage() {
+    let f = Fixture::new("sg-usage-rank");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let log = openusage(
+        &f,
+        &format!(
+            r#"{{"codex@acct-1": {}, "cursor@acct-2": {}, "grok@acct-3": {}, "antigravity@acct-4": {}}}"#,
+            account(
+                false,
+                r#"{"weekly": {"utilization": 0.5}, "spark": {"utilization": 0.99}}"#
+            ),
+            account(false, r#"{"totalUsage": {"utilization": 0.1}}"#),
+            account(false, r#"{"weekly": {"utilization": 0.0}}"#),
+            account(true, r#"{"geminiWeekly": {"utilization": 0.05}}"#),
+        ),
+        0,
+    );
+    let ran = suggest(&f, &fake, "t1", "review", &[], &ALL);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    let order = agents(&ran.out);
+    assert_eq!(&order[..2], ["grok", "codex"]);
+    let mut unknown = order[2..].to_vec();
+    unknown.sort();
+    assert_eq!(unknown, ["agy", "copilot"]);
+    assert_eq!(s(&ran.out, &["pick"]), "grok");
+    assert_eq!(
+        usage_of(&ran.out, "grok"),
+        j(r#"{"state": "known", "used_percent": 10, "window": "totalUsage", "resets_at": null}"#)
+    );
+    assert_eq!(
+        usage_of(&ran.out, "agy"),
+        j(r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null}"#)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).expect("log"),
+        "0\n",
+        "one run, no argument"
+    );
+    shows_no_identifier(&ran);
+    let tip = head(&f.repo);
+    assert_eq!(
+        spawn(
+            &f,
+            &fake,
+            "t1",
+            "test",
+            "grok",
+            &["--ref", &tip, "--read-only"]
+        )
+        .code,
+        0
+    );
+    let judge = agents(&suggest(&f, &fake, "t1", "judge", &[], &ALL).out);
+    assert_eq!(
+        (
+            judge.first().map(String::as_str),
+            judge.last().map(String::as_str)
+        ),
+        (Some("codex"), Some("grok"))
+    );
+}
+
+#[test]
+fn test_an_agent_at_the_limit_is_excluded_with_its_window_and_reset() {
+    let f = Fixture::new("sg-usage-limit");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    openusage(
+        &f,
+        &format!(
+            r#"{{"codex@acct-1": {}}}"#,
+            account(
+                false,
+                r#"{"session": {"utilization": 0.2}, "weekly": {"utilization": 0.93, "resetsAt": "2026-11-10T00:00:00.000Z"}}"#
+            )
+        ),
+        0,
+    );
+    let ran = suggest(&f, &fake, "t1", "review", &[], &ALL);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert!(!agents(&ran.out).contains(&"codex".to_string()));
+    assert_eq!(
+        reasons(&ran.out)["codex"],
+        "at 93% of its `weekly` window, which resets 2026-11-10T00:00:00+00:00"
+    );
+    shows_no_identifier(&ran);
+}
+
+#[test]
+fn test_a_seated_role_at_the_limit_keeps_its_pick_with_a_note() {
+    let f = Fixture::new("sg-usage-seated");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let tip = head(&f.repo);
+    assert_eq!(
+        spawn(
+            &f,
+            &fake,
+            "t1",
+            "review",
+            "codex",
+            &["--ref", &tip, "--read-only"]
+        )
+        .code,
+        0
+    );
+    openusage(
+        &f,
+        &format!(
+            r#"{{"codex@acct-1": {}}}"#,
+            account(
+                false,
+                r#"{"weekly": {"utilization": 0.95, "resetsAt": "2026-11-10T00:00:00Z"}}"#
+            )
+        ),
+        0,
+    );
+    let ran = suggest(&f, &fake, "t1", "review", &["--avoid", "codex"], &ALL);
+    assert_eq!(
+        (ran.code, s(&ran.out, &["pick"]), ran.out(&["seated"])),
+        (0, "codex", &Value::from(true))
+    );
+    let note = s(&ran.out, &["note"]);
+    assert!(
+        note.contains("avoided by the lead; at 95% of its `weekly` window"),
+        "{note}"
+    );
+    assert!(!reasons(&ran.out).contains_key("codex"));
+    assert_eq!(agents(&ran.out).last().map(String::as_str), Some("codex"));
+}
+
+#[test]
+fn test_nobody_below_the_limit_is_no_agent_naming_every_reason() {
+    let f = Fixture::new("sg-usage-none");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    openusage(
+        &f,
+        &format!(
+            r#"{{"codex@acct-1": {}}}"#,
+            account(false, r#"{"weekly": {"utilization": 0.9}}"#)
+        ),
+        0,
+    );
+    let ran = suggest(&f, &fake, "t1", "review", &[], &["claude", "codex"]);
+    assert_eq!((ran.code, ran.code()), (1, "no_agent"));
+    assert!(ran.message().contains("claude the developer's kind"));
+    assert!(
+        ran.message()
+            .contains("codex at 90% of its `weekly` window, which resets at an unknown time")
+    );
+    shows_no_identifier(&ran);
+}
+
+#[test]
+fn test_a_missing_or_failing_openusage_changes_nothing_but_usage() {
+    let f = Fixture::new("sg-usage-failing");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let missing = f.root().join("no-such-openusage").display().to_string();
+    f.set_env("REX_TEAM_OPENUSAGE_BIN", &missing);
+    let baseline = suggest(&f, &fake, "t1", "review", &[], &ALL).out;
+    let fresh = format!(
+        r#"{{"codex@acct-1": {}}}"#,
+        account(false, r#"{"weekly": {"utilization": 0.95}}"#)
+    );
+    for code in [2, 4, 1] {
+        openusage(&f, &fresh, code);
+        let out = suggest(&f, &fake, "t1", "review", &[], &ALL).out;
+        assert_eq!(agents(&out), agents(&baseline), "exit {code}");
+        assert_eq!(
+            usage_of(&out, "codex"),
+            j(r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null}"#)
+        );
+    }
+}
+
+#[test]
+fn test_status_shows_each_workers_usage() {
+    let f = Fixture::new("st-usage");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    openusage(
+        &f,
+        &format!(
+            r#"{{"claude@acct-1": {}, "claude@acct-2": {}}}"#,
+            account(
+                false,
+                r#"{"session": {"utilization": 0.42, "resetsAt": "2026-11-07T15:00:00Z"}, "fable": {"utilization": 1}}"#
+            ),
+            account(false, r#"{"weekly": {"utilization": 0.2}}"#),
+        ),
+        0,
+    );
+    let ran = f.cli(&fake, &["status", "--task", "t1"]);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        ran.out(&["workers", "dev", "usage"]),
+        &j(
+            r#"{"state": "known", "used_percent": 42, "window": "session", "resets_at": "2026-11-07T15:00:00+00:00"}"#
+        )
+    );
+    shows_no_identifier(&ran);
+    f.set_env("REX_TEAM_OPENUSAGE_BIN", "/nonexistent/openusage");
+    let gone = f.cli(&fake, &["status", "--task", "t1"]);
+    assert_eq!(
+        gone.out(&["workers", "dev", "usage", "state"]),
+        &Value::str("unknown")
+    );
+}
+
+#[test]
+fn test_openusage_is_found_on_path_when_no_override_names_it() {
+    let f = Fixture::new("st-usage-path");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let dir = f.root().join("bin");
+    fake_openusage(
+        &f,
+        &dir,
+        &format!(
+            r#"{{"claude@acct-1": {}}}"#,
+            account(false, r#"{"weekly": {"utilization": 0.3}}"#)
+        ),
+        0,
+    );
+    let known =
+        j(r#"{"state": "known", "used_percent": 30, "window": "weekly", "resets_at": null}"#);
+    f.set_env("PATH", &format!("{}:/usr/bin:/bin", dir.display()));
+    f.unset_env("REX_TEAM_OPENUSAGE_BIN");
+    let ran = f.cli(&fake, &["status", "--task", "t1"]);
+    assert_eq!(
+        ran.out(&["workers", "dev", "usage"]),
+        &known,
+        "{:?}",
+        ran.err
+    );
+    f.set_env("REX_TEAM_OPENUSAGE_BIN", "");
+    let empty = f.cli(&fake, &["status", "--task", "t1"]);
+    assert_eq!(empty.out(&["workers", "dev", "usage"]), &known);
+    f.set_env("PATH", "/usr/bin:/bin");
+    let off = f.cli(&fake, &["status", "--task", "t1"]);
+    assert_eq!(
+        off.out(&["workers", "dev", "usage", "state"]),
+        &Value::str("unknown")
+    );
+}
+
+#[test]
+fn test_an_openusage_that_cannot_start_is_unknown_with_a_warning() {
+    let f = Fixture::new("st-usage-broken");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let bin = f.root().join("openusage");
+    std::fs::write(&bin, "#!/nonexistent/interpreter\n").expect("bad shebang");
+    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    f.set_env("REX_TEAM_OPENUSAGE_BIN", &bin.display().to_string());
+    let ran = f.cli(&fake, &["status", "--task", "t1"]);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        ran.out(&["workers", "dev", "usage", "state"]),
+        &Value::str("unknown")
+    );
+    let warnings = json::dumps(ran.out(&["warnings"]));
+    assert!(
+        warnings.contains("openusage could not be read"),
+        "{warnings}"
+    );
+    let suggested = suggest(&f, &fake, "t1", "review", &[], &ALL);
+    assert_eq!(suggested.code, 0);
+    assert!(json::dumps(suggested.out(&["warnings"])).contains("openusage could not be read"));
+}

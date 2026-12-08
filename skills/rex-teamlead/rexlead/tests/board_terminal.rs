@@ -154,6 +154,11 @@ impl View {
             project.unwrap_or(&self.repo).to_string(),
         );
         env.insert("COLUMNS".to_string(), columns.to_string());
+        // The real PATH may hold the operator's openusage: the board must read none.
+        env.insert(
+            "REX_TEAM_OPENUSAGE_BIN".to_string(),
+            self.scratch.0.join("no-openusage").display().to_string(),
+        );
         env
     }
 

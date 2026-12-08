@@ -17,6 +17,11 @@ A stage is the last activity the record shows, never live state: `board` does no
 read reports or claim an agent is running. `gate` means the recorded check, review and test
 all passed on the writer's candidate; it is not a release decision.
 
+The usage section is the one live reading: one line per agent kind from a single bounded,
+read-only `openusage` run (`skills/rex-teamlead/state-schema.md` Agent Usage). A missing or
+failing `openusage` shows every kind as `unknown` and never fails the board. The section
+comes last: on a board taller than the pane, read it in the pager.
+
 ## Terminal View
 
 Run the board live in a Rex tab with `watch`, an optional prerequisite of the view only, and
@@ -33,7 +38,8 @@ rex run -s "$PROJECT_SESSION" --shell=none --env REX_TEAM_HOME --focus=false --j
 
 - `watch` exports the pane's `COLUMNS` to the command on every run, a resize included; `live` takes its width from it and holds it within the bounds of `--width`, so a narrower pane wraps and a wider one leaves space instead of failing
 - `--env REX_TEAM_HOME` copies your team home into the tab, which otherwise starts from Rex's environment and reads the default `~/.rex-team`; unset in your shell, it stays unset there
-- `watch` reruns every two seconds and every run rereads the records and settings; the header carries the snapshot time
+- `watch` reruns every two seconds and every run rereads the records and settings, and runs `openusage` once; the header carries the snapshot time
+- `--shell=none` may leave `openusage` off the tab's `PATH`: add `--env REX_TEAM_OPENUSAGE_BIN` with its absolute path set in your shell, or usage shows `unknown`
 - `--errexit` stops on a failed run, so a broken board never keeps showing an old snapshot
 - Ctrl-C stops the view and touches no worker
 - `watch` shows only what fits the pane and cannot scroll: rows past the bottom are clipped, though the pinned needs-human line stays near the top. Read the whole snapshot once in a pager:

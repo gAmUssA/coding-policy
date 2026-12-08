@@ -15,7 +15,9 @@ This skill is an action router — pick the step that matches the user's intent 
 
 Every step finishes the skill; none chains to another.
 
-- The board shows recorded activity, never live state: say so to the operator with every board you show
+- The board's stages show recorded activity, never live state: say so to the operator with every board you show
+- Its usage lines are the one live reading, from `openusage`
+- A usage line reading `unknown` means no fresh reading, never free quota
 - A closed round shows as `unknown`, and `gate` is recorded evidence, not a release decision
 - This skill only reads: never run `up`, `spawn`, `assign`, `down` or any other command that writes a record, a worktree or a file
 - Options, exit codes, the JSON contract's location and the terminal view commands are in the reference below
@@ -33,7 +35,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh board 
 ```
 
 - Pass `--project` with the current checkout when the operator asks for this project only
-- stdout is one JSON object: relay each `warnings` string first when present, then the `markdown` field without commentary, then one line stating the stages are last recorded activity, not live state
+- stdout is one JSON object: relay each `warnings` string first when present, then the `markdown` field without commentary, then one line stating the stages are last recorded activity, not live state, and the usage lines are live
 - Exit 1 writes `{"error":{"code","message"}}` to stderr: relay the `message`, which names the fix
 - Exit 2 is a usage error: correct the arguments from the reference and run it again
 
@@ -47,7 +49,7 @@ For a request to watch the board or keep it open in a tab.
 - `VIEW` is the absolute path of `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/board-view.sh`
 - `PROJECT` is the main checkout
 - The tab opens in the operator's project session, never a `team-<task>` session, and writes no record or file
-- Tell the operator the tab's label `board · <project>`, that Ctrl-C stops it, and that it shows recorded activity, not live state
+- Tell the operator the tab's label `board · <project>`, that Ctrl-C stops it, and that its stages show recorded activity, not live state
 - A missing `watch`, `jq` or `uv` is reported with its install command, never installed (`rules/environment-changes.md`)
 
 Finish here.
@@ -58,6 +60,7 @@ For a board taller than the pane, or a request to scroll it.
 
 - Give the operator the `page` command of the reference's Terminal View section to run in their own terminal, with `VIEW` and `PROJECT` as in Step 2
 - `less` needs an interactive terminal: never run the pager from the agent's shell
-- The pager writes nothing; it shows recorded activity, not live state
+- The pager writes nothing
+- Its stages show recorded activity, not live state
 
 Finish here.

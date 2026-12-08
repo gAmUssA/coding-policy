@@ -23,7 +23,7 @@ and never edits a file. `<cmd>` below is
 
 Runs at Step 5, after the developer is spawned, with the checkout at the base from Step 2.
 
-1. `<cmd> suggest --task <task> --role <design|architect>`; `no_agent` means no installed kind can take the role: report the missing kinds and their install commands to the operator and install nothing, or drop an `--avoid`
+1. `<cmd> suggest --task <task> --role <design|architect>`; `no_agent` means no installed kind can take the role: report the missing kinds and their install commands to the operator and install nothing, drop an `--avoid`, or tell the operator which windows are at the limit and when they reset
 2. `<cmd> spawn --task <task> --role <design|architect> --agent <pick> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
 3. Fill `skills/rex-teamlead/templates/brief-designer.md` or `brief-architect.md` with mode `spec`, then `<cmd> assign --task <task> --role <role> --brief <file>`
 4. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route it as Step 8 routes the developer's, with the correction brief going to the adviser through `<cmd> assign --task <task> --role <role> --brief <file>` and never to the developer
