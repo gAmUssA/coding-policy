@@ -215,7 +215,7 @@ pub fn role(invocation: &Invocation) -> String {
 /// An integer option.
 pub fn int_option(invocation: &Invocation, flag: &str) -> i64 {
     match invocation.value(flag) {
-        Some(crate::cli::Value::Int(n)) => *n,
+        Some(crate::cli::Value::Int(n)) => n.saturating(),
         _ => 0,
     }
 }
@@ -224,7 +224,7 @@ pub fn int_option(invocation: &Invocation, flag: &str) -> i64 {
 pub fn float_option(invocation: &Invocation, flag: &str) -> f64 {
     match invocation.value(flag) {
         Some(crate::cli::Value::Float(n)) => *n,
-        Some(crate::cli::Value::Int(n)) => *n as f64,
+        Some(crate::cli::Value::Int(n)) => n.saturating() as f64,
         _ => 0.0,
     }
 }

@@ -325,11 +325,11 @@ fn numbers_are_accepted_exactly_where_python_3_13_accepts_them() {
             "{value:?} should parse"
         );
     }
-    let argv = ["board", "--width", "\u{663}\u{663}"];
+    let argv = ["board", "--width", "\u{668}\u{660}"];
     assert_eq!(
         rexlead(&scratch.0, &argv).status.code(),
-        Some(1),
-        "board --width ٣٣ should parse"
+        Some(0),
+        "board --width ٨٠ should parse and render"
     );
 
     let refused: &[(&str, &str, String)] = &[

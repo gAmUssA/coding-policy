@@ -34,6 +34,18 @@ pub enum Int {
     Beyond { negative: bool },
 }
 
+impl Int {
+    /// The value, or `i64::MAX`/`i64::MIN` for one beyond `i64`: every bound
+    /// a command checks rejects or caps it as Python's unbounded `int` does.
+    pub fn saturating(self) -> i64 {
+        match self {
+            Int::Exact(n) => n,
+            Int::Beyond { negative: false } => i64::MAX,
+            Int::Beyond { negative: true } => i64::MIN,
+        }
+    }
+}
+
 /// One option of a parser, as `add_argument` declares it.
 #[derive(Debug)]
 pub struct Opt {

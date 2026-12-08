@@ -205,7 +205,9 @@ pub fn classify_stall(worktree: &Path, head: Option<&str>) -> Result<Value, Fail
 
 /// Python `int(text)` of `git rev-list --count`.
 fn count(text: &str) -> Result<i64, Failure> {
-    crate::cli::python_int(OsStr::new(text)).ok_or_else(|| Failure::internal("ValueError"))
+    crate::cli::python_int(OsStr::new(text))
+        .map(crate::cli::Int::saturating)
+        .ok_or_else(|| Failure::internal("ValueError"))
 }
 
 fn stall(root: &Path, head: &str) -> Result<Value, Failure> {

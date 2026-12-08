@@ -522,7 +522,7 @@ pub fn command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         _ => Vec::new(),
     };
     let timeout = match invocation.value("--timeout") {
-        Some(Opt::Int(n)) => *n,
+        Some(Opt::Int(n)) => n.saturating(),
         // The parser always holds `--timeout`, its default included.
         _ => return Err(Failure::internal("KeyError")),
     };

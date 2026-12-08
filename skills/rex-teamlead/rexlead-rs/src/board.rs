@@ -1514,7 +1514,7 @@ pub fn board(
 
 fn board_command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let width = match invocation.value("--width") {
-        Some(crate::cli::Value::Int(width)) => *width,
+        Some(crate::cli::Value::Int(width)) => width.saturating(),
         _ => DEFAULT_WIDTH,
     };
     board(
