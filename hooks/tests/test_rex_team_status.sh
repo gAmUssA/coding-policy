@@ -88,13 +88,5 @@ check "worker by role" "" "$(run "$TMP/home" REX_TEAM_ROLE=dev)"
 touch "$TMP/fake/down" || exit 1
 check "rex unreachable" "${PREFIX}state unknown, \`rex ls\` gave no answer (7 recorded workers)\"}" "$(run "$TMP/home")"
 
-# A record version bump must reach this reader: the writer's constant is rexlead's schema.rs.
-WRITER_VERSION="$(sed -n 's/^pub const SCHEMA_VERSION: i64 = \([0-9][0-9]*\);$/\1/p' "$ROOT/skills/rex-teamlead/rexlead/src/schema.rs")" \
-  || { echo "setup: could not read $ROOT/skills/rex-teamlead/rexlead/src/schema.rs — run the suite from a checkout" >&2; exit 1; }
-[[ "$WRITER_VERSION" =~ ^[0-9]+$ ]] \
-  || { echo "setup: schema.rs names no SCHEMA_VERSION — point this check at the writer's record-version constant" >&2; exit 1; }
-check "knows the current record version" "$WRITER_VERSION" "$(PYTHONPATH="$ROOT/hooks" python3 -B -c \
-  'import rex_team_status as s; print(s.SCHEMA_VERSION)')"
-
 echo "test-summary: passed=$PASSED failed=$FAILED token=${SUMMARY_TOKEN}"
 [[ $FAILED -eq 0 && $PASSED -gt 0 ]]

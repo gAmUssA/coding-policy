@@ -308,7 +308,8 @@ strictly newer than the assignment or obligation it covers.
 update coding-policy. From a current record it uses `session` and, per `workers.<role>`,
 `agent`, `block` and the last dispatch's `sent_at`; an empty `dispatches` means no assignment.
 A task, role or agent outside `[a-z0-9-]`, and a record it cannot parse, are skipped with a
-warning. A schema bump updates this reader in the same change.
+warning. A schema bump updates this reader in the same change;
+`skills/rex-teamlead/rexlead/tests/status_reader.rs` fails until it does.
 
 ## Stalls and Fix Rounds
 
