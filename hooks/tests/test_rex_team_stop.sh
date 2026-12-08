@@ -27,6 +27,9 @@
 #  10. A marker that is not exactly `schema_version: 1` and a newline -> no
 #      hold; the exact marker -> one structured block.
 #  11. Read-only: no case writes into the plugin tree or the cache.
+#  12. A gate with no verdict (exit 70, rexlead-stop's NO_VERDICT_EXIT), a
+#      marked lead -> one block naming the exit; stop_hook_active -> silent.
+#  13. A marker that exists but cannot be read, no ready gate -> one block.
 #
 # Run: bash hooks/tests/test_rex_team_stop.sh
 set -uo pipefail
@@ -89,6 +92,7 @@ cat >> "$2"
 case "\${FAKE_GATE:-silent}" in
   block) printf '{"decision": "block", "reason": "gate says open"}\n' ;;
   fail) exit 7 ;;
+  noverdict) echo 'rex-team-stop: could not evaluate (RuntimeError)' >&2; exit 70 ;;
 esac
 GATE
   chmod 700 "$1/rexlead" "$1/rexlead-stop" || die "cannot chmod the binaries"
@@ -207,6 +211,19 @@ main() {
   echo "== 10. the exact marker marks a lead =="
   run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
   expect_block 10 'no ready rexlead could be located'
+
+  echo "== 12. a gate with no verdict, a marked lead =="
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=noverdict
+  expect_block 12 'exit 70'
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" "$ACTIVE" FAKE_GATE=noverdict
+  expect_silent "12 stop_hook_active"
+
+  echo "== 13. a marker that cannot be read still marks a lead =="
+  chmod 000 "$marker" || die "cannot make the marker unreadable"
+  run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
+  chmod 644 "$marker" || die "cannot restore the marker"
+  expect_block 13 'no ready rexlead could be located'
+  [[ "$ERR" == *'holding as for a lead'* ]] || fail "13: expected the marker warning on stderr (err=$ERR)"
 
   echo "== 11. nothing written into the plugin or the cache =="
   if [[ "$(tree_state "$plugin")" == "$plugin_before" && "$(tree_state "$ready")" == "$cache_before" && ! -s "$TOOLS/cargo.log" ]]; then

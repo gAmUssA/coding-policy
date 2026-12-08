@@ -6,11 +6,14 @@
 //!   stdin : the agent's Stop JSON; only `stop_hook_active` is read.
 //!   env   : `REX_SESSION`, `REX_TEAM_ROLE`, `REX_TEAM_HOME`, `HOME`.
 //!   stdout: on a block, one `{"decision": "block", "reason": …}` line; otherwise nothing.
-//!   exit  : always 0.
+//!   exit  : 0 with a verdict; [`NO_VERDICT_EXIT`] from `rexlead-stop` when the
+//!           evaluation could not run or its verdict could not be written, which
+//!           hooks/rex-team-stop.sh answers with its hold-once fallback.
 //!   reads : task records (versions 7 to 12) and `leads/` markers only;
 //!           nothing is written, migrated or created.
 //!
-//! A record it cannot read holds a marked lead once; the shapes it reads
+//! A record, or a task-record directory, it cannot read holds a marked lead
+//! once; only a missing directory means no records. The shapes it reads
 //! and the ones it calls unreadable follow Python's dynamic typing case by
 //! case (the `Unreadable` cases below are Python's caught exceptions).
 
@@ -30,7 +33,23 @@ use std::path::{Path, PathBuf};
 /// The oldest record version the gate reads: an older record has no `lead_session`.
 pub const FIRST_VERSION: i64 = 7;
 
-/// What one gate run writes; it always exits 0.
+/// The exit status of a `rexlead-stop` that reached no verdict.
+pub const NO_VERDICT_EXIT: u8 = 70;
+
+/// Runs `evaluate` on a thread with room for the deepest record: `None` when
+/// the thread could not start or panicked, which is no verdict.
+pub fn guarded(evaluate: impl FnOnce() -> Verdict + Send + 'static) -> Option<Verdict> {
+    std::thread::Builder::new()
+        .stack_size(json::STACK_BYTES)
+        .spawn(evaluate)
+        .ok()?
+        // outer-boundary-process-contract: the Stop hook reads empty stdout as "allowed", so a panic is caught here
+        // and answered as no verdict (`rexlead-stop` exits NO_VERDICT_EXIT), never as an empty allow or a raw panic text.
+        .join()
+        .ok()
+}
+
+/// What one gate run writes.
 #[derive(Debug, Default, PartialEq)]
 pub struct Verdict {
     pub stdout: String,
@@ -110,7 +129,11 @@ fn task_reason(record: &json::Object, path: &Path) -> Result<Option<String>, Fau
         Some(_) => return unreadable(),
     };
     for (role, worker) in workers.into_iter().flat_map(|w| w.iter()) {
-        let dispatches = worker.as_object().and_then(|w| w.get("dispatches"));
+        // A worker that is not an object can hide undelivered work: unreadable, never skipped.
+        let Some(worker) = worker.as_object() else {
+            return unreadable();
+        };
+        let dispatches = worker.get("dispatches");
         let Some(dispatches) = dispatches.filter(|d| d.truthy()) else {
             continue;
         };
@@ -179,18 +202,23 @@ fn home(env: &Env) -> PathBuf {
     }
 }
 
-/// `sorted(home.glob("*.json"))`; a home that cannot be listed has none.
-fn records(home: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(home) else {
-        return Vec::new();
+/// The sorted `*.json` paths in `home`. A missing home has none; any other
+/// listing error is no verdict, never an empty list.
+fn records(home: &Path) -> Result<Vec<PathBuf>, Fault> {
+    let entries = match fs::read_dir(home) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(Fault::Other("OSError")),
     };
-    let mut found: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().as_bytes().ends_with(b".json"))
-        .map(|e| e.path())
-        .collect();
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| Fault::Other("OSError"))?;
+        if entry.file_name().as_bytes().ends_with(b".json") {
+            found.push(entry.path());
+        }
+    }
     found.sort();
-    found
+    Ok(found)
 }
 
 /// One record's reason, or why it cannot be read.
@@ -249,7 +277,7 @@ pub fn evaluate(env: &Env, stderr: &mut String) -> Result<Option<String>, Fault>
     }
     let mut reasons = Vec::new();
     let mut unknown = Vec::new();
-    for path in records(&home(env)) {
+    for path in records(&home(env))? {
         match record_reason(&path, lead, stderr) {
             Ok(Some(reason)) => reasons.push(reason),
             Ok(None) => {}
@@ -323,4 +351,29 @@ pub fn run(stdin: &[u8], env: &Env) -> Verdict {
         }
     }
     verdict
+}
+
+#[cfg(test)]
+mod guarded_tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_evaluation_is_no_verdict_and_a_finished_one_is_kept() {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let panicked = guarded(|| panic!("the evaluator failed"));
+        std::panic::set_hook(previous);
+        assert_eq!(panicked, None);
+        let block = Verdict {
+            stdout: "{}\n".into(),
+            stderr: String::new(),
+        };
+        assert_eq!(
+            guarded(|| Verdict {
+                stdout: "{}\n".into(),
+                stderr: String::new()
+            }),
+            Some(block)
+        );
+    }
 }

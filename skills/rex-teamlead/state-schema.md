@@ -222,8 +222,9 @@ when it runs in a Rex terminal. The file is the single line `schema_version: 1`;
 `rexlead` owns and writes it, and the Stop gate's failure paths (the wrapper in
 shell, the gate in `rexlead-stop`) read it as the positive proof that this terminal ran `up`
 as a lead, because `REX_SESSION` alone marks nothing. A reader accepts exactly that
-line: a missing, empty or other-version file is no marker, and no reader migrates
-it. `up` writes it only after it has succeeded (a failed `up` leaves none, and a marker
+line: a missing, empty or other-version file is no marker, a marker that exists but
+cannot be read counts as one (the failure paths hold once rather than guess), and no
+reader migrates it. `up` writes it only after it has succeeded (a failed `up` leaves none, and a marker
 it cannot write is a warning, never a failure). `down` that leaves a task with no
 workers removes it, unless another record bound to this terminal still has workers or
 is of a version this plugin does not read or cannot be read; `spawn` writes it again,
@@ -292,8 +293,11 @@ state, a newer one is the owner's to read (the gate warns to update coding-polic
 `sent_at`), `attention` (`resolved_at`, `opened_at`) and `stows` (`path`,
 `sha256`, `at`). A stow counts only while its file still hashes to its
 `sha256`. A record the gate cannot read holds a lead in a Rex terminal once, naming the
-task, because it might be that lead's; a stowed note must be strictly newer than
-the assignment or obligation it covers.
+task, because it might be that lead's; so does a `$REX_TEAM_HOME` that exists but
+cannot be listed (only a missing one holds no records), and a `rexlead-stop` that
+reaches no verdict (a thread that cannot start or panics, or a verdict it cannot
+write) exits non-zero, which the wrapper answers the same way. A stowed note must be
+strictly newer than the assignment or obligation it covers.
 
 ## Session-Start Reader
 

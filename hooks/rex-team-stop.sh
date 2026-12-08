@@ -16,12 +16,13 @@
 set -euo pipefail
 
 # marker_ok <file>: the file is exactly the line `schema_version: 1` and a newline (`cmp` exits 1 on a
-# difference and 2 when it cannot read, which is a warning and no marker).
+# difference). A marker that exists but cannot be read (exit 2) counts, with a warning: hold once, never guess.
 marker_ok() {
   local rc=0
   printf 'schema_version: 1\n' | cmp -s - "$1" || rc=$?
   if (( rc == 2 )); then
-    echo "rex-team-stop: could not read the lead marker $1" >&2
+    echo "rex-team-stop: could not read the lead marker $1 — holding as for a lead" >&2
+    return 0
   fi
   return $(( rc != 0 ))
 }

@@ -296,10 +296,14 @@ pub fn marked_lead(env: &Env) -> bool {
         None => env.home_dir().join(".rex-team"),
     };
     // A marker of another version is no usable state: never read as one, never migrated.
-    match fs::read(home.join("leads").join(lead)).map(String::from_utf8) {
-        Ok(Ok(text)) => {
+    match fs::read(home.join("leads").join(lead)) {
+        Ok(bytes) => String::from_utf8(bytes).is_ok_and(|text| {
             pytext::universal_newlines(&text) == format!("schema_version: {LEAD_MARKER_VERSION}\n")
-        }
-        _ => false,
+        }),
+        // Something is there but cannot be read: the failure paths hold once rather than guess "not a lead".
+        Err(err) => !matches!(
+            err.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
     }
 }

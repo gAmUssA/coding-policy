@@ -8,6 +8,7 @@ use rexlead::context::Env;
 use rexlead::hook;
 use rexlead::json::{self, Value};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use support::{Scratch, at, j};
 
@@ -545,4 +546,49 @@ fn the_stop_binary_answers_on_stdout_and_exits_zero() {
     )
     .expect("JSON");
     assert_eq!(decision(&out), "block");
+}
+
+#[test]
+fn a_task_directory_that_cannot_be_listed_holds_a_marked_lead_and_a_missing_one_is_empty() {
+    let g = Gate::new("unlistable");
+    g.mark(LEAD);
+    g.write(&record("t1", Some(LEAD), vec![], vec![], vec![]));
+    // Write and search, no read: the marker stays reachable while the listing fails.
+    fs::set_permissions(g.home(), fs::Permissions::from_mode(0o300)).expect("chmod");
+    let (out, stderr) = g.run(Some(LEAD), b"{}", &[]);
+    let active = g.run(Some(LEAD), br#"{"stop_hook_active": true}"#, &[]).0;
+    fs::set_permissions(g.home(), fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert_eq!(at(&out, &["decision"]).as_str(), Some("block"), "{stderr}");
+    assert!(stderr.contains("could not evaluate (OSError)"), "{stderr}");
+    assert_eq!(active, Value::Null);
+
+    let missing = Gate::new("missing-home");
+    fs::remove_dir_all(missing.home()).expect("remove home");
+    let (out, stderr) = missing.run(Some(LEAD), b"{}", &[]);
+    assert_eq!((out, stderr.as_str()), (Value::Null, ""));
+}
+
+#[test]
+fn a_marker_that_exists_but_cannot_be_read_still_marks_a_lead() {
+    let g = Gate::new("unreadable-marker");
+    g.mark(LEAD);
+    g.raw("t1.json", b"{not json");
+    let marker = g
+        .home()
+        .join("leads")
+        .join(LEAD.trim_start_matches("session:"));
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o000)).expect("chmod");
+    let out = g.gate();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o644)).expect("chmod back");
+    assert_eq!(at(&out, &["decision"]).as_str(), Some("block"));
+}
+
+#[test]
+fn a_worker_that_is_not_an_object_holds_a_marked_lead() {
+    let g = Gate::new("worker-shape");
+    g.mark(LEAD);
+    let mut rec = record("t1", Some(LEAD), vec![], vec![], vec![]);
+    support::set(&mut rec, &["workers"], j(r#"{"dev": "not a worker"}"#));
+    g.write(&rec);
+    assert_eq!(at(&g.gate(), &["decision"]).as_str(), Some("block"));
 }
