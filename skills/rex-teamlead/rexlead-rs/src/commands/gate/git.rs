@@ -2,6 +2,8 @@
 //! `worktree_entry` and `detached_at`. Git's stderr never reaches a message:
 //! it can carry credentials from a remote URL or a filter's output.
 
+use super::check::{Interrupts, interrupted, kill_group};
+use super::process;
 use crate::error::Failure;
 use crate::pytext;
 use std::ffi::{OsStr, OsString};
@@ -30,14 +32,52 @@ where
         .collect()
 }
 
+/// How often a git child is polled while `check` can be interrupted.
+const POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Runs a git `command` to its end, its output captured and no stdin.
+/// While `check` holds its interrupt handlers, git runs in its own process
+/// group, polled: an interrupt kills that group and answers `check_interrupted`.
+pub fn run(command: &mut Command) -> Result<Output, Failure> {
+    command.stdin(Stdio::null());
+    if !Interrupts::active() {
+        return Ok(command.output()?);
+    }
+    use std::os::unix::process::CommandExt;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()?;
+    let out = process::reader(child.stdout.take());
+    let err = process::reader(child.stderr.take());
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait()?;
+        }
+        if let Some(status) = status
+            && out.is_finished()
+            && err.is_finished()
+        {
+            return Ok(Output {
+                status,
+                stdout: out.join().unwrap_or_default(),
+                stderr: err.join().unwrap_or_default(),
+            });
+        }
+        if Interrupts::fired() {
+            kill_group(i32::try_from(child.id()).unwrap_or(0));
+            let _reaped = child.wait();
+            return Err(interrupted());
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
 /// `git -C <repo> <args>`, its output captured.
 pub fn output(repo: &Path, args: &[OsString]) -> Result<Output, Failure> {
-    Ok(Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()?)
+    run(Command::new("git").arg("-C").arg(repo).args(args))
 }
 
 fn failed(repo: &Path, args: &[OsString]) -> Failure {

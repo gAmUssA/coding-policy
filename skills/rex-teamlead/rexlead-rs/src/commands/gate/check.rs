@@ -83,6 +83,15 @@ impl Interrupts {
     pub fn fired() -> bool {
         INTERRUPTED.load(Ordering::SeqCst)
     }
+
+    /// Whether a `check` holds the handlers now.
+    pub fn active() -> bool {
+        INSTALLED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0
+            > 0
+    }
 }
 
 impl Drop for Interrupts {
@@ -102,7 +111,8 @@ impl Drop for Interrupts {
     }
 }
 
-fn interrupted() -> Failure {
+/// The `check_interrupted` answer.
+pub fn interrupted() -> Failure {
     Failure::team(
         "check_interrupted",
         "check was interrupted without a verdict — stop and report this to the operator before rerunning the check",
@@ -386,11 +396,7 @@ pub fn content_diff(ctx: &Ctx, root: &Path) -> Result<Vec<String>, Failure> {
         for setting in CONTENT_CONFIG {
             command.args(["-c", setting]);
         }
-        let done = command
-            .args(&list)
-            .env("GIT_INDEX_FILE", &index)
-            .stdin(Stdio::null())
-            .output()?;
+        let done = git::run(command.args(&list).env("GIT_INDEX_FILE", &index))?;
         if !done.status.success() {
             return Err(Failure::team(
                 "git_failed",
@@ -641,7 +647,7 @@ fn checked(
         .unwrap_or("pass");
     // Re-read before writing, under the lock: the runs may have taken long.
     let fresh = {
-        let lock = ctx.store.lock(task, true)?;
+        let lock = interruptible_lock(ctx, task)?;
         let mut fresh = ctx.store.load(task, true)?;
         set_check(&mut fresh, role, &candidate, verdict, ctx)?;
         note(
@@ -680,6 +686,20 @@ fn checked(
         result.insert(key, value);
     }
     Ok(Value::Object(result))
+}
+
+/// The task's lock, waited for in polls so an interrupt still ends the check.
+fn interruptible_lock<'a>(ctx: &'a Ctx, task: &str) -> Result<crate::store::Lock<'a>, Failure> {
+    loop {
+        match ctx.store.lock(task, false) {
+            Ok(lock) => return Ok(lock),
+            Err(crate::store::LockError::Busy(_)) if !Interrupts::fired() => {
+                std::thread::sleep(CHECK_POLL)
+            }
+            Err(crate::store::LockError::Busy(_)) => return Err(interrupted()),
+            Err(err) => return Err(err.into()),
+        }
+    }
 }
 
 fn set_check(

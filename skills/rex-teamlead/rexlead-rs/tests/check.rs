@@ -1322,3 +1322,103 @@ fn a_check_keeps_what_another_command_saved_during_its_runs() {
     );
     assert_eq!(s(&record, &["workers", "dev", "check", "verdict"]), "pass");
 }
+
+/// How long an interrupted check may take to answer: its git child is killed at once.
+const INTERRUPT_BOUND: Duration = Duration::from_secs(15);
+
+#[test]
+fn an_interrupt_while_git_hangs_kills_git_and_records_nothing() {
+    let c = Checked::new("interrupt-git");
+    let bin = c.round.root().join("hang-shim");
+    fs::create_dir_all(&bin).expect("shim dir");
+    let marker = c.round.root().join("git-hangs.pid");
+    let real = String::from_utf8(
+        Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .expect("sh")
+            .stdout,
+    )
+    .expect("utf-8")
+    .trim()
+    .to_string();
+    // `git add -A` (the content read before any run) hangs, as a slow clean filter or fsmonitor would.
+    script(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n*' add -A '*) echo $$ > {}; exec sleep 300;;\nesac\nexec {} \"$@\"\n",
+            quote(&marker.display().to_string()),
+            quote(&real)
+        ),
+    );
+    let mut path = bin.into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let ran = c.marker();
+    let touch = format!("touch {}", quote(&ran.display().to_string()));
+    let mut child = c
+        .round
+        .binary(
+            &[
+                "check",
+                "--task",
+                "t1",
+                "--role",
+                "dev",
+                "--candidate",
+                &c.tip,
+                "--run",
+                &touch,
+            ],
+            &[("PATH", &path)],
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("rexlead");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut hung: Option<i32> = None;
+    while Instant::now() < deadline && hung.is_none() {
+        hung = fs::read_to_string(&marker)
+            .ok()
+            .and_then(|p| p.trim().parse().ok());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Some(hung) = hung else {
+        let _killed = child.kill();
+        panic!("the shim never saw `git add -A`");
+    };
+    let pid = i32::try_from(child.id()).expect("pid");
+    let signalled = Instant::now();
+    // SAFETY: kill has no memory preconditions; the target is the rexlead child this test spawned.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let answered = loop {
+        if let Ok(Some(_)) = child.try_wait() {
+            break true;
+        }
+        if signalled.elapsed() > INTERRUPT_BOUND {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !answered {
+        let _killed = child.kill();
+    }
+    let gone = gone_within(&[hung], Duration::from_secs(5));
+    if !gone {
+        // SAFETY: kill has no memory preconditions; this is the test's own hanging shim.
+        unsafe { libc::kill(hung, libc::SIGKILL) };
+    }
+    let done = child.wait_with_output().expect("rexlead exits");
+    assert!(answered, "the check ignored SIGTERM while git hung");
+    assert!(gone, "the hanging git outlived the interrupted check");
+    let stderr = String::from_utf8_lossy(&done.stderr).into_owned();
+    let err = support::j(stderr.lines().last().unwrap_or("{}"));
+    assert_eq!(
+        (done.status.code(), done.stdout.is_empty(), code(&err)),
+        (Some(1), true, "check_interrupted"),
+        "{stderr}"
+    );
+    assert!(!ran.exists());
+    assert!(c.recorded().is_null());
+}

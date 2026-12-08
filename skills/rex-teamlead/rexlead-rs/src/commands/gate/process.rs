@@ -30,7 +30,8 @@ pub fn returncode(status: &ExitStatus) -> i64 {
     }
 }
 
-fn reader(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+/// A thread reading `pipe` to its end.
+pub fn reader(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut out = Vec::new();
         if let Some(mut pipe) = pipe {
@@ -69,6 +70,11 @@ pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Timed> {
         if Instant::now() >= deadline {
             kill(&mut child, status.is_some());
             return Ok(Timed::TimedOut);
+        }
+        if super::check::Interrupts::fired() {
+            // An interrupted `check` stops waiting on its tab label; the check then answers `check_interrupted`.
+            kill(&mut child, status.is_some());
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
         std::thread::sleep(POLL);
     }
