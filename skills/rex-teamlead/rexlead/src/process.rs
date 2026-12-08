@@ -75,13 +75,57 @@ pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Timed> {
 /// [`run`] with stderr captured or discarded. An interrupt answers
 /// `ErrorKind::Interrupted`; a failed spawn, wait or read answers its error.
 pub fn run_with(command: &mut Command, timeout: Duration, stderr: Stderr) -> io::Result<Timed> {
+    run_inner(command, timeout, stderr, None)
+}
+
+/// [`run_with`] reading at most `cap` bytes of stdout: more is
+/// `ErrorKind::FileTooLarge`, and the child is killed and reaped.
+pub fn run_capped(
+    command: &mut Command,
+    timeout: Duration,
+    stderr: Stderr,
+    cap: u64,
+) -> io::Result<Timed> {
+    run_inner(command, timeout, stderr, Some(cap))
+}
+
+/// A thread reading at most `cap` bytes of `pipe`; one byte more is `ErrorKind::FileTooLarge`.
+pub fn capped_reader(
+    pipe: Option<impl Read + Send + 'static>,
+    cap: u64,
+) -> JoinHandle<io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(pipe) = pipe {
+            pipe.take(cap.saturating_add(1)).read_to_end(&mut out)?;
+        }
+        if out.len() as u64 > cap {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                format!("the output passed {cap} bytes"),
+            ));
+        }
+        Ok(out)
+    })
+}
+
+fn run_inner(
+    command: &mut Command,
+    timeout: Duration,
+    stderr: Stderr,
+    cap: Option<u64>,
+) -> io::Result<Timed> {
     command.stdin(Stdio::null()).stdout(Stdio::piped());
     match stderr {
         Stderr::Capture => command.stderr(Stdio::piped()),
         Stderr::Discard => command.stderr(Stdio::null()),
     };
     let mut child = command.spawn()?;
-    let out = reader(child.stdout.take());
+    let mut out = Some(match cap {
+        Some(cap) => capped_reader(child.stdout.take(), cap),
+        None => reader(child.stdout.take()),
+    });
+    let mut stdout: Option<Vec<u8>> = None;
     let err = reader(child.stderr.take());
     let deadline = Instant::now() + timeout;
     let mut status = None;
@@ -95,13 +139,29 @@ pub fn run_with(command: &mut Command, timeout: Duration, stderr: Stderr) -> io:
                 }
             };
         }
+        // Uncapped stdout is collected only once the child exited and stderr closed, as before caps.
+        if out.as_ref().is_some_and(JoinHandle::is_finished)
+            && (cap.is_some() || (status.is_some() && err.is_finished()))
+            && let Some(finished) = out.take()
+        {
+            // A capped stdout that overflowed or failed ends the run now: the child may block writing.
+            match collect(finished) {
+                Ok(bytes) => stdout = Some(bytes),
+                Err(failure) => {
+                    if status.is_none() {
+                        kill_and_reap(&mut child);
+                    }
+                    return Err(failure);
+                }
+            }
+        }
         if let Some(status) = status
-            && out.is_finished()
             && err.is_finished()
+            && let Some(bytes) = stdout.take()
         {
             return Ok(Timed::Done {
                 status,
-                stdout: collect(out)?,
+                stdout: bytes,
                 stderr: collect(err)?,
             });
         }
@@ -263,6 +323,34 @@ mod tests {
             read.map_err(|e| e.to_string()),
             Err("the output reader panicked".to_string())
         );
+    }
+
+    #[test]
+    fn capped_output_past_the_cap_is_an_error_and_the_child_is_killed() {
+        let ran = run_capped(
+            Command::new("sh").args(["-c", "exec yes"]),
+            Duration::from_secs(30),
+            Stderr::Discard,
+            1024,
+        );
+        assert_eq!(
+            ran.map(|_| ()).map_err(|e| e.kind()),
+            Err(io::ErrorKind::FileTooLarge)
+        );
+    }
+
+    #[test]
+    fn capped_output_within_the_cap_is_read_whole() {
+        let Timed::Done { stdout, .. } = run_capped(
+            Command::new("sh").args(["-c", "printf 12345"]),
+            Duration::from_secs(30),
+            Stderr::Discard,
+            5,
+        )
+        .expect("sh starts") else {
+            panic!("sh finished");
+        };
+        assert_eq!(stdout, b"12345".to_vec());
     }
 
     #[test]

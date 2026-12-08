@@ -106,7 +106,13 @@ impl Seams {
 /// Python `shutil.which(name) is not None` on POSIX: an existing,
 /// executable, non-directory file in a `PATH` entry (`/bin:/usr/bin` when unset).
 pub fn which(name: &str, path: Option<&OsStr>) -> bool {
-    let candidates: Vec<std::path::PathBuf> = if name.contains('/') {
+    which_path(OsStr::new(name), path).is_some()
+}
+
+/// Python `shutil.which(name)` on POSIX: the first existing, executable,
+/// non-directory file `name` names in a `PATH` entry, or `name` itself when it holds a `/`.
+pub fn which_path(name: &OsStr, path: Option<&OsStr>) -> Option<std::path::PathBuf> {
+    let candidates: Vec<std::path::PathBuf> = if name.as_bytes().contains(&b'/') {
         vec![std::path::PathBuf::from(name)]
     } else {
         let path = path.unwrap_or(OsStr::new("/bin:/usr/bin"));
@@ -115,7 +121,7 @@ pub fn which(name: &str, path: Option<&OsStr>) -> bool {
             .map(|dir| std::path::Path::new(OsStr::from_bytes(dir)).join(name))
             .collect()
     };
-    candidates.iter().any(|file| {
+    candidates.into_iter().find(|file| {
         let Ok(c) = std::ffi::CString::new(file.as_os_str().as_bytes()) else {
             return false;
         };
