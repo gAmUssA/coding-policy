@@ -4,6 +4,7 @@
 //! by a thread, so `Rex::wait_status` runs its own `poll` loop. `git` runs
 //! for real in temporary repositories. No test starts Rex or an agent.
 
+// Dead code is allowed here only: each session suite compiles its own copy of this module and uses only part of it.
 #![allow(dead_code)]
 
 use crate::support::{self, Scratch};

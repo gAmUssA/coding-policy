@@ -31,9 +31,6 @@ pub const SUBMIT_VERIFIED_AGENTS: [&str; 1] = ["copilot"];
 pub const JUDGE_EFFORT_FLOOR: &str = "high";
 /// An architect runs on a named model at this effort or above.
 pub const ARCHITECT_EFFORT_FLOOR: &str = "high";
-/// API-key and cloud-billing variables every worker starts without, whatever
-/// its kind or mode: agents run on the operator's subscriptions (state-schema.md
-/// Worker Environment).
 /// The providers a pi worker may run on: local model servers only, never a
 /// metered API (state-schema.md Worker Environment). `ollama` is the one the
 /// docs and tests name; the rest are the installed pi's custom providers whose
@@ -75,6 +72,9 @@ pub fn pi_local(model: &Text) -> bool {
         .is_some_and(|(provider, _)| PI_LOCAL_PROVIDERS.contains(&provider))
 }
 
+/// API-key and cloud-billing variables every worker starts without, whatever
+/// its kind or mode: agents run on the operator's subscriptions (state-schema.md
+/// Worker Environment).
 pub const WORKER_UNSET_ENV: [&str; 54] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -507,6 +507,7 @@ fn also_failed(failure: Failure, undo: &str) -> Failure {
 
 /// A worker on the wrong model must not stay seated: each undo step runs
 /// whether or not the one before it failed. Returns the failure to report.
+// Each argument is one part of the half-made seat being undone, held by `command` as a separate local.
 #[allow(clippy::too_many_arguments)]
 fn unseat(
     ctx: &Ctx,
@@ -564,6 +565,7 @@ fn unseat(
 }
 
 /// A repeated spawn reconnects to the worker it started, at the tier it started with.
+// Each argument is one field of the spawn request, compared one by one against the recorded worker.
 #[allow(clippy::too_many_arguments)]
 fn reconnect(
     team: &Team<'_>,

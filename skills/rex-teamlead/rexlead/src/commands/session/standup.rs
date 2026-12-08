@@ -406,7 +406,6 @@ pub fn standup(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
 
 /// The `--ask` round: one question per ready worker, then the answers, all
 /// within one budget. No dispatch is recorded.
-#[allow(clippy::too_many_arguments)]
 fn ask_round(
     team: &Team<'_>,
     task: &str,

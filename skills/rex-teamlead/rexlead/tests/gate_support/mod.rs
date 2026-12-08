@@ -4,6 +4,7 @@
 //! `rex` and `gh` are fake scripts at the process boundary: no test reaches
 //! a real Rex server or GitHub. The clock is fixed.
 
+// Dead code is allowed here only: each gate suite compiles its own copy of this module and uses only part of it.
 #![allow(dead_code)]
 
 use crate::support::{SENT, SESSION, Scratch, at, j, set};

@@ -2,6 +2,7 @@
 //! records `team up` and `team spawn` write, and the CLI run in-process with
 //! a fixed clock and counting nonces (the clock is never the wall clock).
 
+// Dead code is allowed here only: each integration suite compiles its own copy of this module and uses only part of it.
 #![allow(dead_code)]
 
 use rexlead::context::Env;

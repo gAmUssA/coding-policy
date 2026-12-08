@@ -38,8 +38,9 @@ pub const COMMANDS: &[Entry] = &[Entry {
 
 pub const BOARD_SCHEMA_VERSION: i64 = 1;
 pub const SETTINGS_SCHEMA_VERSION: i64 = 1;
-/// A record or settings file larger than this is not read.
+/// A record file larger than this is not read.
 pub const RECORD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// A settings file larger than this is not read.
 pub const SETTINGS_MAX_BYTES: u64 = 64 * 1024;
 /// Seconds one `git worktree list` may take before its repository counts as unresolved.
 pub const GIT_TIMEOUT_SEC: u64 = 10;

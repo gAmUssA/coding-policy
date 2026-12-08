@@ -19,8 +19,9 @@ use std::path::PathBuf;
 
 /// `team.py` `PACKAGE_SCHEMA_VERSION`.
 pub const PACKAGE_SCHEMA_VERSION: i64 = 1;
-/// `team.py` `REVIEW_VERDICTS` and `TEST_VERDICTS`: what a reviewer's and a tester's report may say.
+/// `team.py` `REVIEW_VERDICTS`: what a reviewer's report may say.
 pub const REVIEW_VERDICTS: &[&str] = &["approve", "changes-requested"];
+/// `team.py` `TEST_VERDICTS`: what a tester's report may say.
 pub const TEST_VERDICTS: &[&str] = &["pass", "fail"];
 
 /// A command-line text as Python shows it in a message.
