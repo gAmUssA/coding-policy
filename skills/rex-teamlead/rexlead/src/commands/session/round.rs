@@ -16,7 +16,7 @@ use crate::object;
 use crate::records;
 use crate::schema::SCHEMA_VERSION;
 use crate::store::LoadError;
-use crate::usage::{Reader, Usage};
+use crate::usage::{Reader, Reason, Usage};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 
@@ -170,7 +170,7 @@ pub fn status(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         let found = worker
             .get("agent")
             .and_then(Value::as_str)
-            .map_or(Usage::Unknown, |agent| usage.usage(agent));
+            .map_or(Usage::Unknown(Reason::NoWindow), |agent| usage.usage(agent));
         let mut entry = object! {
             "agent" => worker.get("agent").cloned().unwrap_or(Value::Null),
             "state" => state,
@@ -317,7 +317,7 @@ pub fn suggest(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         usage
             .iter()
             .find(|(k, _)| *k == kind)
-            .map_or(Usage::Unknown, |(_, u)| u.clone())
+            .map_or(Usage::Unknown(Reason::NoWindow), |(_, u)| u.clone())
     };
     if eligible.is_empty() && held.is_none() {
         let reasons: Vec<String> = excluded.iter().map(|(a, r)| format!("{a} {r}")).collect();
@@ -336,13 +336,15 @@ pub fn suggest(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     };
     let n = eligible.len();
     let mut ranked: Vec<String> = eligible.iter().map(|k| k.to_string()).collect();
-    ranked.sort_by_key(|kind| {
-        let index = eligible.iter().position(|e| e == kind).unwrap_or(0);
-        (
-            seats(kind),
-            usage_of(kind).rank(),
-            (index + n - start) % n.max(1),
-        )
+    let rotation = |kind: &str| {
+        let index = eligible.iter().position(|e| *e == kind).unwrap_or(0);
+        (index + n - start) % n.max(1)
+    };
+    ranked.sort_by(|a, b| {
+        seats(a)
+            .cmp(&seats(b))
+            .then_with(|| usage_of(a).rank_cmp(&usage_of(b)))
+            .then_with(|| rotation(a).cmp(&rotation(b)))
     });
     let pick = held.clone().unwrap_or_else(|| ranked[0].clone());
     let mut out = object! { "task" => task.clone(), "role" => role.clone(), "pick" => pick, "seated" => held.is_some() };

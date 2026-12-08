@@ -139,7 +139,7 @@ fn run_inner(
                 }
             };
         }
-        // Uncapped stdout is collected only once the child exited and stderr closed, as before caps.
+        // Uncapped stdout is collected only once the child exited and stderr closed.
         if out.as_ref().is_some_and(JoinHandle::is_finished)
             && (cap.is_some() || (status.is_some() && err.is_finished()))
             && let Some(finished) = out.take()

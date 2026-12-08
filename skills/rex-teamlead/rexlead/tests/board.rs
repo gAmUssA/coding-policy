@@ -1599,19 +1599,15 @@ fn test_an_unresolvable_project_fails() {
     assert_eq!(at(&envelope, &["error", "code"]), &s("project_unresolved"));
 }
 
-// ---- Agent usage (docs/adr/0050-rex-agent-usage-from-openusage.md)
-
 /// A fake `openusage` that prints `stdout` and exits `code`.
 fn openusage(b: &Board, stdout: &str, code: i32) -> PathBuf {
     let out = b.tmp().join("openusage.out");
     fs::write(&out, stdout).expect("fake output");
     let bin = b.tmp().join("openusage");
-    fs::write(
+    support::install_script(
         &bin,
-        format!("#!/bin/sh\ncat '{}'\nexit {code}\n", out.display()),
-    )
-    .expect("fake openusage");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+        &format!("#!/bin/sh\ncat '{}'\nexit {code}\n", out.display()),
+    );
     bin
 }
 
@@ -1622,10 +1618,22 @@ fn usage_board(b: &Board, bin: &Path, width: &str) -> Value {
     json::loads(&out, json::Options::default()).expect("JSON")
 }
 
-const UNKNOWN: &str =
-    r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null}"#;
-const NOT_APPLICABLE: &str =
-    r#"{"state": "not_applicable", "used_percent": null, "window": null, "resets_at": null}"#;
+/// The usage object of an unknown kind, as JSON text.
+fn unknown(reason: &str) -> String {
+    format!(
+        r#"{{"state": "unknown", "used_percent": null, "window": null, "resets_at": null, "reason": "{reason}"}}"#
+    )
+}
+
+const NOT_APPLICABLE: &str = r#"{"state": "not_applicable", "used_percent": null, "window": null, "resets_at": null, "reason": null}"#;
+
+/// Every kind's usage when openusage gave nothing, for `reason`.
+fn all_unknown(reason: &str) -> Value {
+    let u = unknown(reason);
+    j(&format!(
+        r#"{{"agy": {u}, "claude": {u}, "codex": {u}, "copilot": {u}, "grok": {u}, "pi": {NOT_APPLICABLE}}}"#
+    ))
+}
 
 #[test]
 fn test_the_board_shows_every_kinds_usage_within_forty_columns() {
@@ -1656,10 +1664,13 @@ fn test_the_board_shows_every_kinds_usage_within_forty_columns() {
     assert_eq!(
         at(&result, &["usage"]),
         &j(&format!(
-            r#"{{"agy": {UNKNOWN}, "claude": {UNKNOWN},
-                "codex": {{"state": "known", "used_percent": 42, "window": "weekly", "resets_at": "2026-12-10T00:00:00+00:00"}},
-                "copilot": {{"state": "known", "used_percent": 100, "window": "premiumCredits", "resets_at": "2027-01-01T00:00:00+00:00"}},
-                "grok": {UNKNOWN}, "pi": {NOT_APPLICABLE}}}"#
+            r#"{{"agy": {}, "claude": {},
+                "codex": {{"state": "known", "used_percent": 42, "window": "weekly", "resets_at": "2026-12-10T00:00:00+00:00", "reason": null}},
+                "copilot": {{"state": "known", "used_percent": 100, "window": "premiumCredits", "resets_at": "2027-01-01T00:00:00+00:00", "reason": null}},
+                "grok": {}, "pi": {NOT_APPLICABLE}}}"#,
+            unknown("no_window"),
+            unknown("stale"),
+            unknown("no_window"),
         ))
     );
     let text = markdown(&result);
@@ -1667,7 +1678,8 @@ fn test_the_board_shows_every_kinds_usage_within_forty_columns() {
         "USAGE now, from openusage",
         "codex    42% weekly 12-10 00:00Z",
         "copilot 100% premiumCredits 01-01 00:00Z",
-        "claude  unknown",
+        "claude  unknown (stale)",
+        "agy     unknown (no_window)",
         "pi      not applicable",
     ] {
         assert!(text.lines().any(|l| l == line), "{line}\n{text}");
@@ -1684,35 +1696,81 @@ fn test_the_board_shows_every_kinds_usage_within_forty_columns() {
 fn test_a_failing_or_missing_openusage_never_fails_the_board() {
     let b = Board::new("usage-failing");
     b.put(&record("a", &b.main_repo, Rec::default()));
-    let unknown = j(&format!(
-        r#"{{"agy": {UNKNOWN}, "claude": {UNKNOWN}, "codex": {UNKNOWN}, "copilot": {UNKNOWN}, "grok": {UNKNOWN}, "pi": {NOT_APPLICABLE}}}"#
-    ));
-    for (stdout, code) in [
-        ("not json", 0),
-        (r#"{"schema": "openusage.limits.v2", "providers": {}}"#, 4),
-        (r#"{"schema": "openusage.limits.v2", "providers": {}}"#, 2),
-        (r#"{"schema": "other", "providers": {}}"#, 0),
+    for (stdout, code, reason) in [
+        ("not json", 0, "malformed"),
+        (
+            r#"{"schema": "openusage.limits.v2", "providers": {}}"#,
+            4,
+            "exit",
+        ),
+        (
+            r#"{"schema": "openusage.limits.v2", "providers": {}}"#,
+            2,
+            "exit",
+        ),
+        (
+            r#"{"schema": "other", "providers": {}}"#,
+            0,
+            "unsupported_schema",
+        ),
+        (
+            r#"{"schema": "openusage.limits.v2", "providers": {}}"#,
+            0,
+            "no_window",
+        ),
     ] {
         let bin = openusage(&b, stdout, code);
         let result = usage_board(&b, &bin, "80");
-        assert_eq!(at(&result, &["usage"]), &unknown, "{stdout} {code}");
+        assert_eq!(
+            at(&result, &["usage"]),
+            &all_unknown(reason),
+            "{stdout} {code}"
+        );
         assert_eq!(at(&result, &["projects"]).as_array().map(Vec::len), Some(1));
     }
     let gone = usage_board(&b, &b.tmp().join("no-openusage"), "80");
-    assert_eq!(at(&gone, &["usage"]), &unknown);
-    assert!(markdown(&gone).contains("codex   unknown"));
+    assert_eq!(at(&gone, &["usage"]), &all_unknown("not_found"));
+    assert!(markdown(&gone).contains("codex   unknown (not_found)"));
 }
 
 #[test]
 fn test_an_openusage_that_cannot_start_warns_and_never_fails_the_board() {
     let b = Board::new("usage-broken");
     let bin = b.tmp().join("openusage");
-    fs::write(&bin, "#!/nonexistent/interpreter\n").expect("bad shebang");
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
+    support::install_script(&bin, "#!/nonexistent/interpreter\n");
     let (exit, out, err) = b.run_board_with(&b.home(), &[], Some(&bin));
     assert_eq!(exit, 0, "{err}");
     assert!(err.starts_with("openusage could not be read ("), "{err}");
     let result = json::loads(&out, json::Options::default()).expect("JSON");
     assert_eq!(at(&result, &["usage", "codex", "state"]), &s("unknown"));
     assert!(json::dumps(at(&result, &["warnings"])).contains("openusage could not be read"));
+}
+
+#[test]
+fn test_openusage_starts_without_the_worker_api_keys() {
+    let b = Board::new("usage-keys");
+    let seen = b.tmp().join("keys.log");
+    let bin = b.tmp().join("openusage");
+    support::install_script(
+        &bin,
+        &format!(
+            "#!/bin/sh\necho \"xai=${{XAI_API_KEY+set}} anthropic=${{ANTHROPIC_API_KEY+set}} home=${{REX_TEAM_HOME+set}}\" > '{}'\nexit 4\n",
+            seen.display()
+        ),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_rexlead"))
+        .arg("board")
+        .env_clear()
+        .env("HOME", b.tmp().join("h"))
+        .env("REX_TEAM_HOME", b.home())
+        .env("REX_TEAM_OPENUSAGE_BIN", &bin)
+        .env("XAI_API_KEY", "canary")
+        .env("ANTHROPIC_API_KEY", "canary")
+        .output()
+        .expect("run rexlead");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        fs::read_to_string(&seen).expect("the fake ran"),
+        "xai= anthropic= home=set\n"
+    );
 }

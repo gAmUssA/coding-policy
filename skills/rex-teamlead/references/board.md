@@ -19,7 +19,8 @@ all passed on the writer's candidate; it is not a release decision.
 
 The usage section is the one live reading: one line per agent kind from a single bounded,
 read-only `openusage` run (`skills/rex-teamlead/state-schema.md` Agent Usage). A missing or
-failing `openusage` shows every kind as `unknown` and never fails the board. The section
+failing `openusage` shows every kind as `unknown`, with its fixed reason in parentheses, and
+never fails the board. The section
 comes last: on a board taller than the pane, read it in the pager.
 
 ## Terminal View

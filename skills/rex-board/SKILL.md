@@ -18,6 +18,7 @@ Every step finishes the skill; none chains to another.
 - The board's stages show recorded activity, never live state: say so to the operator with every board you show
 - Its usage lines are the one live reading, from `openusage`
 - A usage line reading `unknown` means no fresh reading, never free quota
+- A usage line reading `unknown (not_found)` means `openusage` is missing or cannot start: tell the operator, never install it
 - A closed round shows as `unknown`, and `gate` is recorded evidence, not a release decision
 - This skill only reads: never run `up`, `spawn`, `assign`, `down` or any other command that writes a record, a worktree or a file
 - Options, exit codes, the JSON contract's location and the terminal view commands are in the reference below

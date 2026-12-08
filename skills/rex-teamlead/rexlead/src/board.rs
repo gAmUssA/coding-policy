@@ -1477,7 +1477,10 @@ fn render_usage(board: &Object, width: usize) -> Vec<String> {
                 )
             }
             (Some("not_applicable"), _, _) => format!("{kind:<7} not applicable"),
-            _ => format!("{kind:<7} unknown"),
+            _ => match text("reason") {
+                Some(reason) => format!("{kind:<7} unknown ({})", visible(&Text::from(reason))),
+                None => format!("{kind:<7} unknown"),
+            },
         };
         // Wrapping joins words with one space: a line that fits keeps its column padding.
         if cells(&line) <= width {

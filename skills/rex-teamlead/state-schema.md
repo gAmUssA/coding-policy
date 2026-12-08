@@ -354,18 +354,34 @@ diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 (`skills/rex-teamlead/rexlead/src/usage.rs`; `docs/adr/0050-rex-agent-usage-from-openusage.md`).
 Usage is a live reading: no record, cache or file holds it, and the record schema is unchanged.
 
-- Each command runs `openusage` at most once, with no argument, stdin closed and stderr discarded, bounded by `OPENUSAGE_TIMEOUT` and `OPENUSAGE_MAX_BYTES`
-- The executable is `REX_TEAM_OPENUSAGE_BIN` when set, else `openusage`, resolved on `PATH`; nothing installs it
+- Each command runs `openusage` at most once, with no argument, stdin closed, stderr discarded and the `WORKER_UNSET_ENV` variables removed (Worker Environment), bounded by `OPENUSAGE_TIMEOUT` and `OPENUSAGE_MAX_BYTES`
+- The executable is `REX_TEAM_OPENUSAGE_BIN` when set, else `openusage`, resolved on `PATH`
+- Nothing installs `openusage`
 - Kinds: claude reads `claude`, codex `codex`, copilot `copilot`, grok `cursor` (Grok Build; the `grok` entry is ignored), agy `antigravity`; pi is `not_applicable`
 - Counted windows: claude and codex `session`, `weekly`; grok `totalUsage`, `requests`; agy `geminiSession`, `geminiWeekly`; copilot `premiumCredits`, `orgCredits`
 - Per-model windows are ignored: `suggest` takes no model
-- A kind's accounts are the `providers` keys `<kind>` or `<kind>@<id>`; their highest counted `utilization` counts
-- A fresh account at `LIMIT_UTILIZATION` or above makes the kind `known` at that window, whatever its other accounts show
-- Otherwise the kind is `unknown` when openusage is missing, exits non-zero, times out, writes more than the cap, prints anything but UTF-8 JSON with `schema` `openusage.limits.v2`, or has no entry for it
-- It is also `unknown` when any of its accounts is `stale`, past `expiresAt`, or has no counted window with a `utilization`
-- A spawn or read error, or output past the cap, also adds a `warnings` entry to the command's result; the other unknown cases add none
+- A kind's accounts are the `providers` keys `<kind>` or `<kind>@<id>`
+- The highest valid counted `utilization` over a kind's accounts counts
+- A valid counted window is a resource object with a finite, non-negative `utilization`
+- A counted window the provider omits is no evidence either way: an account with at least one valid counted window and the rest omitted is a complete reading
+- A counted window that is present without a valid `utilization` makes the kind `unknown`, reason `malformed`
+- A valid window of a fresh account at `LIMIT_UTILIZATION` or above makes the kind `known` at that window, whatever its other windows and accounts show
+- Otherwise any account problem makes the kind `unknown`
+- The usage object's `reason` names the cause
+- `reason` values: `not_found` (no executable, or it cannot start), `timeout`, `exit` (non-zero exit, signal or read error), `malformed` (not UTF-8 JSON, no `providers` object, output past the cap, or a present counted window without a valid `utilization`), `unsupported_schema` (a `schema` other than `openusage.limits.v2`), `stale` (`stale` not `false`, or `expiresAt` past, naive or unreadable), `no_window` (no account for the kind, every counted window omitted, or a kind openusage does not cover)
+- Several accounts with problems report the first `reason` in the order above
+- A spawn or read error, or output past the cap, also adds a `warnings` entry to the command's result
+- The other unknown cases add no warning
 - Unknown usage is usable, ranked after known usage, and never counted as free
-- The usage object is `{state, used_percent, window, resets_at}`: `state` is `known`, `unknown` or `not_applicable`; `used_percent` is the whole percent; `resets_at` is UTC ISO-8601 or null; the other fields are null unless `known`
+- Known usage ranks by raw `utilization`
+- `used_percent` is for display only
+- The usage object is `{state, used_percent, window, resets_at, reason}`
+- `state` is `known`, `unknown` or `not_applicable`
+- `used_percent` is the rounded whole percent
+- `resets_at` is UTC ISO-8601 or null
+- `window`, `used_percent` and `resets_at` are null unless `known`
+- `reason` is null unless `unknown`
+- `reason` is a fixed name, never openusage output
 - No account id, `displayName`, `plan` or other openusage string is output, logged or stored
 
 ## Board
@@ -402,7 +418,7 @@ Output, `schema_version` 1; every field is required, and null means unknown:
 | `projects[].settings` | object | `path` (null when unresolved), `status` (`default`, `loaded`, `invalid` or `unavailable`), `schema_version` (null unless a file named one), `error` (`{code, message}` or null) |
 | `projects[].columns[]` | array | `{id, label, includes}` in configured order, then the system column `{id: "unknown", label: "Unknown", includes: ["unknown"]}` |
 | `projects[].tasks[]` | array | One row per record, sorted by `task`, below |
-| `usage` | object | Each agent kind's usage object (Agent Usage), keyed by kind in sorted order; read live from `openusage`, never from a record |
+| `usage` | object, optional for readers | Each agent kind's usage object (Agent Usage), keyed by kind in sorted order; read live from `openusage`, never from a record. This producer always writes it; a version-1 board without it, or without a kind, reads every missing kind as `unknown` |
 | `markdown` | string | Plain fixed-width text of the same rows, then one usage line per kind, no line wider than `--width` cells; presentation only, never parsed |
 
 Task row: `task` (the file name's stem), `record_schema_version`, `session`, `stage`

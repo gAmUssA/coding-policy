@@ -21,8 +21,8 @@ provider, per-model windows exist beside account-wide ones, `utilization` (0 to 
 only on bounded consumption, and an entry older than 10 minutes is `stale`.
 
 Options considered: a usage field in the task record, a usage cache file, querying each
-agent's own CLI, and one bounded read-only `openusage` run per command. ADR 0046 also said
-the board makes no live query.
+agent's own CLI, and one bounded read-only `openusage` run per command. ADR 0046 derives the
+board's stages from records alone.
 
 ## Decision
 
@@ -34,17 +34,24 @@ the board makes no live query.
   (Grok Build), agy reads `antigravity`, and pi runs locally, so usage does not apply to it.
 - Only the account-wide windows the agent uses count; per-model windows are ignored, as
   `suggest` takes no model. Several accounts of one kind count by their highest window.
+- A listed window the provider omits is not evidence either way: providers legitimately
+  lack some (codex may report only `weekly`). One valid counted window with the rest omitted
+  is a complete reading; all omitted is unknown. A window that is present without a valid
+  utilization makes the kind unknown, unless another valid window already reaches the limit.
 - Unknown usage is any failure to read, another schema, no entry, a stale or expired entry,
-  or no counted window with a utilization. It is usable, ranked last, never counted as free.
-  A spawn or read error or output past the cap also adds a warning; the documented
-  outcomes (missing CLI, exit 2 or 4, timeout, stale data) add none.
+  or no valid counted window. It is usable, ranked last, never counted as free, and carries a
+  fixed `reason` name (`not_found`, `timeout`, `exit`, `malformed`, `unsupported_schema`,
+  `stale`, `no_window`), never child output. A spawn or read error or output past the cap
+  also adds a warning.
+- The child starts with the worker API-key variables removed, as a worker does.
 - `suggest` excludes a kind at `LIMIT_UTILIZATION` or above of any counted window, naming the
   window and its reset. Eligible kinds order by seats, then known usage with the most room,
-  then unknown, then the existing rotation. A seated role keeps its kind and its `note`
-  names the window.
+  then unknown, then the existing rotation; room compares raw utilization, and the whole
+  percent is for display. A seated role keeps its kind and its `note` names the window.
 - `status` adds `usage` to each worker; `board` adds a `usage` object and a usage section to
-  `markdown`. This narrows ADR 0046's "no live query" to stages, which still come from
-  records alone; usage is the board's one live reading.
+  `markdown`. The board's stages still come from records alone, as ADR 0046 decided; usage
+  is its one live reading. The board output stays `schema_version` 1: `usage` is optional
+  for readers, and a missing kind reads as unknown.
 - No account id, `displayName`, plan or other openusage string is output, logged or stored.
   The record schema does not change.
 

@@ -1379,8 +1379,6 @@ fn test_a_bad_avoid_is_a_usage_error() {
     );
 }
 
-// ---- Usage from a fake openusage (docs/adr/0050-rex-agent-usage-from-openusage.md)
-
 /// An account entry whose identifiers must never reach the output.
 fn account(stale: bool, resources: &str) -> String {
     format!(
@@ -1408,17 +1406,15 @@ fn fake_openusage(f: &Fixture, dir: &Path, providers: &str, code: i32) -> (PathB
         ),
     )
     .expect("fake output");
-    std::fs::write(
+    let _fork = spawning();
+    support::install_script(
         &bin,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$#\" >> '{}'\ncat '{}'\nexit {code}\n",
             log.display(),
             out.display()
         ),
-    )
-    .expect("fake openusage");
-    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    );
     (bin, log)
 }
 
@@ -1470,11 +1466,15 @@ fn test_known_room_ranks_before_unknown_and_seats_before_usage() {
     assert_eq!(s(&ran.out, &["pick"]), "grok");
     assert_eq!(
         usage_of(&ran.out, "grok"),
-        j(r#"{"state": "known", "used_percent": 10, "window": "totalUsage", "resets_at": null}"#)
+        j(
+            r#"{"state": "known", "used_percent": 10, "window": "totalUsage", "resets_at": null, "reason": null}"#
+        )
     );
     assert_eq!(
         usage_of(&ran.out, "agy"),
-        j(r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null}"#)
+        j(
+            r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null, "reason": "stale"}"#
+        )
     );
     assert_eq!(
         std::fs::read_to_string(&log).expect("log"),
@@ -1605,6 +1605,12 @@ fn test_a_missing_or_failing_openusage_changes_nothing_but_usage() {
     let missing = f.root().join("no-such-openusage").display().to_string();
     f.set_env("REX_TEAM_OPENUSAGE_BIN", &missing);
     let baseline = suggest(&f, &fake, "t1", "review", &[], &ALL).out;
+    assert_eq!(
+        usage_of(&baseline, "codex"),
+        j(
+            r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null, "reason": "not_found"}"#
+        )
+    );
     let fresh = format!(
         r#"{{"codex@acct-1": {}}}"#,
         account(false, r#"{"weekly": {"utilization": 0.95}}"#)
@@ -1615,7 +1621,9 @@ fn test_a_missing_or_failing_openusage_changes_nothing_but_usage() {
         assert_eq!(agents(&out), agents(&baseline), "exit {code}");
         assert_eq!(
             usage_of(&out, "codex"),
-            j(r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null}"#)
+            j(
+                r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null, "reason": "exit"}"#
+            )
         );
     }
 }
@@ -1642,7 +1650,7 @@ fn test_status_shows_each_workers_usage() {
     assert_eq!(
         ran.out(&["workers", "dev", "usage"]),
         &j(
-            r#"{"state": "known", "used_percent": 42, "window": "session", "resets_at": "2026-11-07T15:00:00+00:00"}"#
+            r#"{"state": "known", "used_percent": 42, "window": "session", "resets_at": "2026-11-07T15:00:00+00:00", "reason": null}"#
         )
     );
     shows_no_identifier(&ran);
@@ -1669,8 +1677,9 @@ fn test_openusage_is_found_on_path_when_no_override_names_it() {
         ),
         0,
     );
-    let known =
-        j(r#"{"state": "known", "used_percent": 30, "window": "weekly", "resets_at": null}"#);
+    let known = j(
+        r#"{"state": "known", "used_percent": 30, "window": "weekly", "resets_at": null, "reason": null}"#,
+    );
     f.set_env("PATH", &format!("{}:/usr/bin:/bin", dir.display()));
     f.unset_env("REX_TEAM_OPENUSAGE_BIN");
     let ran = f.cli(&fake, &["status", "--task", "t1"]);
@@ -1697,9 +1706,10 @@ fn test_an_openusage_that_cannot_start_is_unknown_with_a_warning() {
     let fake = FakeRex::new();
     f.spawned(&fake, "dev", &[]);
     let bin = f.root().join("openusage");
-    std::fs::write(&bin, "#!/nonexistent/interpreter\n").expect("bad shebang");
-    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    {
+        let _fork = spawning();
+        support::install_script(&bin, "#!/nonexistent/interpreter\n");
+    }
     f.set_env("REX_TEAM_OPENUSAGE_BIN", &bin.display().to_string());
     let ran = f.cli(&fake, &["status", "--task", "t1"]);
     assert_eq!(ran.code, 0, "{:?}", ran.err);
@@ -1715,4 +1725,67 @@ fn test_an_openusage_that_cannot_start_is_unknown_with_a_warning() {
     let suggested = suggest(&f, &fake, "t1", "review", &[], &ALL);
     assert_eq!(suggested.code, 0);
     assert!(json::dumps(suggested.out(&["warnings"])).contains("openusage could not be read"));
+}
+
+#[test]
+fn test_room_below_a_whole_percent_decides_between_equal_seats() {
+    for (more, less) in [("codex", "grok"), ("grok", "codex")] {
+        let f = Fixture::new("sg-usage-subpercent");
+        let fake = FakeRex::new();
+        f.spawned(&fake, "dev", &[]);
+        let provider = |kind: &'static str| if kind == "grok" { "cursor" } else { kind };
+        let window = |kind: &str| {
+            if kind == "grok" {
+                "totalUsage"
+            } else {
+                "weekly"
+            }
+        };
+        openusage(
+            &f,
+            &format!(
+                r#"{{"{}@acct-1": {}, "{}@acct-2": {}}}"#,
+                provider(more),
+                account(
+                    false,
+                    &format!(r#"{{"{}": {{"utilization": 0.404}}}}"#, window(more))
+                ),
+                provider(less),
+                account(
+                    false,
+                    &format!(r#"{{"{}": {{"utilization": 0.401}}}}"#, window(less))
+                ),
+            ),
+            0,
+        );
+        let out = suggest(&f, &fake, "t1", "review", &[], &ALL).out;
+        assert_eq!(&agents(&out)[..2], [less, more], "{less} has more room");
+    }
+}
+
+#[test]
+fn test_a_present_but_unreadable_counted_window_ranks_the_kind_as_unknown() {
+    let f = Fixture::new("sg-usage-malformed");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    openusage(
+        &f,
+        &format!(
+            r#"{{"codex@acct-1": {}, "cursor@acct-2": {}}}"#,
+            account(
+                false,
+                r#"{"session": {"utilization": 0.1}, "weekly": {"utilization": "n/a"}}"#
+            ),
+            account(false, r#"{"totalUsage": {"utilization": 0.6}}"#),
+        ),
+        0,
+    );
+    let out = suggest(&f, &fake, "t1", "review", &[], &ALL).out;
+    assert_eq!(
+        usage_of(&out, "codex"),
+        j(
+            r#"{"state": "unknown", "used_percent": null, "window": null, "resets_at": null, "reason": "malformed"}"#
+        )
+    );
+    assert_eq!(agents(&out).first().map(String::as_str), Some("grok"));
 }

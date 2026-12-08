@@ -229,3 +229,27 @@ pub fn as_version(record: &Value, version: i64) -> Value {
 pub fn sha256(bytes: &[u8]) -> String {
     rexlead::records::sha256_hex(bytes)
 }
+
+/// Writes an executable through a `sh` child, so no descriptor open for
+/// writing on it lives in this process for a sibling test's fork to inherit:
+/// that would make its exec fail with ETXTBSY.
+pub fn install_script(path: &Path, text: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sh starts");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(text.as_bytes())
+        .expect("script text");
+    assert!(
+        child.wait().expect("sh ends").success(),
+        "install {}",
+        path.display()
+    );
+}
