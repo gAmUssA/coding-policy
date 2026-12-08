@@ -118,6 +118,31 @@ class CoverageCheckTest(unittest.TestCase):
         self.assertEqual((code, out), (2, {}))
         self.assertIn("names no test", err)
 
+    def test_aliased_and_imported_test_case_classes_count(self) -> None:
+        (self.tests / "base.py").write_text("import unittest\n\n\nclass Shared(unittest.TestCase):\n    def test_shared(self):\n        pass\n")
+        (self.tests / "test_c.py").write_text("import unittest as ut\n\nfrom base import Shared\n\n\n"
+                                              "class Aliased(ut.TestCase):\n    def test_alias(self):\n        pass\n\n\n"
+                                              "class Imported(Shared):\n    pass\n")
+        # unittest also runs Shared in test_c, under the id of the module defining it.
+        code, out, _ = self.run_check(CLEAN)
+        added = ["base.py::Shared::test_shared", "test_c.py::Aliased::test_alias", "test_c.py::Imported::test_shared"]
+        self.assertEqual((code, out["python_tests"], sorted(out["missing"])), (1, 7, added))
+        complete = CLEAN + "".join("{}\tpending\t-\n".format(test) for test in added)
+        self.assertEqual(self.run_check(complete)[0], 0)
+
+    def test_a_suite_that_does_not_import_is_a_setup_error(self) -> None:
+        (self.tests / "test_c.py").write_text("import no_such_module_for_this_check\n")
+        code, out, err = self.run_check(CLEAN)
+        self.assertEqual((code, out), (2, {}))
+        self.assertIn("test_c", err)
+
+    def test_suites_holding_no_test_are_a_setup_error(self) -> None:
+        for name in ("test_a.py", "test_b.py"):
+            (self.tests / name).write_text("import unittest\n")
+        code, out, err = self.run_check("")
+        self.assertEqual((code, out), (2, {}))
+        self.assertIn("no test", err)
+
     def test_the_repository_list_covers_the_rex_teamlead_suites(self) -> None:
         done = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True, check=False)
         self.assertEqual((done.returncode, done.stderr), (0, ""))

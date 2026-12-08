@@ -3,7 +3,8 @@
 
 The Python suites under skills/rex-teamlead/tests/ are the behavior
 specification of the Rust port (docs/adr/0047-rexlead-in-rust.md). The
-coverage list names, for each Python test, the Rust test that covers it,
+coverage list names, for each Python test unittest discovers (the suites are
+imported), the Rust test that covers it,
 `pending`, or `dropped` with a reason. This check fails when the list misses
 a Python test, names one that no longer exists, names one twice, or names a
 Rust test the `cargo test` listing lacks.
@@ -26,9 +27,9 @@ exit  : 0 the list is complete and current; 1 a finding; 2 setup error.
 """
 
 import argparse
-import ast
 import json
 import sys
+import unittest
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -61,45 +62,35 @@ class SetupError(Exception):
     """An input this check cannot read."""
 
 
-def is_test_case(name: str, bases: dict[str, list[str]], seen: frozenset[str] = frozenset()) -> bool:
-    """A class is a TestCase when its bases reach `unittest.TestCase` within the module."""
-    if name in ("TestCase", "unittest.TestCase"):
-        return True
-    if name in seen or name not in bases:
-        return False
-    return any(is_test_case(base, bases, seen | {name}) for base in bases[name])
-
-
-def class_tests(name: str, bases: dict[str, list[str]], own: dict[str, list[str]]) -> list[str]:
-    """The test methods unittest runs on a class: its own, then those it inherits from module classes."""
-    found: list[str] = []
-    for base in bases.get(name, []):
-        found.extend(m for m in class_tests(base, bases, own) if m not in found)
-    found.extend(m for m in own.get(name, []) if m not in found)
+def suite_tests(suite: unittest.TestSuite) -> list[unittest.TestCase]:
+    """Every test case in a loaded suite, nested suites flattened in order."""
+    found: list[unittest.TestCase] = []
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            found.extend(suite_tests(item))
+        else:
+            found.append(item)
     return found
 
 
 def python_tests(tests_dir: Path) -> list[str]:
-    """Every `<file>::<Class>::<method>` unittest would run from tests_dir/test_*.py."""
-    files = sorted(tests_dir.glob("test_*.py"))
-    if not files:
+    """Every `<file>::<Class>::<method>` unittest discovers in tests_dir/test_*.py.
+
+    The suites are imported, as unittest imports them; one that fails to import
+    or holds no test is a setup error, never an empty inventory."""
+    if not sorted(tests_dir.glob("test_*.py")):
         raise SetupError("no test_*.py under {} — pass --tests-dir with the Python suites".format(tests_dir))
+    loader = unittest.TestLoader()
+    suite = loader.discover(str(tests_dir), pattern="test_*.py", top_level_dir=str(tests_dir))
+    if loader.errors:
+        raise SetupError("unittest could not load the suites under {} — fix the error, then rerun:\n{}".format(
+            tests_dir, "\n".join(str(error) for error in loader.errors)))
     ids: list[str] = []
-    for path in files:
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
-            raise SetupError("cannot parse {} ({}) — fix the file, then rerun".format(path, exc)) from None
-        bases: dict[str, list[str]] = {}
-        own: dict[str, list[str]] = {}
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef):
-                bases[node.name] = [ast.unparse(b) for b in node.bases]
-                own[node.name] = [m.name for m in node.body
-                                  if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test")]
-        for name in bases:
-            if is_test_case(name, bases):
-                ids.extend("{}::{}::{}".format(path.name, name, method) for method in class_tests(name, bases, own))
+    for test in suite_tests(suite):
+        module, cls, method = test.id().rsplit(".", 2)
+        ids.append("{}.py::{}::{}".format(module.replace(".", "/"), cls, method))
+    if not ids:
+        raise SetupError("unittest discovered no test under {} — pass --tests-dir with the Python suites".format(tests_dir))
     return ids
 
 
