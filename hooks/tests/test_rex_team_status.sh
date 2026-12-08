@@ -26,7 +26,9 @@ cat > "$TMP/rex" <<'REX'
 set -euo pipefail
 [[ ! -e "$FAKE/down" ]] || exit 1
 if [[ "$1" == ls ]]; then
-  echo '{"sessions":[{"session_id":"session:a"}]}'
+  echo '{"sessions":[{"session_id":"session:a"},{"session_id":"session:mute"}]}'
+elif [[ "$3" == session:mute ]]; then
+  exit 1
 elif [[ "$5" == *list_blocks* ]]; then
   echo '{"blocks":[{"block_id":"block:dev"},{"block_id":"block:rev"},{"block_id":"block:tst"},{"block_id":"block:me"}]}'
 elif [[ "$5" == *block:dev* ]]; then
@@ -57,6 +59,9 @@ JSON
 cat > "$TMP/home/older.json" <<JSON || exit 1
 {"schema_version":11,"session":"session:a","workers":{"dev":$(worker claude block:dev)}}
 JSON
+cat > "$TMP/home/mute.json" <<JSON || exit 1
+{"schema_version":12,"session":"session:mute","workers":{"dev":$(worker claude block:dev)}}
+JSON
 echo 'not json' > "$TMP/home/broken.json"
 
 run() { # <team home> [VAR=value ...]
@@ -72,7 +77,7 @@ PREFIX='{"additionalContext": "Session-start status — rex team: '
 # review's status predates its assignment and test's status call fails: both unknown.
 out="$(run "$TMP/home")"; rc=$?
 check "exit" 0 "$rc"
-check "roster" "${PREFIX}alpha/dev (claude) working, alpha/review (codex) unknown, alpha/test (grok) unknown\"}" "$out"
+check "roster" "${PREFIX}alpha/dev (claude) working, alpha/review (codex) unknown, alpha/test (grok) unknown, 1 recorded worker(s) unknown, Rex did not list their tabs\"}" "$out"
 check "warns on older, newer and broken records" 3 "$(grep -c '^rex-team-status:' "$TMP/err")"
 
 check "no records" "" "$(run "$TMP/empty")"
@@ -81,7 +86,7 @@ check "worker by task" "" "$(run "$TMP/home" REX_TEAM_TASK=alpha)"
 check "worker by role" "" "$(run "$TMP/home" REX_TEAM_ROLE=dev)"
 
 touch "$TMP/fake/down" || exit 1
-check "rex unreachable" "${PREFIX}state unknown, \`rex ls\` gave no answer (6 recorded workers)\"}" "$(run "$TMP/home")"
+check "rex unreachable" "${PREFIX}state unknown, \`rex ls\` gave no answer (7 recorded workers)\"}" "$(run "$TMP/home")"
 
 # A record version bump must reach this reader.
 check "knows the current record version" True "$(PYTHONPATH="$ROOT/hooks:$ROOT/skills/rex-teamlead" python3 -B -c \

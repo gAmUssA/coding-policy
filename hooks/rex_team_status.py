@@ -9,8 +9,9 @@ Contract:
           (skills/rex-teamlead/state-schema.md Session-Start Reader).
   stdout: one `{"additionalContext": "Session-start status — rex team: ..."}`
           object listing each live worker as `<task>/<role> (<agent>) <state>`,
-          or nothing. A state Rex cannot vouch for, including one older than the
-          worker's latest assignment, is `unknown`.
+          or nothing. A worker is named only once Rex lists its tab; those in a
+          session Rex cannot list are counted as unknown. A state Rex cannot
+          vouch for, including one older than the latest assignment, is `unknown`.
   exit  : 0.
 """
 
@@ -117,19 +118,25 @@ def roster(rows: list[tuple[str, str, str, str, str, str | None]], rex: Rex, own
         return f"state unknown, `rex ls` gave no answer ({len(rows)} recorded workers)"
     blocks: dict[str, set[str] | None] = {}
     live: list[str] = []
+    unverified = 0
     for session, task, role, agent, block, sent_at in rows:
         if session not in sessions or block == own_block:
             continue
         if session not in blocks:
             blocks[session] = listed(rex.json(lua(session, "return rex.session.list_blocks{}")), "blocks", "block_id")
         present = blocks[session]
-        if present is not None and block not in present:
+        if present is None:
+            unverified += 1  # a record alone never names a live worker
+            continue
+        if block not in present:
             continue
         state = "unknown"
-        if present is not None and re.fullmatch(r"[A-Za-z0-9:-]+", block):
+        if re.fullmatch(r"[A-Za-z0-9:-]+", block):
             script = f"return rex.block.call('{TERMINAL}', 'program_status', {{block_id = '{block}'}})"
             state = state_of(rex.json(lua(session, script)), sent_at)
         live.append(f"{task}/{role} ({agent}) {state}")
+    if unverified:
+        live.append(f"{unverified} recorded worker(s) unknown, Rex did not list their tabs")
     return ", ".join(live) or None
 
 
