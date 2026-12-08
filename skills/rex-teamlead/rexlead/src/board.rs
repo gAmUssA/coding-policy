@@ -17,6 +17,7 @@ use crate::error::Failure;
 use crate::isotime::Stamp;
 use crate::json::{self, Object, Text, Value};
 use crate::object;
+use crate::process;
 use crate::pytext;
 use crate::records::os_path;
 use crate::schema::{self, SCHEMA_VERSION};
@@ -27,8 +28,8 @@ use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 pub const COMMANDS: &[Entry] = &[Entry {
     name: "board",
@@ -262,6 +263,22 @@ fn read_record(path: &Path, task: &str) -> (Option<Value>, Option<Unknown>) {
 
 /// `board.py` `run_git`: the stdout of `git -C <repo> <args>`, repository selection stripped from the environment.
 fn run_git(repo: &Text, args: &[&str]) -> Result<Vec<u8>, Unknown> {
+    git_listing(
+        OsStr::new("git"),
+        repo,
+        args,
+        Duration::from_secs(GIT_TIMEOUT_SEC),
+    )
+}
+
+/// [`run_git`] with `program` as git, bounded by `timeout`: reading the
+/// output included, as `subprocess.run(…, timeout=…)` bounds `communicate`.
+fn git_listing(
+    program: &OsStr,
+    repo: &Text,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, Unknown> {
     let shown = repo.to_lossy();
     let path = os_path(repo).map_err(|_| {
         unknown(
@@ -269,71 +286,33 @@ fn run_git(repo: &Text, args: &[&str]) -> Result<Vec<u8>, Unknown> {
             "the repo path holds a character no path can contain",
         )
     })?;
-    let mut command = Command::new("git");
+    let mut command = Command::new(program);
     command.arg("-C").arg(&path).args(args);
     for name in GIT_REPOSITORY_VARIABLES {
         command.env_remove(name);
     }
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|err| {
-        unknown(
-            "git_failed",
-            format!("git could not run ({})", crate::error::strerror(&err)),
-        )
-    })?;
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        if let Some(pipe) = stdout.as_mut() {
-            // A read error leaves the output short; the exit status still decides.
-            let _ = pipe.read_to_end(&mut out);
+        .env("GIT_TERMINAL_PROMPT", "0");
+    // stderr is read and dropped, as capture_output keeps it unread.
+    let (status, out) = match process::run(&mut command, timeout) {
+        Ok(process::Timed::Done { status, stdout, .. }) => (status, stdout),
+        Ok(process::Timed::TimedOut) => {
+            return Err(unknown(
+                "git_timeout",
+                format!(
+                    "git did not list the worktrees of {shown} within {} s",
+                    timeout.as_secs()
+                ),
+            ));
         }
-        out
-    });
-    let drain = std::thread::spawn(move || {
-        let mut sink = Vec::new();
-        if let Some(pipe) = stderr.as_mut() {
-            // stderr is discarded, as capture_output keeps it unread.
-            let _ = pipe.read_to_end(&mut sink);
-        }
-    });
-    let deadline = Instant::now() + Duration::from_secs(GIT_TIMEOUT_SEC);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() >= deadline => break None,
-            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            Err(err) => {
-                return Err(unknown(
-                    "git_failed",
-                    format!("git could not run ({})", crate::error::strerror(&err)),
-                ));
-            }
+        Err(err) => {
+            return Err(unknown(
+                "git_failed",
+                format!("git could not run ({})", crate::error::strerror(&err)),
+            ));
         }
     };
-    let Some(status) = status else {
-        // subprocess.run kills the child at its timeout and reaps it.
-        if let Err(err) = child.kill() {
-            eprintln!("rexlead board: could not kill a timed-out git ({err})");
-        }
-        if let Err(err) = child.wait() {
-            eprintln!("rexlead board: could not reap a timed-out git ({err})");
-        }
-        return Err(unknown(
-            "git_timeout",
-            format!("git did not list the worktrees of {shown} within {GIT_TIMEOUT_SEC} s"),
-        ));
-    };
-    let out = reader.join().unwrap_or_default();
-    if drain.join().is_err() {
-        eprintln!("rexlead board: the git stderr reader failed");
-    }
     if !status.success() {
         return Err(unknown(
             "git_failed",
@@ -1528,6 +1507,47 @@ fn board_command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The git budget under test, and the upper bound on the listing: four times the budget plus fixed slack.
+    const GIT_BUDGET: Duration = Duration::from_millis(300);
+    const ELAPSED_BOUND: Duration = Duration::from_millis(4 * 300 + 8_000);
+
+    #[test]
+    fn a_git_whose_descendant_holds_stdout_is_a_timeout_never_a_hang() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("rexlead-board-{}-descendant", std::process::id()));
+        fs::create_dir_all(&dir).expect("scratch");
+        let pid = dir.join("sleep.pid");
+        let git = dir.join("git");
+        fs::write(
+            &git,
+            format!(
+                "#!/bin/sh\nsleep 30 & echo $! > '{}'\nexit 0\n",
+                pid.display()
+            ),
+        )
+        .expect("fake git");
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let started = std::time::Instant::now();
+        let listed = git_listing(
+            git.as_os_str(),
+            &Text::from(dir.to_string_lossy().as_ref()),
+            &["worktree", "list"],
+            GIT_BUDGET,
+        );
+        let elapsed = started.elapsed();
+        let sleeper: i32 = fs::read_to_string(&pid)
+            .expect("pid")
+            .trim()
+            .parse()
+            .expect("a pid");
+        // SAFETY: kill has no memory preconditions; the target is this test's own background sleep.
+        unsafe { libc::kill(sleeper, libc::SIGKILL) };
+        fs::remove_dir_all(&dir).expect("clean");
+        assert_eq!(listed.map_err(|u| u.code), Err("git_timeout"));
+        assert!(elapsed < ELAPSED_BOUND, "{elapsed:?}");
+    }
 
     #[test]
     fn visible_escapes_what_could_steer_a_terminal() {

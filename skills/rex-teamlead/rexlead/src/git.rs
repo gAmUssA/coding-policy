@@ -75,27 +75,44 @@ pub fn run(command: &mut Command) -> Result<Output, Failure> {
         return Ok(command.output()?);
     }
     let mut child = command.process_group(0).spawn()?;
+    let group = i32::try_from(child.id()).unwrap_or(0);
     let out = crate::process::reader(child.stdout.take());
     let mut status = None;
     loop {
         if status.is_none() {
-            status = child.try_wait()?;
+            status = match child.try_wait() {
+                Ok(status) => status,
+                Err(err) => {
+                    kill_group(group);
+                    reap(&mut child);
+                    return Err(err.into());
+                }
+            };
         }
         if let Some(status) = status
             && out.is_finished()
         {
+            // A read error or a panicked reader is a git failure, never short output.
             return Ok(Output {
                 status,
-                stdout: out.join().unwrap_or_default(),
+                stdout: crate::process::collect(out)?,
                 stderr: Vec::new(),
             });
         }
         if Interrupts::fired() {
-            kill_group(i32::try_from(child.id()).unwrap_or(0));
-            let _reaped = child.wait();
+            kill_group(group);
+            if status.is_none() {
+                reap(&mut child);
+            }
             return Err(interrupted());
         }
         std::thread::sleep(POLL);
+    }
+}
+
+fn reap(child: &mut std::process::Child) {
+    if let Err(err) = child.wait() {
+        eprintln!("rexlead: could not reap a git child ({err})");
     }
 }
 

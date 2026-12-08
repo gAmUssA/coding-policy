@@ -321,6 +321,41 @@ fn a_process_call_past_its_budget_is_killed_and_reaped_and_reads_as_timed_out() 
 }
 
 #[test]
+fn a_process_call_whose_descendant_holds_stdout_reads_as_timed_out_at_its_budget() {
+    let scratch = Scratch::new("proc-descendant");
+    let pid_file = scratch.0.join("pid");
+    // `rex` answers and exits; a background child it started keeps its stdout open.
+    let rex = script(
+        &scratch.0,
+        "rex",
+        &format!(
+            "sleep 30 & echo $! > '{}'; echo '{{}}'; exit 0",
+            pid_file.display()
+        ),
+    );
+    let transport = ProcessTransport {
+        call_timeout: CALL_BUDGET,
+    };
+    let started = Instant::now();
+    let outcome = transport.run(&[rex.into_os_string(), OsString::from("ls")]);
+    let elapsed = started.elapsed();
+    let pid = std::fs::read_to_string(&pid_file)
+        .expect("pid")
+        .trim()
+        .to_string();
+    let pid: i32 = pid.parse().expect("a pid");
+    // SAFETY: kill has no memory preconditions; the target is this test's own background sleep.
+    // It fails only once the sleep has ended, which the elapsed bound below reports.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    assert!(
+        matches!(outcome, Err(CallError::TimedOut)),
+        "answered after {elapsed:?} with no timeout: {:?}",
+        outcome.err()
+    );
+    assert!(elapsed < ELAPSED_BOUND, "{elapsed:?}");
+}
+
+#[test]
 fn a_process_event_stream_is_read_and_its_process_terminated_and_reaped() {
     let scratch = Scratch::new("proc-events");
     let pid_file = scratch.0.join("pid");

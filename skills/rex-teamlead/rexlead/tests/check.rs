@@ -1525,6 +1525,83 @@ fn an_interrupt_while_the_tab_label_hangs_kills_rex_and_answers_check_interrupte
 }
 
 #[test]
+fn an_interrupt_while_a_descendant_of_the_label_call_holds_its_output_answers_check_interrupted() {
+    let c = Checked::new("interrupt-label-descendant");
+    let marker = c.round.root().join("rex-descendant.pid");
+    // `rex` exits at once; the background sleep it started keeps its stdout open.
+    script(
+        &c.round.root().join("fake-rex"),
+        &format!(
+            "#!/bin/sh\nsleep 300 & echo $! > {}\nexit 0\n",
+            quote(&marker.display().to_string())
+        ),
+    );
+    let mut child = c
+        .round
+        .binary(
+            &[
+                "check",
+                "--task",
+                "t1",
+                "--role",
+                "dev",
+                "--candidate",
+                &c.tip,
+                "--run",
+                "true",
+            ],
+            &[],
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("rexlead");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut holder: Option<i32> = None;
+    while Instant::now() < deadline && holder.is_none() {
+        holder = fs::read_to_string(&marker)
+            .ok()
+            .and_then(|p| p.trim().parse().ok());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Some(holder) = holder else {
+        let _killed = child.kill();
+        panic!("the label's rex call never started");
+    };
+    let pid = i32::try_from(child.id()).expect("pid");
+    let signalled = Instant::now();
+    // SAFETY: kill has no memory preconditions; the target is the rexlead child this test spawned.
+    unsafe { libc::kill(pid, libc::SIGTERM) };
+    let answered = loop {
+        if let Ok(Some(_)) = child.try_wait() {
+            break true;
+        }
+        if signalled.elapsed() > INTERRUPT_BOUND {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if !answered {
+        let _killed = child.kill();
+    }
+    // SAFETY: kill has no memory preconditions; this is the test's own background sleep.
+    unsafe { libc::kill(holder, libc::SIGKILL) };
+    let done = child.wait_with_output().expect("rexlead exits");
+    assert!(
+        answered,
+        "the check ignored SIGTERM while a descendant held its tab label call's output"
+    );
+    let stderr = String::from_utf8_lossy(&done.stderr).into_owned();
+    let err = support::j(stderr.lines().last().unwrap_or("{}"));
+    assert_eq!(
+        (done.status.code(), done.stdout.is_empty(), code(&err)),
+        (Some(1), true, "check_interrupted"),
+        "{stderr}"
+    );
+    assert_eq!(c.recorded_verdict(), "pass");
+}
+
+#[test]
 fn a_check_timeout_beyond_the_clock_never_expires_and_the_check_answers() {
     let c = Checked::new("huge-timeout");
     let (exit, out, err, stderr) =

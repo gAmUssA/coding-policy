@@ -9,10 +9,11 @@
 
 use crate::error::Failure;
 use crate::json::{self, Object, Text, Value};
+use crate::process;
 use crate::pytext;
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::OsStringExt;
 use std::process::{Child, Command, Stdio};
@@ -607,69 +608,26 @@ impl Default for ProcessTransport {
 }
 
 impl Transport for ProcessTransport {
+    /// The call budget bounds reading the output too: a descendant that keeps
+    /// stdout open past `rex`'s exit runs the call into [`CallError::TimedOut`].
     fn run(&self, argv: &[OsString]) -> Result<Done, CallError> {
         let Some((program, rest)) = argv.split_first() else {
             return Err(CallError::NotFound);
         };
-        let mut child = match Command::new(program)
-            .args(rest)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(CallError::NotFound),
-            Err(err) => return Err(CallError::Io(err)),
-        };
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| CallError::Io(io::Error::other("the rex child has no stdout pipe")))?;
-        let reader = std::thread::spawn(move || {
-            let mut out = Vec::new();
-            stdout.read_to_end(&mut out).map(|_| out)
-        });
-        let deadline = Instant::now() + self.call_timeout;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if Instant::now() >= deadline => break None,
-                Ok(None)
-                    if crate::interrupt::Interrupts::active()
-                        && crate::interrupt::Interrupts::fired() =>
-                {
-                    // An interrupted `check` stops waiting on Rex; the check then answers `check_interrupted`.
-                    kill_and_reap(&mut child);
-                    let _ = reader.join();
-                    return Err(CallError::Io(io::Error::from(io::ErrorKind::Interrupted)));
-                }
-                Ok(None) => std::thread::sleep(REAP_POLL),
-                Err(err) => {
-                    kill_and_reap(&mut child);
-                    return Err(CallError::Io(err));
-                }
-            }
-        };
-        let Some(status) = status else {
-            kill_and_reap(&mut child);
-            // The reader ends once the killed child's pipe closes.
-            let _ = reader.join();
-            return Err(CallError::TimedOut);
-        };
-        let out = match reader.join() {
-            Ok(Ok(out)) => out,
-            Ok(Err(err)) => return Err(CallError::Io(err)),
-            Err(_) => {
-                return Err(CallError::Io(io::Error::other(
-                    "the stdout reader panicked",
-                )));
-            }
-        };
-        Ok(Done {
-            code: returncode(&status),
-            stdout: out,
-        })
+        let timed = process::run_with(
+            Command::new(program).args(rest),
+            self.call_timeout,
+            process::Stderr::Discard,
+        );
+        match timed {
+            Ok(process::Timed::Done { status, stdout, .. }) => Ok(Done {
+                code: returncode(&status),
+                stdout,
+            }),
+            Ok(process::Timed::TimedOut) => Err(CallError::TimedOut),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Err(CallError::NotFound),
+            Err(err) => Err(CallError::Io(err)),
+        }
     }
 
     fn events(&self, argv: &[OsString]) -> io::Result<Box<dyn EventStream>> {
@@ -692,19 +650,6 @@ fn returncode(status: &std::process::ExitStatus) -> i32 {
     status
         .code()
         .unwrap_or_else(|| -status.signal().unwrap_or(0))
-}
-
-/// SIGKILL and reap; a child that already exited is only reaped.
-fn kill_and_reap(child: &mut Child) {
-    match child.kill() {
-        Ok(()) => {}
-        // InvalidInput: the child was already reaped; nothing is left to kill.
-        Err(err) if err.kind() == io::ErrorKind::InvalidInput => return,
-        Err(err) => eprintln!("rexlead: could not kill a rex call ({err})"),
-    }
-    if let Err(err) = child.wait() {
-        eprintln!("rexlead: could not reap a rex call ({err})");
-    }
 }
 
 struct ProcessStream {
@@ -732,7 +677,7 @@ impl EventStream for ProcessStream {
                 Err(_) => break,
             }
         }
-        kill_and_reap(&mut self.child);
+        process::kill_and_reap(&mut self.child);
     }
 }
 
