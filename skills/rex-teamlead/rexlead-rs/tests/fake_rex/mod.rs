@@ -554,7 +554,7 @@ pub struct Fixture {
     pub env: RefCell<Vec<(String, OsString)>>,
     nonces: Rc<Cell<u64>>,
     /// Seconds added to SENT, the clock every command reads.
-    pub offset: Cell<f64>,
+    pub offset: Rc<Cell<f64>>,
     pub timings: Cell<Timings>,
     pub which: RefCell<Which>,
     pub expects_retro_refusal: Cell<bool>,
@@ -593,7 +593,7 @@ impl Fixture {
             brief,
             env: RefCell::new(env),
             nonces: Rc::new(Cell::new(0xA11CE)),
-            offset: Cell::new(0.0),
+            offset: Rc::new(Cell::new(0.0)),
             timings: Cell::new(Timings::default()),
             which: RefCell::new(Rc::new(|_: &str| true)),
             expects_retro_refusal: Cell::new(false),
@@ -625,15 +625,13 @@ impl Fixture {
 
     /// The clock: SENT plus the offset.
     pub fn now(&self) -> Stamp {
-        let sent = Stamp::parse(support::SENT).expect("SENT");
-        let micros = sent.unix_micros().expect("aware") + (self.offset.get() * 1e6) as i128;
-        Stamp::from_unix_micros(i64::try_from(micros).expect("micros"))
+        clock_at(self.offset.get())
     }
 
     /// One CLI call against `fake`.
     pub fn cli(&self, fake: &Rc<FakeRex>, argv: &[&str]) -> Ran {
         let env = Env::of(self.env.borrow().clone());
-        let now = self.now();
+        let offset = self.offset.clone();
         let nonces = self.nonces.clone();
         let argv_os: Vec<OsString> = argv.iter().map(OsString::from).collect();
         let seams = Seams {
@@ -644,7 +642,7 @@ impl Fixture {
         let outcome = rexlead::run_with_seams(
             &argv_os,
             &env,
-            Box::new(move || now),
+            Box::new(move || clock_at(offset.get())),
             Box::new(move || {
                 let n = nonces.get();
                 nonces.set(n + 1);
@@ -736,6 +734,13 @@ impl Drop for Fixture {
             );
         }
     }
+}
+
+/// SENT plus `offset` seconds: read on every call, as `test_team.py` `Fixture.clock` is.
+pub fn clock_at(offset: f64) -> Stamp {
+    let sent = Stamp::parse(support::SENT).expect("SENT");
+    let micros = sent.unix_micros().expect("aware") + (offset * 1e6) as i128;
+    Stamp::from_unix_micros(i64::try_from(micros).expect("micros"))
 }
 
 /// `record[path]` as a string.

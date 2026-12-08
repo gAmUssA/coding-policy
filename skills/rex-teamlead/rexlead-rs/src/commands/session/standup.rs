@@ -36,7 +36,7 @@ fn micros(now: Stamp) -> Result<i128, Failure> {
 }
 
 /// `team.py` `budget_left`: seconds of a shared budget still unspent, never negative.
-fn budget_left(deadline: i128, now: i128) -> f64 {
+pub fn budget_left(deadline: i128, now: i128) -> f64 {
     ((deadline - now) as f64 / 1e6).max(0.0)
 }
 
@@ -550,4 +550,18 @@ fn ask_round(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_the_shared_budget_shrinks_as_time_passes_and_never_goes_negative() {
+        let deadline = 5_000_000;
+        assert_eq!(budget_left(deadline, 0), 5.0);
+        assert_eq!(budget_left(deadline, 3_500_000), 1.5);
+        assert_eq!(budget_left(deadline, deadline), 0.0);
+        assert_eq!(budget_left(deadline, deadline + 9_000_000), 0.0);
+    }
 }
