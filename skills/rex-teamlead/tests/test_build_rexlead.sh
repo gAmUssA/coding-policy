@@ -8,7 +8,7 @@
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
-# Selection: cases 1-5 run on every host; a fake `uname` first on PATH
+# Selection: cases 1-5 and 13-15 run on every host; a fake `uname` first on PATH
 # reports the platform each needs. Cases 6-12 build with the real cargo and
 # run only where `uname -s` is Darwin and `uname -m` is arm64, the one
 # platform the script builds on; elsewhere the harness names them skipped.
@@ -31,6 +31,16 @@
 #  11. Compile error    -> fails the build step, publishes nothing.
 #  12. Consumer config  -> a consumer's .cargo/config.toml, toolchain file
 #                          and RUSTFLAGS do not reach the build.
+#  13. Redaction        -> credentials cargo prints never reach the kept log
+#                          or the envelope.
+#  14. Unsafe cache     -> a group- or world-writable cache, a symlinked
+#                          cache, a symlinked entry and a non-file binary are
+#                          refused; nothing is written outside the cache.
+#  15. One envelope     -> a failing uname, an unreadable source and an
+#                          unwritable entry each leave one JSON object on
+#                          stderr and exit 1.
+# Cases 13-15 run everywhere, with a fake cargo whose build writes a script
+# where the binary goes.
 #
 # Run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
 set -uo pipefail
@@ -118,7 +128,8 @@ portable_cases() {
   mkdir -p "$home/Library/Caches" || die "could not create $home/Library/Caches"
   chmod 555 "$home/Library/Caches" || die "could not make $home/Library/Caches read-only"
   build "$plugin" "$home" PATH="$bin:$PATH"
-  if [[ $RC -eq 1 && -z "$OUT" && ! -e "$home/Library/Caches/coding-policy" ]] && setup_error_names "cannot write the cache $home/Library/Caches/coding-policy/rexlead"; then
+  if [[ $RC -eq 1 && -z "$OUT" && ! -e "$home/Library/Caches/coding-policy" ]] && setup_error_names "cannot write the cache $home/Library/Caches/coding-policy/rexlead" \
+    && setup_error_names "\`ls -ld $home/Library/Caches\`"; then
     pass; else fail "unwritable cache: expected setup_error naming the cache, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 4. No cargo.
@@ -141,6 +152,97 @@ portable_cases() {
   build "$bare" "$TMP/h5" PATH="$bin:$PATH"
   if [[ $RC -eq 1 && -z "$OUT" ]] && setup_error_names "tessl install gamussa/coding-policy"; then
     pass; else fail "missing source: expected setup_error naming the reinstall, got rc=$RC out=$OUT err=$ERR"; fi
+}
+
+# A fake cargo in <bindir>: --version and fetch succeed, fetch prints
+# credential placeholders and exits 7 when <mode> is fetch-leak, and build
+# writes an executable script where the release binary goes. cargo runs
+# under `env -i`, so the mode is written into the script.
+mk_fake_cargo() { # <bindir> <mode>
+  mkdir -p "$1" || die "could not create $1"
+  cat > "$1/cargo" <<CARGO || die "could not write $1/cargo"
+#!/bin/sh
+echo "\$*" >> "$1/cargo.log"
+case "\$1" in
+  fetch)
+    if [ "$2" = fetch-leak ]; then
+      echo "fetch https://probe-user:REVIEW_ONLY_PLACEHOLDER@registry.invalid/index"
+      echo "error: token=PLACEHOLDER_TOKEN_TWO rejected" >&2
+      echo "Authorization: Bearer PLACEHOLDER_BEARER_THREE" >&2
+      exit 7
+    fi ;;
+  build)
+    mkdir -p "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
+    printf '#!/bin/sh\\necho fake-rexlead\\n' > "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead"
+    chmod +x "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead" ;;
+esac
+CARGO
+  chmod +x "$1/cargo" || die "could not chmod $1/cargo"
+}
+
+# True when ERR is exactly one line holding one JSON setup_error envelope.
+one_envelope() {
+  [[ -n "$ERR" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] \
+    && printf '%s' "$ERR" | jq -e '.error.code == "setup_error"' >/dev/null 2>&1
+}
+
+hardening_cases() {
+  local plugin="$TMP/hplugin" bin="$TMP/hbin" fake="$TMP/hfake" leak="$TMP/hleak" home cache entry log
+  mk_plugin "$plugin"
+  mk_uname "$bin" Darwin arm64
+  mk_fake_cargo "$fake" build
+  mk_fake_cargo "$leak" fetch-leak
+
+  # 13. Redaction.
+  home="$TMP/h13"
+  build "$plugin" "$home" PATH="$bin:$leak:/usr/bin:/bin"
+  log="$(printf '%s' "$ERR" | jq -r '.error.message' 2>/dev/null | sed -n 's/.*output is in \(.*\)$/\1/p')"
+  if [[ $RC -eq 1 && -s "$log" ]] && one_envelope && grep -q 'registry.invalid' "$log" \
+    && ! grep -q 'PLACEHOLDER' "$log" && [[ "$ERR" != *PLACEHOLDER* ]]; then
+    pass; else fail "redaction: expected a kept log without credentials, got rc=$RC err=$ERR log=$(cat "$log" 2>&1)"; fi
+
+  # 14. Unsafe cache.
+  home="$TMP/h14a"; cache="$home/Library/Caches/coding-policy/rexlead"
+  { mkdir -p "$cache" && chmod 777 "$cache"; } || die "could not make $cache world-writable"
+  : > "$fake/cargo.log"
+  build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
+  local bad=0
+  { [[ $RC -eq 1 && -z "$OUT" && ! -s "$fake/cargo.log" ]] && one_envelope && setup_error_names "$cache"; } || bad=1
+  home="$TMP/h14b"; cache="$home/Library/Caches/coding-policy/rexlead"
+  build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
+  entry="$(printf '%s' "$OUT" | jq -r .binary 2>/dev/null)"; entry="${entry%/rexlead}"
+  [[ $RC -eq 0 && -d "$entry" ]] || die "the fake build failed: rc=$RC out=$OUT err=$ERR"
+  { rm -f "$entry/rexlead" && mkdir "$entry/rexlead"; } || die "could not plant a directory binary"
+  build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
+  { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope && setup_error_names "$entry/rexlead"; } || bad=1
+  home="$TMP/h14c"; cache="$home/Library/Caches/coding-policy/rexlead"
+  { mkdir -p "$cache" "$TMP/elsewhere" && ln -s "$TMP/elsewhere" "$cache/${entry##*/}"; } || die "could not plant a symlinked entry"
+  build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
+  { [[ $RC -eq 1 && -z "$OUT" && -z "$(ls -A "$TMP/elsewhere")" ]] && one_envelope; } || bad=1
+  home="$TMP/h14d"
+  { mkdir -p "$home/Library/Caches/coding-policy" "$TMP/elsewhere-cache" \
+    && ln -s "$TMP/elsewhere-cache" "$home/Library/Caches/coding-policy/rexlead"; } || die "could not plant a symlinked cache"
+  build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
+  { [[ $RC -eq 1 && -z "$OUT" && -z "$(ls -A "$TMP/elsewhere-cache")" ]] && one_envelope; } || bad=1
+  if (( bad == 0 )); then pass; else fail "unsafe cache: expected every unsafe cache refused with nothing written"; fi
+
+  # 15. One envelope.
+  bad=0
+  mkdir -p "$TMP/hbadbin" || die "could not create $TMP/hbadbin"
+  { printf '#!/bin/sh\necho probe-uname-failure >&2\nexit 7\n' > "$TMP/hbadbin/uname" && chmod +x "$TMP/hbadbin/uname"; } || die "could not write the failing uname"
+  build "$plugin" "$TMP/h15a" PATH="$TMP/hbadbin:$fake:/usr/bin:/bin"
+  { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
+  local unreadable="$TMP/hunreadable"
+  mk_plugin "$unreadable"
+  chmod 000 "$unreadable/rexlead-rs/src/lib.rs" || die "could not make a source file unreadable"
+  build "$unreadable" "$TMP/h15b" PATH="$bin:$fake:/usr/bin:/bin"
+  chmod 644 "$unreadable/rexlead-rs/src/lib.rs" || die "could not restore the source file"
+  { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
+  home="$TMP/h15c"; cache="$home/Library/Caches/coding-policy/rexlead"
+  { mkdir -p "$cache/${entry##*/}" && chmod 700 "$home/Library/Caches/coding-policy" "$cache" && chmod 500 "$cache/${entry##*/}"; } || die "could not make the entry read-only"
+  build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
+  { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
+  if (( bad == 0 )); then pass; else fail "one envelope: expected exit 1 and one JSON line for a failing uname, unreadable source and unwritable entry, last rc=$RC err=$ERR"; fi
 }
 
 macos_cases() {
@@ -246,6 +348,7 @@ main() {
   PASS=0; FAIL=0
 
   portable_cases
+  hardening_cases
   if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then
     macos_cases
   else
