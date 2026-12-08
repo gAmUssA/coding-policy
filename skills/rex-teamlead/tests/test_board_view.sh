@@ -6,6 +6,9 @@
 # records what it was handed. The real board behind the documented commands
 # is tests/test_board.py `Terminal`.
 #
+# Every argument and environment string stays under Linux's per-string limit
+# (check_exec_strings); larger fixtures travel as file paths.
+#
 # The harness drops `set -e` to aggregate results, so every fixture-setup
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
@@ -21,7 +24,7 @@
 #                         1, nothing on stdout.
 #   6. Page mode       -> `less` receives the whole markdown.
 #   7. Early quit      -> quitting less before it reads a page larger than a
-#                         pipe buffer exits 0, not 141.
+#                         pipe buffer, served from a file, exits 0, not 141.
 #   8. Page failure    -> a failed board or a board without markdown opens no
 #                         pager, prints nothing on stdout and exits 1.
 #   9. Prerequisites   -> a missing `jq`, or `less` in page mode, exits 1
@@ -43,8 +46,9 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 
 MARKDOWN=$'BOARD fake\n\nDEVELOP (1)\n  [*] t'
 
-# A fake rex-team.sh: one argument per line into $FAKE_LOG, then $FAKE_BOARD_JSON
-# on stdout, or a project_unresolved envelope with exit 1 when $FAKE_BOARD_FAIL is set.
+# A fake rex-team.sh: one argument per line into $FAKE_LOG, then the file named by
+# $FAKE_BOARD_FILE or else $FAKE_BOARD_JSON on stdout, or a project_unresolved
+# envelope with exit 1 when $FAKE_BOARD_FAIL is set.
 mk_fake_board() { # <path>
   cat > "$1" <<'FAKE' || die "could not write the fake board at $1"
 #!/usr/bin/env bash
@@ -53,6 +57,10 @@ printf '%s\n' "$@" > "$FAKE_LOG"
 if [[ -n "${FAKE_BOARD_FAIL:-}" ]]; then
   printf '{"error":{"code":"project_unresolved","message":"no checkout"}}\n' >&2
   exit 1
+fi
+if [[ -n "${FAKE_BOARD_FILE:-}" ]]; then
+  cat "$FAKE_BOARD_FILE"
+  exit 0
 fi
 printf '%s\n' "$FAKE_BOARD_JSON"
 FAKE
@@ -71,11 +79,26 @@ FAKE
   chmod +x "$1" || die "could not chmod the fake less at $1"
 }
 
+#: Linux MAX_ARG_STRLEN: execve refuses one argument or environment string of this many bytes or more, NUL included (E2BIG).
+ARG_STRLEN_MAX=131072
+
+# Aborts the harness when any string would exceed ARG_STRLEN_MAX on a Linux runner, whatever this host allows.
+check_exec_strings() { # <string>...
+  local LC_ALL=C value
+  for value in "$@"; do
+    if (( ${#value} + 1 > ARG_STRLEN_MAX )); then
+      die "a ${#value}-byte argument or environment string exceeds Linux's ${ARG_STRLEN_MAX}-byte limit — pass it by file path"
+    fi
+  done
+  return 0
+}
+
 # Runs the view with the fakes; sets OUT, ERR, RC and leaves the board's argv in $TMP/board.log.
 view() { # [env assignments...] -- <args...>
   local assigns=()
   while [[ $# -gt 0 && "$1" != "--" ]]; do assigns+=("$1"); shift; done
   shift
+  check_exec_strings "FAKE_BOARD_JSON=$JSON" ${assigns[@]+"${assigns[@]}"} "$@"
   rm -f "$TMP/board.log" "$TMP/less.log" || die "could not clear the fake logs"
   OUT="$(cd "$TMP/cwd" && env -u COLUMNS PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/board.log" FAKE_LESS_LOG="$TMP/less.log" \
     FAKE_BOARD_JSON="$JSON" ${assigns[@]+"${assigns[@]}"} /bin/bash "$TMP/skill/board-view.sh" "$@" 2>"$TMP/err")"; RC=$?
@@ -161,10 +184,12 @@ main() {
     pass; else fail "page: expected less to receive the markdown, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 7. Quitting less early keeps its own exit status.
-  big="$(jq -cn '{markdown: ([range(4000)] | map("row \(.) " + ("x" * 60)) | join("\n"))}')" || die "could not build the large board JSON"
-  view FAKE_LESS_QUIT=1 FAKE_BOARD_JSON="$big" -- page /proj 80
+  jq -cn '{markdown: ([range(4000)] | map("row \(.) " + ("x" * 60)) | join("\n"))}' > "$TMP/big.json" || die "could not write the large board JSON"
+  big="$(wc -c < "$TMP/big.json" | tr -d ' ')" || die "could not measure $TMP/big.json"
+  (( big > 65536 )) || die "the large board is ${big} bytes, not larger than a 64 KiB pipe buffer"
+  view FAKE_LESS_QUIT=1 FAKE_BOARD_FILE="$TMP/big.json" -- page /proj 80
   if [[ $RC -eq 0 && -z "$OUT" && -z "$ERR" ]]; then
-    pass; else fail "early quit: expected exit 0 from less quitting before it read ${#big} bytes, got rc=$RC err=$ERR"; fi
+    pass; else fail "early quit: expected exit 0 from less quitting before it read ${big} bytes, got rc=$RC err=$ERR"; fi
 
   # 8. Page failure opens no pager.
   view FAKE_BOARD_FAIL=1 -- page /nowhere 80
