@@ -28,8 +28,12 @@
 #   writes: only under the cache. The plugin directory may be read-only.
 #   env   : HOME locates the cache; PATH locates cargo. cargo runs from the
 #           cache with `env -i` and the variables CARGO_PASSTHROUGH names,
-#           so a consumer's .cargo/config.toml, rust-toolchain.toml,
-#           RUSTFLAGS or wrapper never reaches the build.
+#           so the calling project's .cargo/config.toml and
+#           rust-toolchain.toml, RUSTFLAGS and wrappers never reach the
+#           build. Config on the cache's own ancestor path still does: cargo
+#           and rustup search every parent of the cache, so
+#           ~/.cargo/config.toml, a ~/rust-toolchain.toml and rustup's
+#           default and directory overrides apply.
 # A warm cache needs no cargo and no network. A cold build needs cargo
 # 1.100+ and, when the lock names crates the cache lacks, the network.
 # Concurrent first runs each build in their own staging directory and

@@ -34,7 +34,9 @@ first slice uses none.
 
 `skills/rex-teamlead/build-rexlead.sh` builds the binary on first use into
 `~/Library/Caches/coding-policy/rexlead/<arch>-<key>/`, keyed by the hash of the manifest,
-lock file and sources. Cargo runs `--locked` from the cache under a cleared environment.
+lock file and sources. Cargo runs `--locked` from the cache under a cleared environment,
+so the calling project's cargo and rustup settings never apply; config on the cache's own
+ancestor path, `~/.cargo/config.toml` among it, still does.
 Concurrent first runs build in isolation and publish by atomic rename, and the binary is
 the only ready marker. Every cache directory and the binary must be the user's own, no
 symlink, and writable by nobody else, or the bootstrap refuses; the build log it keeps on
