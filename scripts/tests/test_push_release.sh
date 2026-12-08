@@ -100,7 +100,7 @@ main() {
 
   # 2. a mid-run merge carrying its own fragment supersedes the run; the next run publishes both, contiguously
   setup "$TMP/2"; other_merge "$TMP/2" changelog.d/b.md $'---\nbump: minor\n---\n### Added\n\n- b\n'; assemble "$TMP/2/work"
-  local merged; merged=$(git -C "$TMP/2/origin.git" rev-parse main)
+  local merged; merged=$(git -C "$TMP/2/origin.git" rev-parse main) || { echo "fatal: cannot read origin/main" >&2; exit 2; }
   run "$TMP/2" 0.8.6
   local superseded=0
   if [[ $RC -eq 0 && "$(git -C "$TMP/2/origin.git" rev-parse main)" == "$merged" ]] \
@@ -113,7 +113,7 @@ main() {
   assembled="$(bash "$ASSEMBLE" --root "$next" --date 2026-10-16 --registry-cmd "$registry" 2>"$TMP/2/assemble.err")" \
     || { echo "fatal: the next run's assembly failed: $(cat "$TMP/2/assemble.err")" >&2; exit 2; }
   run_in "$next" "$(jq -r .version <<<"$assembled")" "$TMP/2/next.err"
-  local log; log=$(git -C "$TMP/2/origin.git" log --format=%s main | tr '\n' '|')
+  local log; log=$(git -C "$TMP/2/origin.git" log --format=%s main | tr '\n' '|') || { echo "fatal: cannot read the origin log" >&2; exit 2; }
   if (( superseded )) && [[ $RC -eq 0 && "$(jq -r .version <<<"$assembled")" == 0.9.0 && "$log" == "chore(release): 0.9.0|merge other|base|" ]] \
     && jq -e '.fragments == ["changelog.d/a.md", "changelog.d/b.md"]' <<<"$assembled" >/dev/null 2>&1 \
     && [[ -z "$(git -C "$TMP/2/origin.git" ls-tree --name-only main changelog.d/)" ]] \

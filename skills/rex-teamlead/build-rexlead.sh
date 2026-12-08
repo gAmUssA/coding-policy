@@ -149,7 +149,7 @@ source_files() { # <source>
 # The cache key of the files under <source> that <files> lists: one
 # shasum run over every file, so --locate stays cheap on every stop.
 source_key() { # <source> <files>
-  local src="$1" files="$2" digests
+  local src="$1" files="$2" digests f
   local -a list=()
   while IFS= read -r f; do list+=("$f"); done <<< "$files"
   if ! digests="$(cd "$src" 2>/dev/null && shasum -a 256 -- "${list[@]}" 2>/dev/null)"; then
@@ -175,7 +175,7 @@ answer() { # <entry> <built>
 }
 
 main() {
-  local locate=false
+  local locate=false f
   if (( $# == 1 )) && [[ "$1" == --locate ]]; then
     locate=true
   elif (( $# > 0 )); then
@@ -255,7 +255,7 @@ main() {
     return 1
   fi
 
-  local f snapshot="$STAGE/source" snapshot_key log
+  local snapshot="$STAGE/source" snapshot_key log
   while IFS= read -r f; do
     if ! mkdir -p "$snapshot/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$snapshot/$f" 2>/dev/null; then
       fail setup_error "build-rexlead: cannot copy ${src}/${f} into the cache ${cache} — check free space and permissions, then rerun"
