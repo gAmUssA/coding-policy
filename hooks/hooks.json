@@ -35,6 +35,12 @@
             "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\" beans-prime.sh",
             "timeout": 50,
             "statusMessage": "beans-prime"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\" rex-team-status.sh",
+            "timeout": 50,
+            "statusMessage": "rex-team-status"
           }
         ]
       }
