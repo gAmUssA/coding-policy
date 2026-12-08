@@ -99,16 +99,14 @@ fn failed(message: String) -> Failure {
 struct Gh<'a> {
     ctx: &'a Ctx,
     binary: String,
+    timeout: Duration,
 }
 
 impl Gh<'_> {
     /// One `gh` call: its exit code, stdout and stripped stderr.
     fn call(&self, args: &[&str]) -> Result<(i64, String, String), Failure> {
         let first_two = args.iter().take(2).copied().collect::<Vec<_>>().join(" ");
-        let timed = process::run(
-            Command::new(&self.ctx.gh_bin).args(args),
-            Duration::from_secs(GH_TIMEOUT_SEC),
-        );
+        let timed = process::run(Command::new(&self.ctx.gh_bin).args(args), self.timeout);
         match timed {
             Ok(Timed::Done {
                 status,
@@ -124,8 +122,9 @@ impl Gh<'_> {
                 ))
             }
             Ok(Timed::TimedOut) => Err(failed(format!(
-                "`{} {first_two}` did not answer within {GH_TIMEOUT_SEC}s — no verdict; check the network and `gh auth status --hostname github.com`, then run again",
-                self.binary
+                "`{} {first_two}` did not answer within {}s — no verdict; check the network and `gh auth status --hostname github.com`, then run again",
+                self.binary,
+                crate::pytext::float_repr(self.timeout.as_secs_f64()).trim_end_matches(".0")
             ))),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(failed(format!(
                 "`{}` not found — install the GitHub CLI (`brew install gh` on macOS) and run `gh auth login --hostname github.com`",
@@ -225,6 +224,7 @@ pub fn command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let gh = Gh {
         ctx,
         binary: ctx.gh_bin.to_string_lossy().into_owned(),
+        timeout: Duration::from_secs(GH_TIMEOUT_SEC),
     };
     let (code, _, _) = gh.call(&["auth", "status", "--hostname", "github.com"])?;
     if code != 0 {
@@ -338,6 +338,50 @@ fn org_admin(gh: &Gh<'_>, owner: &str, viewer: &str) -> Result<bool, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// test_team.py AuthorityTest.test_a_gh_that_never_answers_is_authority_failed_not_a_hang
+    #[test]
+    fn test_a_gh_that_never_answers_is_authority_failed_not_a_hang() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "rexlead-gh-{}-{}",
+            std::process::id(),
+            crate::store::token_hex(4)
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let slow = dir.join("slow-gh");
+        std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").expect("script");
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let env = crate::context::Env::of([
+            ("REX_TEAM_GH_BIN", slow.as_os_str()),
+            ("REX_TEAM_HOME", dir.as_os_str()),
+        ]);
+        let ctx = Ctx::new(
+            &env,
+            "rex".into(),
+            Box::new(crate::isotime::Stamp::now),
+            Box::new(|| "0".repeat(16)),
+        );
+        // The same call `command` makes, with its 60 s budget shortened to keep the suite fast.
+        let gh = Gh {
+            ctx: &ctx,
+            binary: ctx.gh_bin.to_string_lossy().into_owned(),
+            timeout: Duration::from_millis(300),
+        };
+        let started = std::time::Instant::now();
+        let refused = gh
+            .call(&["auth", "status", "--hostname", "github.com"])
+            .expect_err("no answer");
+        assert_eq!(refused.code(), "authority_failed");
+        assert!(
+            refused.message().contains("did not answer within 0.3s"),
+            "{}",
+            refused.message()
+        );
+        // Upper bound only: four times the budget plus fixed slack.
+        assert!(started.elapsed() < Duration::from_millis(300 * 4 + 2000));
+        std::fs::remove_dir_all(&dir).expect("clean");
+    }
 
     /// test_team.py AuthorityTest.test_ssh_and_https_origins_name_the_same_repo
     #[test]
