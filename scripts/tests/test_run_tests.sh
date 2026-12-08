@@ -482,6 +482,34 @@ else
 fi
 rm -rf "$base" "$fakes"
 
+# --- temp files: a failing mktemp is a setup error with the JSON summary; a
+# temp file rm cannot remove warns and leaves the verdict alone ---
+tools="$(mktemp -d)" || die "mktemp failed"
+{ mkdir -p "$tools/nomktemp" "$tools/norm" \
+  && printf '#!/bin/sh\nexit 1\n' > "$tools/nomktemp/mktemp" \
+  && printf '#!/bin/sh\nexit 1\n' > "$tools/norm/rm" \
+  && chmod +x "$tools/nomktemp/mktemp" "$tools/norm/rm"; } || die "could not write the fake mktemp and rm"
+make_base; add_suite "$base" alpha 0
+errf="$(mktemp)" || die "mktemp failed"
+OUT="$(PATH="$tools/nomktemp:$PATH" "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+ERR="$(cat "$errf")"
+if [[ "$CODE" == 2 && "$(jq -r .suites <<<"$OUT")" == 0 ]] && jq -e '.error | test("cannot create a temp file")' <<<"$OUT" >/dev/null; then
+  pass "a failing mktemp -> exit 2 with a JSON setup error"
+else
+  fail "mktemp failure: code=$CODE out=$OUT err=$ERR"
+fi
+OUT="$(PATH="$tools/norm:$PATH" "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+ERR="$(cat "$errf")"
+kept="$(sed -n 's/^run-tests: warning: could not remove temp file \(.*\) — remove it by hand$/\1/p' "$errf")"
+if [[ "$CODE" == 0 && "$(jq -r .passed <<<"$OUT")" == 1 && "$(printf '%s\n' "$kept" | wc -l | tr -d ' ')" == 3 ]]; then
+  pass "an unremovable temp file -> a warning each, the summary and exit unchanged"
+else
+  fail "rm failure: code=$CODE out=$OUT err=$ERR"
+fi
+while IFS= read -r k; do
+  if [[ -n "$k" && -e "$k" ]] && ! rm -f "$k"; then echo "warn: could not remove $k" >&2; fi
+done <<<"$kept"
+rm -rf "$base" "$tools" "$errf"
 
 echo ""
 echo "run-tests.sh: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"

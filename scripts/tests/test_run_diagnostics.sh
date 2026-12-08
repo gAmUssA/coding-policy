@@ -247,6 +247,19 @@ t_rust_without_cargo_exits_two() {
   assert_eq "exit" "2" "$RC"
 }
 
+# A failing mktemp is a setup error naming TMPDIR, never a discovery failure.
+t_mktemp_failure_exits_two() {
+  local d err; d=$(make_fixture) || die "could not build the fixture"
+  mkdir -p "$d/nomktemp" || die "could not create $d/nomktemp"
+  printf '#!/bin/sh\nexit 1\n' > "$d/nomktemp/mktemp" || die "could not write the failing mktemp"
+  chmod +x "$d/nomktemp/mktemp" || die "could not chmod the failing mktemp"
+  RC=0
+  err="$(PATH="$d/nomktemp:$d/bin:$PATH" STUB_LOG="$d/stub.log" bash "$RUNNER" "$d/base" 2>&1 >/dev/null)" || RC=$?
+  rm -rf "$d"
+  assert_eq "exit" "2" "$RC" || return 1
+  assert_eq "names the temp file and TMPDIR" "yes" "$([[ "$err" == *"cannot create a temp file"*TMPDIR* ]] && echo yes || echo "no: $err")"
+}
+
 echo "== run-diagnostics.sh tests =="
 run "both engines clean -> exit 0"                       t_both_clean_exits_zero
 run "shellcheck finding -> exit 1"                       t_shellcheck_finding_exits_one
@@ -261,6 +274,7 @@ run "macOS: rustfmt and clippy run per Cargo package"   t_rust_checks_run_on_mac
 run "macOS: a Rust finding exits 1, both checks run"     t_rust_finding_exits_one_and_runs_both
 run "elsewhere: the Rust checks are skipped"             t_rust_checks_skip_off_macos
 run "macOS: no cargo with a Cargo package -> exit 2"     t_rust_without_cargo_exits_two
+run "a failing mktemp -> exit 2 naming TMPDIR"           t_mktemp_failure_exits_two
 
 echo "== summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed =="
 echo "test-summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} token=${SUMMARY_TOKEN}"

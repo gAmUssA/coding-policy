@@ -84,7 +84,10 @@ main() {
   fi
 
   local packages=() pkg pkglist os
-  pkglist="$(mktemp)"
+  if ! pkglist="$(mktemp 2>/dev/null)"; then
+    echo "run-diagnostics: cannot create a temp file — make TMPDIR (${TMPDIR:-/tmp}) exist and be writable, then rerun" >&2
+    return 2
+  fi
   if ! find "${roots[@]}" -type f -name Cargo.toml -not -path '*/target/*' -print0 | sort -z > "$pkglist"; then
     discard "$pkglist"
     echo "run-diagnostics: Cargo package discovery (find) failed under $base" >&2
@@ -122,7 +125,11 @@ main() {
 
   # NUL-safe discovery (a Unix path may contain spaces or newlines). A temp
   # file keeps find's exit observable through the pipe (see run-tests.sh).
-  local tmplist; tmplist="$(mktemp)"
+  local tmplist
+  if ! tmplist="$(mktemp 2>/dev/null)"; then
+    echo "run-diagnostics: cannot create a temp file — make TMPDIR (${TMPDIR:-/tmp}) exist and be writable, then rerun" >&2
+    return 2
+  fi
   if ! find "${roots[@]}" -type f -name '*.sh' -print0 | sort -z > "$tmplist"; then
     discard "$tmplist"
     echo "run-diagnostics: shell-script discovery (find) failed under $base" >&2
