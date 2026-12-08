@@ -94,10 +94,13 @@ jobs:
           rustup toolchain install
           cargo --version
 
+      - name: rustfmt
+        working-directory: skills/rex-teamlead/rexlead-rs
+        run: cargo fmt --check
+
       - name: Rust checks on the source this run publishes
         working-directory: skills/rex-teamlead/rexlead-rs
         run: |
-          cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           bash ../../../scripts/run-cargo-tests.sh Cargo.toml
 
