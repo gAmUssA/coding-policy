@@ -287,6 +287,10 @@ fn a_process_call_returns_stdout_and_its_exit_code_and_never_reads_stderr() {
     assert!(matches!(missing, Err(CallError::NotFound)));
 }
 
+/// The call budget under test, and the upper bound on the call's duration: 4x the budget plus fixed slack.
+const CALL_BUDGET: Duration = Duration::from_millis(300);
+const ELAPSED_BOUND: Duration = Duration::from_millis(4 * 300 + 8_000);
+
 #[test]
 fn a_process_call_past_its_budget_is_killed_and_reaped_and_reads_as_timed_out() {
     let scratch = Scratch::new("proc-timeout");
@@ -297,7 +301,7 @@ fn a_process_call_past_its_budget_is_killed_and_reaped_and_reads_as_timed_out() 
         &format!("echo $$ > '{}'; exec sleep 30", pid_file.display()),
     );
     let transport = ProcessTransport {
-        call_timeout: Duration::from_millis(300),
+        call_timeout: CALL_BUDGET,
     };
     let started = Instant::now();
     let outcome = transport.run(&[rex.into_os_string(), OsString::from("ls")]);
@@ -306,8 +310,8 @@ fn a_process_call_past_its_budget_is_killed_and_reaped_and_reads_as_timed_out() 
         "{:?}",
         outcome.err()
     );
-    // Bound: at least 4x the budget plus slack; the call never waits for the sleep.
-    assert!(started.elapsed() < Duration::from_secs(10));
+    // An upper bound only: the call stops waiting near its budget, never at the script's 30 s sleep.
+    assert!(started.elapsed() < ELAPSED_BOUND);
     let pid = std::fs::read_to_string(&pid_file)
         .expect("pid")
         .trim()

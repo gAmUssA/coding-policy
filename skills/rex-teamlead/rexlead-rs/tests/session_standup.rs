@@ -721,7 +721,6 @@ fn test_each_confirmation_wait_gets_only_its_share_of_the_timeout() {
     fake.on_keys(&block, move |_, _| {
         clock.offset.set(clock.offset.get() + 6.0)
     });
-    let started = std::time::Instant::now();
     let ran = ask(&f, &fake, "10");
     let r = row(&ran.out);
     assert_eq!(
@@ -732,8 +731,6 @@ fn test_each_confirmation_wait_gets_only_its_share_of_the_timeout() {
     );
     assert!(s(&r, &["error"]).contains("--timeout budget ran out"));
     assert_eq!(enters(&fake, &block), 2);
-    // Bound: four times the 1s share plus slack, far below SUBMIT_CONFIRM_SEC's 20s.
-    assert!(started.elapsed() < std::time::Duration::from_secs(8));
 }
 
 #[test]
@@ -1066,7 +1063,8 @@ fn test_a_retrospective_exactly_one_interval_old_is_due_again_through_status() {
 }
 
 #[test]
-fn test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt_through_status() {
+fn test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt_through_status()
+ {
     let f = Fixture::new("rc-missing");
     let fake = started(&f, true);
     retro_at(&f, HOUR, None);

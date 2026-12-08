@@ -2,7 +2,8 @@
 //! live implementation) and the Rust port run the same round, command by
 //! command, against the same shell-script fake `rex`, in the same paths,
 //! with the same clock and nonce source. Exit codes, stdout, stderr, the
-//! record, the files under REX_TEAM_HOME and the `rex` calls must match.
+//! record, the files under REX_TEAM_HOME, the worktrees and every `rex` call
+//! but the timing-dependent `events` and status re-reads must match.
 //!
 //! Needs Python 3.11+ as `tests/compat.rs` does (`$REXLEAD_TEST_PYTHON`, else
 //! `python3`); a missing interpreter fails with the fix, never skips. Rust
@@ -344,6 +345,7 @@ fn a_round_of_session_commands_answers_and_records_as_python_does() {
             None,
         ),
         (&["wait", "--task", "t1", "--role", "dev"], None),
+        // A fresh worker still `working` gets the settle wait, which the fake's stream ends after 5 s.
         (
             &[
                 "assign", "--task", "t1", "--role", "dev", "--brief", "<brief>", "--fix",
@@ -355,6 +357,13 @@ fn a_round_of_session_commands_answers_and_records_as_python_does() {
                 "assign", "--task", "t1", "--role", "dev", "--brief", "<brief>", "--fix",
             ],
             Some(("idle", BEFORE)),
+        ),
+        // A worker with a dispatch that is `working` is refused at once, with no settle wait.
+        (
+            &[
+                "assign", "--task", "t1", "--role", "dev", "--brief", "<brief>",
+            ],
+            Some(("working", BEFORE)),
         ),
         (
             &["wait", "--task", "t1", "--role", "dev", "--timeout", "5"],
@@ -383,6 +392,33 @@ fn a_round_of_session_commands_answers_and_records_as_python_does() {
         (&["down", "--task", "t1", "--role", "review"], None),
         (&["down", "--task", "t1", "--role", "nobody"], None),
         (&["attention", "--task", "t1"], None),
+    ];
+    // What each step must answer, as Python does: the exit code and the error code of a failure.
+    let expected: [(i32, &str); 24] = [
+        (0, ""),
+        (0, ""),
+        (0, ""),
+        (0, ""),
+        (1, "role_taken"),
+        (1, "not_independent"),
+        (2, "usage_error"),
+        (2, "usage_error"),
+        (0, ""),
+        (0, ""),
+        (0, ""),
+        (1, "not_dispatched"),
+        (1, "rex_failed"),
+        (0, ""),
+        (1, "worker_busy"),
+        (0, ""),
+        (0, ""),
+        (0, ""),
+        (0, ""),
+        (1, "retro_required"),
+        (0, ""),
+        (0, ""),
+        (1, "no_worker"),
+        (0, ""),
     ];
     let scratch = Scratch::new("session-compat");
     let (python, driver) = (python(), driver());
@@ -439,34 +475,20 @@ fn a_round_of_session_commands_answers_and_records_as_python_does() {
     assert_eq!(fixed(&rs.2), fixed(&py.2), "the rex calls, in order");
     assert!(rs.2.contains("'program_status'") && rs.2.contains("events -s session:s1 --json"));
     assert_eq!(rs.3, py.3, "the worktrees git lists");
-    // The round reached every path it was built for.
-    let codes: Vec<Option<i32>> = py.0.iter().map(|o| o.status.code()).collect();
-    assert_eq!(
-        codes,
-        [
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(1),
-            Some(1),
-            Some(2),
-            Some(2),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(1),
-            Some(1),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(0),
-            Some(1),
-            Some(0),
-            Some(0),
-            Some(1),
-            Some(0)
-        ]
-    );
+    // Both sides agreeing on a wrong path must not pass: every step answers as this round was built to.
+    for (i, (output, (code, error))) in py.0.iter().zip(expected).enumerate() {
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let envelope = stderr
+            .lines()
+            .last()
+            .filter(|l| l.starts_with('{'))
+            .map(support::j);
+        let found = envelope.as_ref().map_or("", |e| support::code(e));
+        assert_eq!(
+            (output.status.code(), found),
+            (Some(code), error),
+            "step {i}: {:?}",
+            steps[i].0
+        );
+    }
 }
