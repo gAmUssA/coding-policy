@@ -25,11 +25,14 @@
 #   6. Page mode       -> `less` receives the whole markdown.
 #   7. Early quit      -> quitting less before it reads a page larger than a
 #                         pipe buffer, served from a file, exits 0, not 141.
-#   8. Page failure    -> a failed board or a board without markdown opens no
+#   8. Pager env       -> less sees LESSSECURE=1, LESSHISTFILE=-, no lesskey
+#                         file and no preprocessor, even when the caller set
+#                         each otherwise. tests/test_board.py drives a real less.
+#   9. Page failure    -> a failed board or a board without markdown opens no
 #                         pager, prints nothing on stdout and exits 1.
-#   9. Prerequisites   -> a missing `jq`, or `less` in page mode, exits 1
+#  10. Prerequisites   -> a missing `jq`, or `less` in page mode, exits 1
 #                         naming it before the board runs.
-#  10. No writes       -> the working directory and skill dir are unchanged.
+#  11. No writes       -> the working directory and skill dir are unchanged.
 #
 # Run: bash skills/rex-teamlead/tests/test_board_view.sh
 set -uo pipefail
@@ -66,12 +69,16 @@ printf '%s\n' "$FAKE_BOARD_JSON"
 FAKE
 }
 
-# A fake less: its stdin into $FAKE_LESS_LOG, then one line on stdout; with
-# $FAKE_LESS_QUIT set it exits 0 at once, as an operator quitting early.
+# A fake less: the pager variables it received into $FAKE_LESS_ENV_LOG, its stdin
+# into $FAKE_LESS_LOG, then one line on stdout; with $FAKE_LESS_QUIT set it exits
+# 0 at once, as an operator quitting early.
 mk_fake_less() { # <path>
   cat > "$1" <<'FAKE' || die "could not write the fake less at $1"
 #!/usr/bin/env bash
 set -euo pipefail
+for name in LESSSECURE LESSHISTFILE LESSKEYIN LESSKEY LESSKEYIN_SYSTEM LESSKEY_SYSTEM LESSOPEN LESSCLOSE LESSSECURE_ALLOW LESSKEY_CONTENT; do
+  printf '%s=%s\n' "$name" "${!name-<unset>}"
+done > "$FAKE_LESS_ENV_LOG"
 if [[ -n "${FAKE_LESS_QUIT:-}" ]]; then exit 0; fi
 cat > "$FAKE_LESS_LOG"
 printf 'paged\n'
@@ -99,8 +106,8 @@ view() { # [env assignments...] -- <args...>
   while [[ $# -gt 0 && "$1" != "--" ]]; do assigns+=("$1"); shift; done
   shift
   check_exec_strings "FAKE_BOARD_JSON=$JSON" ${assigns[@]+"${assigns[@]}"} "$@"
-  rm -f "$TMP/board.log" "$TMP/less.log" || die "could not clear the fake logs"
-  OUT="$(cd "$TMP/cwd" && env -u COLUMNS PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/board.log" FAKE_LESS_LOG="$TMP/less.log" \
+  rm -f "$TMP/board.log" "$TMP/less.log" "$TMP/less.env" || die "could not clear the fake logs"
+  OUT="$(cd "$TMP/cwd" && env -u COLUMNS PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/board.log" FAKE_LESS_LOG="$TMP/less.log" FAKE_LESS_ENV_LOG="$TMP/less.env" \
     FAKE_BOARD_JSON="$JSON" ${assigns[@]+"${assigns[@]}"} /bin/bash "$TMP/skill/board-view.sh" "$@" 2>"$TMP/err")"; RC=$?
   ERR="$(cat "$TMP/err")" || die "could not read the captured stderr"
 }
@@ -191,7 +198,13 @@ main() {
   if [[ $RC -eq 0 && -z "$OUT" && -z "$ERR" ]]; then
     pass; else fail "early quit: expected exit 0 from less quitting before it read ${big} bytes, got rc=$RC err=$ERR"; fi
 
-  # 8. Page failure opens no pager.
+  # 8. less runs with every writing feature off, whatever the caller's pager variables say.
+  view LESSSECURE=0 LESSHISTFILE="$TMP/hist" LESSOPEN="|$TMP/pre %s" LESSCLOSE="$TMP/post" LESSSECURE_ALLOW=history,logfile \
+    LESSKEY_CONTENT="#env"$'\n'"LESSHISTFILE=$TMP/hist" LESSKEYIN="$TMP/lesskey" LESSKEY="$TMP/lesskey.bin" -- page /proj 80
+  if [[ $RC -eq 0 && "$(cat "$TMP/less.env")" == $'LESSSECURE=1\nLESSHISTFILE=-\nLESSKEYIN=/dev/null\nLESSKEY=/dev/null\nLESSKEYIN_SYSTEM=/dev/null\nLESSKEY_SYSTEM=/dev/null\nLESSOPEN=<unset>\nLESSCLOSE=<unset>\nLESSSECURE_ALLOW=<unset>\nLESSKEY_CONTENT=<unset>' ]]; then
+    pass; else fail "pager environment: expected secure mode, no history, no lesskey and no preprocessor, got rc=$RC env=$(cat "$TMP/less.env")"; fi
+
+  # 9. Page failure opens no pager.
   view FAKE_BOARD_FAIL=1 -- page /nowhere 80
   if [[ $RC -eq 1 && -z "$OUT" && ! -f "$TMP/less.log" && "$ERR" == *project_unresolved* ]]; then
     pass; else fail "page failure: expected exit 1 and no pager, got rc=$RC out=$OUT less=$([[ -f "$TMP/less.log" ]] && echo ran)"; fi
@@ -202,7 +215,7 @@ main() {
   if [[ $RC -eq 1 && -z "$OUT" && "$ERR" == *"no markdown string"* ]]; then
     pass; else fail "null markdown: expected exit 1 and a diagnostic, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 9. Missing prerequisites are named before the board runs.
+  # 10. Missing prerequisites are named before the board runs.
   view PATH="$TMP/empty" -- live /proj 80
   if [[ $RC -eq 1 && ! -f "$TMP/board.log" && "$ERR" == *"jq is not on PATH"* ]]; then
     pass; else fail "missing jq: expected exit 1 naming jq, got rc=$RC err=$ERR"; fi
@@ -210,7 +223,7 @@ main() {
   if [[ $RC -eq 1 && ! -f "$TMP/board.log" && "$ERR" == *"less is not on PATH"* ]]; then
     pass; else fail "missing less: expected exit 1 naming less, got rc=$RC err=$ERR"; fi
 
-  # 10. The view writes nothing.
+  # 11. The view writes nothing.
   before="$(listing "$TMP/cwd"; listing "$TMP/skill")" || die "could not list the fixture dirs"
   view -- live /proj 80
   view -- page /proj 80

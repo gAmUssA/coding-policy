@@ -22,7 +22,9 @@
 #           code. A failed board prints nothing on stdout and opens no pager.
 #   env   : COLUMNS (see columns), REX_TEAM_HOME and the other variables
 #           rex-team.sh reads, passed through.
-#   writes: nothing.
+#   writes: nothing. `less` runs with LESSSECURE=1, LESSHISTFILE=-, no input
+#           preprocessor and no lesskey file (page_in_less), so neither
+#           history, a log file nor a preprocessor writes on its behalf.
 # Runs under macOS /bin/bash 3.2.
 set -euo pipefail
 
@@ -91,9 +93,19 @@ main() {
   if [[ "$mode" == live ]]; then
     printf '%s\n' "$page"
   else
-    # Not a pipe: under pipefail, quitting less before it drains the page would exit 141.
-    less < <(printf '%s\n' "$page")
+    page_in_less "$page"
   fi
+}
+
+# Opens <text> in less with every feature that writes a file off: history, log files (`s`, `-o`),
+# input preprocessors, and lesskey files, whose `#env` section overrides the environment.
+page_in_less() { # <text>
+  (
+    unset LESSOPEN LESSCLOSE LESSSECURE_ALLOW LESSKEY_CONTENT
+    export LESSSECURE=1 LESSHISTFILE=- LESSKEYIN=/dev/null LESSKEY=/dev/null LESSKEYIN_SYSTEM=/dev/null LESSKEY_SYSTEM=/dev/null
+    # Not a pipe: under pipefail, quitting less before it drains the page would exit 141.
+    exec less < <(printf '%s\n' "$1")
+  )
 }
 
 # Entry-point guard (rules/file-hygiene.md Standalone Scripts).

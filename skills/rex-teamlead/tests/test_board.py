@@ -12,14 +12,19 @@ if _ROOT not in _sys.path:
     _sys.path.insert(0, _ROOT)
 
 import datetime as dt
+import fcntl
 import io
 import json
 import os
+import pty
 import re
+import select
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
+import termios
 import unicodedata
 import unittest
 from pathlib import Path
@@ -43,6 +48,46 @@ def documented_line(pattern, what):
 #: What `watch --exec --no-color --errexit` runs on every refresh in the live tab.
 WATCHED = documented_line(r'^\s*watch --exec --no-color --errexit (bash "\$VIEW" live "\$PROJECT")$', 'watched command `bash "$VIEW" live "$PROJECT"`')
 PAGER_LINE = documented_line(r'^(bash "\$VIEW" page "\$PROJECT" "\$\{COLUMNS:-80\}")$', 'pager line `bash "$VIEW" page ...`')
+#: Seconds one pty read may wait before the pager counts as hung; a guard, never an assertion.
+PTY_READ_GUARD_SEC = 30
+
+
+def drive_pager(argv, env, cwd, keys, ready):
+    """Run `argv` on a 24x80 pty, type `keys` once `ready` shows, and return `(exit code, everything shown)`."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+            os.chdir(cwd)
+            os.execvpe(argv[0], argv, env)
+        finally:
+            os._exit(127)
+    shown = b""
+
+    def pump(until):
+        nonlocal shown
+        while until is None or until not in shown:
+            if not select.select([fd], [], [], PTY_READ_GUARD_SEC)[0]:
+                return
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:  # EIO once the child has exited on Linux
+                return
+            if not chunk:
+                return
+            shown += chunk
+
+    try:
+        pump(ready)
+        if ready in shown:
+            os.write(fd, keys)
+        pump(None)
+    finally:
+        os.close(fd)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), shown.decode(errors="replace")
+
+
 CONTROL = ("\x1b", "\x07", "\x9b", "‮", " ", "\x00")
 
 
@@ -600,6 +645,31 @@ class Terminal(BoardCase):
             lines = done.stdout.splitlines()
             self.assertTrue(lines[0].startswith("BOARD proj"), columns)
             self.assertEqual(max(map(len, lines)), widest, columns)
+
+    def test_the_pager_writes_nothing_whatever_the_callers_pager_settings(self):
+        # A real less on a pty searches and quits. Case `history` points only LESSHISTFILE into the sandbox; case
+        # `hostile` adds a lesskey `#env`, which outranks the environment, and an input preprocessor. Neither may
+        # leave a file there.
+        if shutil.which("less") is None:
+            self.fail("less is not on PATH — install less to run the pager test")
+        self.put(record("t", self.main_repo, workers={"dev": worker([1], branch="b")}))
+        for case in ("history", "hostile"):
+            sandbox = self.tmp / ("pager-" + case)
+            sandbox.mkdir()
+            env = dict(self.view_env("80"), TERM="xterm", LESSHISTFILE=str(sandbox / "hist"))
+            env.pop("LESS", None)
+            if case == "hostile":
+                (sandbox / "lesskey").write_text("#env\nLESSHISTFILE={}\nLESSSECURE=0\n".format(sandbox / "keyhist"))
+                (sandbox / "pre.sh").write_text("#!/bin/sh\ntouch {}\ncat\n".format(sandbox / "preprocessed"))
+                (sandbox / "pre.sh").chmod(0o755)
+                env.update(LESSKEYIN=str(sandbox / "lesskey"), LESSOPEN="|-{} %s".format(sandbox / "pre.sh"),
+                           LESSSECURE_ALLOW="history,logfile,lessopen")
+            before = snapshot(sandbox)
+            code, shown = drive_pager(["bash", "-c", PAGER_LINE], env, sandbox, b"/DEVELOP\rq", b"BOARD proj")
+            self.assertIn("BOARD proj", shown, case)
+            self.assertEqual(code, 0, case)
+            self.assertEqual((case, sorted(os.path.basename(path) for path in set(snapshot(sandbox)) - set(before))), (case, []))
+            self.assertEqual(snapshot(sandbox), before, case)
 
     def test_a_failed_board_fails_both_documented_commands_with_nothing_shown(self):
         for line in (WATCHED, PAGER_LINE):

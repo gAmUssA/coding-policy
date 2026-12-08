@@ -44,6 +44,7 @@ bash "$VIEW" page "$PROJECT" "${COLUMNS:-80}"
 
 - Your shell expands `${COLUMNS:-80}` and passes it as the width: an interactive shell does not export `COLUMNS` to the commands it runs
 - A failed board opens no pager: its error stays on stderr and the command exits non-zero
+- The pager writes nothing: `less` runs in its secure mode with no history file, no input preprocessor and no lesskey file, so your own `less` key bindings do not apply there
 - A column combining several stages names each row's recorded stage (`stage:check`)
 - `--shell=none` starts `watch` without a login shell's environment: when `watch`, `jq` or `uv` is not on Rex's own `PATH`, drop `--shell=none` so the tab's login shell finds them
 - Open the tab in the operator's project session, not a `team-<task>` session; `board` itself never opens, labels or closes a tab
