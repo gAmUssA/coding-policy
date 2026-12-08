@@ -1,22 +1,21 @@
 //! The `rexlead-stop` binary: the lead's Stop gate ([`rexlead::hook::run`])
 //! on this process's stdin and environment. It exits 0 with a verdict, and
-//! [`rexlead::hook::NO_VERDICT_EXIT`] when it reached none, so that
-//! hooks/rex-team-stop.sh holds a marked lead once (`stop_hook_active` respected).
+//! [`rexlead::hook::NO_VERDICT_EXIT`] when it reached none (its stdin
+//! unreadable included), so that hooks/rex-team-stop.sh holds a marked lead
+//! once (`stop_hook_active` respected).
 
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut stdin = Vec::new();
-    let read = std::io::stdin().read_to_end(&mut stdin);
-    let evaluated = rexlead::hook::guarded(move || match read {
-        Ok(_) => rexlead::hook::run(&stdin, &rexlead::context::Env::from_process()),
-        // As the wrapper does: without the Stop JSON there is no stop_hook_active, and holding would wedge the handoff.
-        Err(_) => rexlead::hook::Verdict {
-            stdout: String::new(),
-            stderr: "rex-team-stop: the Stop input could not be read — the stop is allowed\n"
-                .to_string(),
-        },
+    if let Err(err) = std::io::stdin().read_to_end(&mut stdin) {
+        // No Stop JSON is no verdict: the wrapper still holds the input it piped here and holds a marked lead once.
+        eprintln!("rex-team-stop: the Stop input could not be read ({err})");
+        return ExitCode::from(rexlead::hook::NO_VERDICT_EXIT);
+    }
+    let evaluated = rexlead::hook::guarded(move || {
+        rexlead::hook::run(&stdin, &rexlead::context::Env::from_process())
     });
     let Some(verdict) = evaluated else {
         // No verdict: a non-zero exit makes the wrapper hold a marked lead once, where an empty stdout would allow.

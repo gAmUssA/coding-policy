@@ -6,9 +6,10 @@
 //!   stdin : the agent's Stop JSON; only `stop_hook_active` is read.
 //!   env   : `REX_SESSION`, `REX_TEAM_ROLE`, `REX_TEAM_HOME`, `HOME`.
 //!   stdout: on a block, one `{"decision": "block", "reason": …}` line; otherwise nothing.
-//!   exit  : 0 with a verdict; [`NO_VERDICT_EXIT`] from `rexlead-stop` when the
-//!           evaluation could not run or its verdict could not be written, which
-//!           hooks/rex-team-stop.sh answers with its hold-once fallback.
+//!   exit  : 0 with a verdict; [`NO_VERDICT_EXIT`] from `rexlead-stop` when its
+//!           stdin could not be read, the evaluation could not run, or its
+//!           verdict could not be written, which hooks/rex-team-stop.sh
+//!           answers with its hold-once fallback.
 //!   reads : task records (versions 7 to 12) and `leads/` markers only;
 //!           nothing is written, migrated or created.
 //!

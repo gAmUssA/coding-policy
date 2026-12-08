@@ -548,6 +548,33 @@ fn the_stop_binary_answers_on_stdout_and_exits_zero() {
     assert_eq!(decision(&out), "block");
 }
 
+/// A Stop input the binary cannot read is no verdict (exit 70), never an empty allow.
+#[test]
+fn the_stop_binary_answers_no_verdict_when_its_stdin_cannot_be_read() {
+    let g = Gate::new("unreadable-stdin");
+    g.mark(LEAD);
+    g.write(&bound(vec![dispatch(&g.undelivered(), EARLY)]));
+    // A directory opens for reading but every read fails with EISDIR.
+    let stdin = fs::File::open(g.home()).expect("open the home directory");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rexlead-stop"))
+        .env_clear()
+        .env("REX_TEAM_HOME", g.home())
+        .env("REX_SESSION", LEAD)
+        .stdin(stdin)
+        .output()
+        .expect("run rexlead-stop");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        (output.status.code(), output.stdout.as_slice()),
+        (Some(70), b"".as_slice()),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("the Stop input could not be read"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_task_directory_that_cannot_be_listed_holds_a_marked_lead_and_a_missing_one_is_empty() {
     let g = Gate::new("unlistable");
