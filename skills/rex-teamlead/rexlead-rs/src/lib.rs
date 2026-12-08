@@ -1,15 +1,14 @@
-//! rexlead: the Rex team lead's `team` command (docs/adr/0047-rexlead-in-rust.md).
-//!
-//! Python `rexlead/team.py` is the live implementation and the behavior
-//! specification. This crate parses its whole command line, answers usage
-//! errors as it does, and runs the commands ported so far
-//! ([`commands::find`]); every other command answers `not_ported`.
+//! rexlead: the Rex team lead's `team` command (docs/adr/0047-rexlead-in-rust.md,
+//! docs/adr/0049-rexlead-cutover-to-rust.md), run through
+//! skills/rex-teamlead/rex-team.sh. It replaced the Python `rexlead` package
+//! with the same commands, JSON, exit codes and task records; comments that
+//! cite `team.py` name the Python code each piece was ported from.
 //!
 //! Contract of [`run`], the CLI behind the `rexlead` binary:
 //!   stdout: one JSON object per successful command; help text for `-h/--help`.
 //!   stderr: warnings, one per line; on failure, then one
 //!           `{"error": {"code": …, "message": …}}` line.
-//!   exit  : 0 success or help; 1 failure (`not_ported` included); 2 `usage_error`.
+//!   exit  : 0 success or help; 1 failure; 2 `usage_error`.
 //!
 //! Module map: [`json`], [`pytext`] and [`isotime`] reproduce the Python
 //! semantics the records depend on; [`schema`] validates a record,
@@ -105,13 +104,8 @@ fn run_in(argv: &[OsString], env: &Env, make: impl FnOnce(OsString) -> Ctx) -> O
     let ctx = make(invocation.rex.clone());
     let result = match commands::find(invocation.command.name) {
         Some(handler) => handler(&ctx, &invocation),
-        None => Err(Failure::team(
-            "not_ported",
-            format!(
-                "`team {}` is not ported to the Rust rexlead yet — run it through skills/rex-teamlead/rex-team.sh, which runs the Python implementation",
-                invocation.command.name
-            ),
-        )),
+        // Every command the parser accepts has a handler (tests/cli.rs); a gap is a bug.
+        None => Err(Failure::internal("KeyError")),
     };
     let warnings = ctx.warnings();
     match result {

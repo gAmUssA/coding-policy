@@ -1130,7 +1130,7 @@ fn test_no_command_and_a_zero_timeout_are_usage_errors() {
 
 /// test_team.py EntryPointTest.test_check_through_python_m_rexlead_exits_0_with_its_verdict
 #[test]
-fn test_check_through_python_m_rexlead_exits_0_with_its_verdict() {
+fn test_check_through_the_built_binary_exits_0_with_its_verdict() {
     let c = Checked::new("binary-verdict");
     for (command, verdict) in [
         ("true", "pass"),

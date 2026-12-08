@@ -1,12 +1,12 @@
 //! The dispatch table: each `team` subcommand's handler, by name.
 //!
-//! Ownership, one file per slice so parallel ports do not collide:
+//! Handlers by area, one file each:
 //! - [`records`]: `attention`, `ledger`, `retros`, `resume`, and `board` (in `crate::board`).
 //! - [`session`]: `up`, `spawn`, `assign`, `wait`, `down`, `suggest`, `standup`, `status`.
 //! - [`gate`]: `candidate`, `check`, `verdict`, `package`, `authority`, `diagnose`, `resolve`, `stow`, `retro`.
 //!
-//! A slice adds an [`Entry`] to its own `COMMANDS`; a name in no table
-//! answers `not_ported`.
+//! A slice adds an [`Entry`] to its own `COMMANDS`; every command the
+//! parser accepts has an entry.
 
 use crate::cli::Invocation;
 use crate::context::Ctx;

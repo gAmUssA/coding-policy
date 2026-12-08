@@ -161,19 +161,20 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
 ];
 
 #[test]
-fn every_unported_command_parses_and_answers_not_ported() {
-    let scratch = Scratch::new("parses");
-    for (name, options, _) in COMMANDS
+fn every_command_the_parser_accepts_has_a_handler() {
+    let missing: Vec<&str> = rexlead::cli::COMMANDS
         .iter()
-        .filter(|(name, _, _)| rexlead::commands::find(name).is_none())
-    {
-        let mut argv = vec!["--rex", "/bin/rex", *name];
-        argv.extend_from_slice(options);
-        let message = format!(
-            "`team {name}` is not ported to the Rust rexlead yet — run it through skills/rex-teamlead/rex-team.sh, which runs the Python implementation"
+        .map(|c| c.name)
+        .filter(|name| rexlead::commands::find(name).is_none())
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+    let named: Vec<&str> = COMMANDS.iter().map(|(name, _, _)| *name).collect();
+    for command in rexlead::cli::COMMANDS {
+        assert!(
+            named.contains(&command.name),
+            "{} has a sample",
+            command.name
         );
-        let expected = envelope("not_ported", &message.replace('—', "\\u2014"));
-        assert_outcome(&rexlead(&scratch.0, &argv), 1, "", &expected, &argv);
     }
 }
 
