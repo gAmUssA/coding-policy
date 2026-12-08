@@ -8,7 +8,7 @@
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
-# Selection: cases 1-5 and 13-17 run on every host; a fake `uname` first on PATH
+# Selection: cases 1-5 and 13-18 run on every host; a fake `uname` first on PATH
 # reports the platform each needs. Cases 6-12 build with the real cargo and
 # run only where `uname -s` is Darwin and `uname -m` is arm64, the one
 # platform the script builds on; elsewhere the harness names them skipped.
@@ -46,7 +46,10 @@
 #                          keeps the publish failure's exit and envelope,
 #                          adds one cleanup_failed line, and the staging
 #                          directory is still removed.
-# Cases 13-17 run everywhere, with a fake cargo whose build writes a script
+#  18. Log leftover     -> a build log a successful build cannot remove keeps
+#                          exit 0 and the built answer and adds one
+#                          cleanup_failed line naming the log.
+# Cases 13-18 run everywhere, with a fake cargo whose build writes a script
 # where the binary goes.
 #
 # Run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
@@ -213,7 +216,7 @@ hardening_cases() {
 
   home="$TMP/h14a"; cache="$home/Library/Caches/coding-policy/rexlead"
   { mkdir -p "$cache" && chmod 777 "$cache"; } || die "could not make $cache world-writable"
-  : > "$fake/cargo.log"
+  : > "$fake/cargo.log" || die "could not reset $fake/cargo.log"
   build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
   local bad=0
   { [[ $RC -eq 1 && -z "$OUT" && ! -s "$fake/cargo.log" ]] && one_envelope && setup_error_names "$cache"; } || bad=1
@@ -278,6 +281,23 @@ FAKERM
   if [[ $RC -eq 1 && -z "$OUT" && -n "$staged" && -z "$(find "$cache" -maxdepth 1 -name '.stage.*' -print 2>/dev/null)" ]] \
     && printf '%s' "$ERR" | jq -se --arg s "$staged" 'length == 2 and .[0].error.code == "setup_error" and (.[0].error.message | contains("cannot publish")) and .[1].warning.code == "cleanup_failed" and (.[1].warning.message | contains($s))' >/dev/null 2>&1; then
     pass; else fail "staged leftover: expected exit 1, the publish envelope, one cleanup_failed line and no staging directory, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # A fake rm first on PATH refuses the build log and removes anything else.
+  local logrm="$TMP/hlogrm" kept
+  mkdir -p "$logrm" || die "could not create $logrm"
+  cat > "$logrm/rm" <<'FAKERM' || die "could not write the log-refusing rm"
+#!/bin/sh
+for a in "$@"; do case "$a" in */build-log.*) exit 9 ;; esac; done
+exec /bin/rm "$@"
+FAKERM
+  chmod +x "$logrm/rm" || die "could not chmod the log-refusing rm"
+  home="$TMP/h18"; cache="$home/Library/Caches/coding-policy/rexlead"
+  build "$plugin" "$home" PATH="$logrm:$bin:$fake:/usr/bin:/bin"
+  kept="$(find "$cache" -maxdepth 1 -name 'build-log.*' -print 2>/dev/null)"
+  if [[ $RC -eq 0 && -n "$kept" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] \
+    && printf '%s' "$OUT" | jq -e '.built == true' >/dev/null 2>&1 \
+    && printf '%s' "$ERR" | jq -e --arg l "$kept" '.warning.code == "cleanup_failed" and (.warning.message | contains($l))' >/dev/null 2>&1; then
+    pass; else fail "log leftover: expected exit 0, the built answer and one cleanup_failed line naming the log, got rc=$RC out=$OUT err=$ERR"; fi
 }
 
 macos_cases() {
@@ -289,7 +309,7 @@ macos_cases() {
   fi
   local plugin="$TMP/mplugin" home="$TMP/m6" cache binary before
   mk_plugin "$plugin"
-  before="$(tree_state "$plugin")"
+  before="$(tree_state "$plugin")" || die "could not record the state of $plugin"
   chmod -R a-w "$plugin" || die "could not make $plugin read-only"
 
   build "$plugin" "$home" PATH="$PATH"

@@ -9,11 +9,12 @@
 #           is false when a cached binary for this source answered.
 #   stderr: one {"error":{"code","message"}} line on failure, and nothing
 #           else: tool diagnostics are dropped for the message's own advice.
-#           A staging path the exit cleanup cannot remove adds one
+#           A staging path the exit cleanup cannot remove, or a build log a
+#           successful build cannot remove, adds one
 #           {"warning":{"code":"cleanup_failed","message"}} line naming it,
 #           on success or failure; it never changes the exit status.
 #           cargo's output goes to the build log the message names, kept
-#           only on failure, with URL userinfo, `Bearer` values and the
+#           on failure and removed on success, with URL userinfo, `Bearer` values and the
 #           values of token, password, secret and authorization fields
 #           replaced by `***` before it is written.
 #   exit  : 0 the binary is ready; 1 setup_error; 2 usage_error.
@@ -277,7 +278,10 @@ main() {
     return 1
   fi
   STAGED=""
-  rm -f "$log"
+  # Under `set -e` a failing bare rm here would skip the success answer.
+  if ! rm -f "$log" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not remove the build log ${log} — remove it by hand (\`rm -f ${log}\`)"
+  fi
   printf '{"binary":"%s","built":true}\n' "$(json_escape "$entry/rexlead")"
 }
 
