@@ -2,7 +2,8 @@
 
 Owner: `skills/rex-teamlead/rexlead/team.py` (the `team` command). It is the
 only writer. It is the only reader that migrates; `skills/rex-teamlead/rexlead/supervision_hook.py`
-(the Stop gate, `hooks/rex-team-stop.sh`) is a non-owner reader, described below. One record per task at
+(the Stop gate, `hooks/rex-team-stop.sh`) and `skills/rex-teamlead/rexlead/board.py` (the `board` command)
+are non-owner readers, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`)
 and `os.replace`. Every command that writes the record does so under the advisory
@@ -12,10 +13,11 @@ writers in separate processes lose no entry: `up`, `assign`, `diagnose`, `down`,
 the notes `authority`, `package`, `verdict` and `wait` leave in the ledger and
 attention list re-read the record and save it inside a short locked section, so
 their slow work (the runs, the agent starting, the network) never holds it.
+`board` reads every record and never locks, migrates or writes one (Board, below).
 `status`, `standup`, `ledger`, `attention`, `resume` and `retros` only read, except that
 `standup --ask` holds the lock around each worker's live check and paste, and saves an
 obligation in a short locked section as `wait` does, and except that
-any command which reads an older record migrates it under the same lock, on a fresh
+any of these commands that reads an older record migrates it under the same lock, on a fresh
 read, and skips the save when another writer already migrated it. Report files
 live in `$REX_TEAM_HOME/<task>/reports/`. `check` keeps no command output.
 
@@ -307,3 +309,66 @@ earlier rung. The same rung repeats once, with a `progress:` line, and then is
 spent. `stop` is terminal: `assign --fix` answers `fix_stopped` and no later
 diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 `BOUND_CEILING`; a value outside it is refused, never clamped.
+
+## Board
+
+`board` (`skills/rex-teamlead/rexlead/board.py`) is a non-owner reader. It reads every
+regular `$REX_TEAM_HOME/*.json`, never through a symlink, never one larger than
+`RECORD_MAX_BYTES`, and never a report, lock or memory file. It takes no lock, migrates
+nothing, creates nothing, and keeps no cache: a missing home is an empty board. It reads
+only the current `schema_version`, validated by the owner's validator, and derives stages from
+that shape alone. A record of any older version has no usable prior state for the board: it
+becomes `unknown` with `error` `state_older`, whose message names `team status --task <task>`,
+which lets the owner migrate it. A newer record is `state_newer`. A malformed, unreadable or
+vanished record, or a `schema_version` below 1, is `unknown` with its own `error`. No bad
+record fails the board. A home that cannot be listed exits 1 `board_unreadable`.
+
+A record's project is the main checkout of its `repo`: the first entry of
+`git -C <repo> worktree list --porcelain -z`, resolved, so linked worktrees group under their
+main checkout and separate clones stay apart. Git runs without the repository-selecting
+variables (`GIT_REPOSITORY_VARIABLES` in `rexlead/board.py`), so the caller's environment never
+groups a record under another repository. A bad record whose JSON still names a `repo`
+groups by it. A `repo` git cannot list (gone, bare, not a repository, `GIT_TIMEOUT_SEC`
+exceeded) goes to the unresolved project, `repo: null`, named `Unknown project`, sorted last.
+Columns come from the main checkout's `.rex-team/board.json`
+(`skills/rex-teamlead/references/board-settings.md`).
+
+Output, `schema_version` 1; every field is required, and null means unknown:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema_version` | integer | `1` |
+| `generated_at` | string | UTC ISO-8601 time of the snapshot |
+| `projects[]` | array | Sorted by `repo`, the unresolved project last |
+| `projects[].repo`, `.name` | string or null, string | Canonical main checkout and its base name |
+| `projects[].settings` | object | `path` (null when unresolved), `status` (`default`, `loaded`, `invalid` or `unavailable`), `schema_version` (null unless a file named one), `error` (`{code, message}` or null) |
+| `projects[].columns[]` | array | `{id, label, includes}` in configured order, then the system column `{id: "unknown", label: "Unknown", includes: ["unknown"]}` |
+| `projects[].tasks[]` | array | One row per record, sorted by `task`, below |
+| `markdown` | string | Plain fixed-width text of the same rows, no line wider than `--width` cells; presentation only, never parsed |
+
+Task row: `task` (the file name's stem), `record_schema_version`, `session`, `stage`
+(`develop`, `check`, `review`, `test`, `gate`, `needs-human` or `unknown`), `column`, `stage_at`
+(the evidence's time), `reason` (a generated sentence), `open_attention`, `check` (the writer's
+recorded verdict), `check_candidate`, `review` and `test` (the latest ledger verdict, by ledger
+position, from a `review`/`review-<n>` or `test`/`test-<n>` role on `check_candidate`), and `error`
+(`{code, message}` for a record the board cannot use, else null). A row with an `error` carries
+no `session`, counts or verdicts. A record with a duplicate JSON key is unusable, although
+the owner's own reader keeps the last value.
+
+Stage, from the record alone, never from Rex, a report or a guess, first match wins:
+
+1. Unusable record: `unknown`.
+2. Any open obligation: `needs-human`, at the latest open `opened_at`.
+3. No workers (a closed round keeps only ledger, attention and retros): `unknown`.
+4. Exactly one writer whose `check` is `pass`, whose candidate has the latest review verdict
+   `approve` and the latest test verdict `pass`, and whose latest assignment is not newer than
+   any of the three: `gate`, at the newest of the three facts. A ledger `at` is the first time of
+   a run of identical entries, so a repeated verdict after a newer assignment keeps the earlier
+   time and shows an earlier stage, never a false `gate`.
+5. Otherwise the newest observation: a writer's latest assignment is `develop`, its `check` at or
+   after that assignment is `check`, a `review`/`review-<n>` assignment is `review`, a
+   `test`/`test-<n>` assignment is `test`, and any other role's assignment is `unknown` (an
+   adviser's mode is not recorded). Different stages at the same newest time, or no assignment
+   at all, are `unknown`.
+
+A stage is the last recorded activity, never proof that an agent is working now.

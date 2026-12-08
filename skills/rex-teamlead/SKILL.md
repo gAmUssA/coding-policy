@@ -47,6 +47,7 @@ skills/rex-teamlead/state-schema.md
 | `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `seated`, `note` (seated only), `candidates[]` (`agent`, `seats`, least used first), `excluded[]` (`agent`, `reason`) | None; for an unseated role, ranks the installed agent kinds the role admits by the seats currently held in this round, rotating equal ones with the task and role; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, exit 2 for an unknown `--avoid`. For a seated role it never fails with `no_agent`: `pick` is the held kind with `seated: true`, whatever `--avoid` or installation says, the held kind is left out of `excluded` and added last to `candidates` when ineligible, and `note` gives its reason and the `down` that changes it |
 | `status` | `--task` | `workers.<role>`: `agent`, `state`, `delivered`, `check`; a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None |
 | `down` | `--task`, optional `--role` | `closed`, `worktrees_removed`, `worktrees_kept`, `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
+| `board` | optional `--project`, `--width` (bounds and default: `MIN_WIDTH`, `MAX_WIDTH`, `DEFAULT_WIDTH` in `skills/rex-teamlead/rexlead/board.py`); no `--task` | `schema_version`, `generated_at`, `projects[]` (`repo`, `name`, `settings`, `columns`, `tasks[]` with `stage`, `column`, `stage_at`, `reason`, `open_attention`, `check`, `review`, `test`, `error`), `markdown` (plain text no wider than `--width`) | None: reads every record without locking or migrating, and each project's `.rex-team/board.json`; exit 1 `board_unreadable` or `project_unresolved` |
 
 Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are.
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
@@ -56,6 +57,9 @@ Every tab label is cosmetic: `tab_label_error` reports a label Rex refused.
 
 The operator asking where everyone stands mid-round: run `standup`, which prints a
 table from the record and Rex's live status, and relay the table without commentary.
+The operator asking for a board of every task by project: invoke `Skill(skill: "rex-board")`;
+this skill never shows the board.
+
 The operator asking each worker to speak for itself: run `standup --ask`, which sends the
 four-line question (DONE, PLAN, BLOCKED, REPORT) to every ready worker and relay the
 answers without commentary. A busy worker is answered from the record and never interrupted.

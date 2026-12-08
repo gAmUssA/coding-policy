@@ -2,7 +2,7 @@
 
 Contract:
   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,
-          `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `standup`, `retro`, `retros`, `suggest`, `status`, `down` (see `--help`).
+          `package`, `authority`, `diagnose`, `ledger`, `attention`, `resolve`, `stow`, `resume`, `standup`, `retro`, `retros`, `suggest`, `status`, `down`, `board` (see `--help`).
   stdout: one JSON object per command.
   stderr: `{"error":{"code","message"}}` on failure.
   exit  : 0 success; 1 failure; 2 usage error. `check` exits 0 once its runs
@@ -10,6 +10,8 @@ Contract:
   state : `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team`), schema in
           skills/rex-teamlead/state-schema.md. Reports live beside it,
           under `$REX_TEAM_HOME/<task>/`. `check` keeps no command output.
+          `board` (rexlead/board.py) reads every record without migrating or
+          writing, and takes no `--task`.
 
 Workers are interactive agent TUIs in their own Rex tab. A worker's state is
 its own OSC 7501 program status, read from Rex events; delivery is that
@@ -39,6 +41,7 @@ import time
 from pathlib import Path
 from typing import NoReturn
 
+from . import board as boardmod
 from .rex import FINISHED, READY, Rex, RexError, Timeout
 
 SCHEMA_VERSION = 12
@@ -2088,7 +2091,20 @@ def parser():
     dn = sub.add_parser("down")
     dn.add_argument("--task", required=True)
     dn.add_argument("--role")
+    bd = sub.add_parser("board")
+    bd.add_argument("--project", help="a path inside the project's checkout; default every project")
+    bd.add_argument("--width", type=int, default=boardmod.DEFAULT_WIDTH, help="terminal cells the markdown may use")
     return p
+
+
+def board(home, project, width, now):
+    """`board` needs no task, no Rex and no lock: it reads the records and writes only its JSON."""
+    if not boardmod.MIN_WIDTH <= width <= boardmod.MAX_WIDTH:
+        raise UsageError("--width must be {} to {} cells — pass the pane's width, at least {}".format(boardmod.MIN_WIDTH, boardmod.MAX_WIDTH, boardmod.MIN_WIDTH))
+    try:
+        return boardmod.board(home, invalid, SCHEMA_VERSION, now, project, width)
+    except boardmod.BoardError as exc:
+        raise TeamError(exc.code, exc.message) from None
 
 
 def envelope(stream, code, message):
@@ -2105,7 +2121,8 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
         envelope(stderr, "usage_error", str(exc))
         return 2
     try:
-        check_name(args.task, "task")
+        if args.command != "board":
+            check_name(args.task, "task")
     except UsageError as exc:
         envelope(stderr, "usage_error", str(exc))
         return 2
@@ -2121,7 +2138,9 @@ def main(argv=None, rex=None, stdout=None, stderr=None, env=None, now=utcnow, no
     team = Team(rex or Rex(binary=args.rex), Store(home), str(Path(env.get("HOME") or Path.home()) / ".worktrees"), now=now,
                 gh_bin=env.get("REX_TEAM_GH_BIN") or "gh", lead_session=env.get("REX_SESSION"), warn=warn, which=which, **({"nonce": nonce} if nonce else {}))
     try:
-        if args.command == "up":
+        if args.command == "board":
+            result = board(home, args.project, args.width, now())
+        elif args.command == "up":
             result = team.up(args.task, args.repo)
         elif args.command == "spawn":
             result = team.spawn(args.task, args.role, args.agent, args.model, args.effort, args.ref, args.read_only, args.timeout, args.safe)
