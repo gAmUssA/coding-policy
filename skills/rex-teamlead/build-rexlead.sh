@@ -10,7 +10,9 @@
 #   stderr: one {"error":{"code","message"}} line on failure, and nothing
 #           else: tool diagnostics are dropped for the message's own advice.
 #           A failed cargo step's message names the step, cargo's exit
-#           status and the command to run by hand to see cargo's output.
+#           status and the command to run by hand to see cargo's output,
+#           under the same cleared environment; it names variables such as
+#           "$HOME" unexpanded, so it prints no variable's value.
 #           A staging path the exit cleanup cannot remove adds one
 #           {"warning":{"code":"cleanup_failed","message"}} line naming it,
 #           on success or failure; it never changes the exit status.
@@ -242,12 +244,18 @@ main() {
   fi
 
   # The staging snapshot is gone after exit, so the by-hand command reads
-  # the plugin's manifest and writes its target outside the plugin.
-  local q_cache q_cargo q_manifest by_hand rc=0
+  # the plugin's manifest and writes its target outside the plugin. It clears
+  # the environment as run_cargo does, naming variables unexpanded so no value
+  # (a proxy's credentials) is printed.
+  local q_cache q_cargo q_manifest by_hand name rc=0
   printf -v q_cache '%q' "$cache"
   printf -v q_cargo '%q' "$cargo"
   printf -v q_manifest '%q' "$src/Cargo.toml"
-  by_hand="cd ${q_cache} && CARGO_HOME=${q_cache}/cargo-home ${q_cargo}"
+  by_hand="cd ${q_cache} && env -i HOME=\"\$HOME\" PATH=\"\$PATH\" CARGO_HOME=${q_cache}/cargo-home"
+  for name in $CARGO_PASSTHROUGH; do
+    if [[ -n "${!name+set}" ]]; then by_hand+=" ${name}=\"\$${name}\""; fi
+  done
+  by_hand+=" ${q_cargo}"
   run_cargo "$cargo" "$cache" "$STAGE" --version || rc=$?
   if (( rc != 0 )); then
     fail setup_error "build-rexlead: the toolchain check failed: \`cargo --version\` exited ${rc} — set up a working Rust toolchain (\`rustup default stable\` for rustup), then rerun; to see cargo's output, run \`${by_hand} --version\`"

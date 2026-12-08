@@ -37,7 +37,8 @@
 #                          step in turn and then succeeding, leaves the marker
 #                          in no file under HOME and in neither stream; each
 #                          failure names its step and a by-hand command that
-#                          shows cargo's output.
+#                          shows cargo's output under the same cleared
+#                          environment.
 #  14. Unsafe cache     -> a group- or world-writable cache, a symlinked
 #                          cache, a symlinked entry and a non-file binary are
 #                          refused; nothing is written outside the cache.
@@ -167,7 +168,8 @@ portable_cases() {
 readonly LEAK_MARK=LEAKED-CARGO-OUTPUT
 
 # A fake cargo in <bindir>: every call prints LEAK_MARK, inside a URL's
-# userinfo and as an `Authorization: Basic` credential, on stdout and stderr.
+# userinfo and as an `Authorization: Basic` credential, on stdout and stderr,
+# and names which of HOME, LANG, PATH, CARGO_HOME and RUSTFLAGS it sees.
 # With <mode> fail-<step> (version, fetch or build) that step exits 7. build
 # writes an executable script where the release binary goes; with <mode>
 # pin-stage the build also leaves a read-only directory rm -rf cannot empty,
@@ -181,6 +183,7 @@ echo "\$*" >> "$1/cargo.log"
 step="\${1#--}"
 echo "\$step https://probe-user:$LEAK_MARK-userinfo@registry.invalid/index"
 echo "Authorization: Basic $LEAK_MARK-basic" >&2
+echo "env:\${HOME+ HOME}\${LANG+ LANG}\${PATH+ PATH}\${CARGO_HOME+ CARGO_HOME}\${RUSTFLAGS+ RUSTFLAGS}" >&2
 if [ "$2" = "fail-\$step" ]; then exit 7; fi
 case "\$1" in
   build)
@@ -212,27 +215,40 @@ hardening_cases() {
   mk_fake_cargo "$fake" build
 
   # Each failing step's literal message and by-hand command.
-  local step bad=0 rc cmd manifest="$plugin/rexlead-rs/Cargo.toml" expect shown
+  local step bad=0 rc cmd env_part manifest="$plugin/rexlead-rs/Cargo.toml" expect shown
   for step in version fetch build; do
     mk_fake_cargo "$leak-$step" "fail-$step"
     home="$TMP/h13-$step"; cache="$home/Library/Caches/coding-policy/rexlead"
-    build "$plugin" "$home" PATH="$bin:$leak-$step:/usr/bin:/bin"
+    # A cleared environment fixes which passthrough variables are set: LANG only.
+    OUT="$(env -i HOME="$home" PATH="$bin:$leak-$step:/usr/bin:/bin" LANG=C bash "$plugin/build-rexlead.sh" 2>"$TMP/err")"; RC=$?
+    ERR="$(cat "$TMP/err")"
+    env_part="env -i HOME=\"\$HOME\" PATH=\"\$PATH\" CARGO_HOME=$cache/cargo-home LANG=\"\$LANG\""
     case "$step" in
       version) expect="the toolchain check failed: \`cargo --version\` exited 7"
-        cmd="cd $cache && CARGO_HOME=$cache/cargo-home $leak-$step/cargo --version" ;;
+        cmd="cd $cache && $env_part $leak-$step/cargo --version" ;;
       fetch) expect="the fetch step failed: \`cargo fetch\` exited 7"
-        cmd="cd $cache && CARGO_HOME=$cache/cargo-home $leak-$step/cargo fetch --locked --manifest-path $manifest" ;;
+        cmd="cd $cache && $env_part $leak-$step/cargo fetch --locked --manifest-path $manifest" ;;
       build) expect="the build step failed: \`cargo build\` exited 7"
-        cmd="cd $cache && CARGO_HOME=$cache/cargo-home $leak-$step/cargo build --release --locked --offline --target aarch64-apple-darwin --manifest-path $manifest --target-dir \"\$(mktemp -d)\"" ;;
+        cmd="cd $cache && $env_part $leak-$step/cargo build --release --locked --offline --target aarch64-apple-darwin --manifest-path $manifest --target-dir \"\$(mktemp -d)\"" ;;
     esac
     grep -rqF -- "$LEAK_MARK" "$home"; rc=$?
     if ! { [[ $RC -eq 1 && -z "$OUT" && $rc -eq 1 && "$ERR" != *"$LEAK_MARK"* ]] && one_envelope \
       && setup_error_names "$expect" && setup_error_names "to see cargo's output, run \`$cmd\`"; }; then
       bad=1; echo "  step $step: rc=$RC grep-rc=$rc out=$OUT err=$ERR" >&2
     fi
-    shown="$(TMPDIR="$TMP" bash -c "$cmd" 2>&1)"
-    [[ "$shown" == *"$LEAK_MARK-basic"* ]] || { bad=1; echo "  step $step: the by-hand command showed: $shown" >&2; }
+    shown="$(TMPDIR="$TMP" RUSTFLAGS=--not-for-cargo bash -c "$cmd" 2>&1)"
+    { [[ "$shown" == *"$LEAK_MARK-basic"* ]] && printf '%s\n' "$shown" | grep -qxF "env: HOME LANG PATH CARGO_HOME"; } \
+      || { bad=1; echo "  step $step: the by-hand command showed: $shown" >&2; }
   done
+  # A proxy credential in a passthrough variable is named, never printed.
+  home="$TMP/h13-proxy"
+  OUT="$(env -i HOME="$home" PATH="$bin:$leak-fetch:/usr/bin:/bin" https_proxy="http://u:$LEAK_MARK-proxy@proxy.invalid:8080" \
+    bash "$plugin/build-rexlead.sh" 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  # shellcheck disable=SC2016 # the envelope names the variable unexpanded, by design
+  if ! { [[ $RC -eq 1 && "$ERR" != *"$LEAK_MARK"* ]] && one_envelope && setup_error_names 'https_proxy="$https_proxy"'; }; then
+    bad=1; echo "  proxy: rc=$RC err=$ERR" >&2
+  fi
   home="$TMP/h13-ok"
   build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
   grep -rqF -- "$LEAK_MARK" "$home"; rc=$?
