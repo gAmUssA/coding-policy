@@ -106,5 +106,19 @@ class DiagnosticsScope(unittest.TestCase):
         self.assertEqual(missing, [], "pyrightconfig.json includes a path that does not exist")
 
 
+class GeneratedLockFileTest(unittest.TestCase):
+    """rules/file-hygiene.md: a committed generated lock file is marked in .gitattributes."""
+
+    def test_every_cargo_lock_is_marked_generated(self) -> None:
+        listing = subprocess.run(["git", "ls-files", "--", "*Cargo.lock"], cwd=ROOT, capture_output=True, text=True, check=True)
+        locks = listing.stdout.split()
+        self.assertNotEqual(locks, [], "no Cargo.lock is tracked; this guard would check nothing")
+        for lock in locks:
+            attrs = subprocess.run(["git", "check-attr", "linguist-generated", "merge", "--", lock],
+                                   cwd=ROOT, capture_output=True, text=True, check=True).stdout
+            self.assertEqual(attrs, "{0}: linguist-generated: true\n{0}: merge: ours\n".format(lock),
+                             "add `{} linguist-generated=true merge=ours` to .gitattributes".format(lock))
+
+
 if __name__ == "__main__":
     sys.exit(0 if unittest.main(exit=False).result.wasSuccessful() else 1)

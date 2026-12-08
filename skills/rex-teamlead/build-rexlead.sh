@@ -7,19 +7,33 @@
 #   argv  : none.
 #   stdout: {"binary":"<absolute path>","built":<bool>} on success; built
 #           is false when a cached binary for this source answered.
-#   stderr: {"error":{"code","message"}} on failure, and nothing else:
-#           cargo's own output goes to the build log the message names,
-#           never to the terminal, as it may echo URLs with credentials.
+#   stderr: one {"error":{"code","message"}} line on failure, and nothing
+#           else: tool diagnostics are dropped for the message's own advice.
+#           A staging path the exit cleanup cannot remove, or a build log a
+#           successful build cannot remove, adds one
+#           {"warning":{"code":"cleanup_failed","message"}} line naming it,
+#           on success or failure; it never changes the exit status.
+#           cargo's output goes to the build log the message names, kept
+#           on failure and removed on success, with URL userinfo, `Bearer` values and the
+#           values of token, password, secret and authorization fields
+#           replaced by `***` before it is written.
 #   exit  : 0 the binary is ready; 1 setup_error; 2 usage_error.
 #   cache : ~/Library/Caches/coding-policy/rexlead (mode 0700). A binary
 #           lives at <arch>-<key>/rexlead, keyed by the SHA-256 of
 #           Cargo.toml, Cargo.lock, src/ and BUILD_RECIPE. The renamed
 #           binary is the only ready marker; there is no metadata file.
+#           Every cache directory and the binary must belong to this user,
+#           be no symlink and be writable by nobody else; anything else is
+#           refused, never repaired or used.
 #   writes: only under the cache. The plugin directory may be read-only.
 #   env   : HOME locates the cache; PATH locates cargo. cargo runs from the
 #           cache with `env -i` and the variables CARGO_PASSTHROUGH names,
-#           so a consumer's .cargo/config.toml, rust-toolchain.toml,
-#           RUSTFLAGS or wrapper never reaches the build.
+#           so the calling project's .cargo/config.toml and
+#           rust-toolchain.toml, RUSTFLAGS and wrappers never reach the
+#           build. Config on the cache's own ancestor path still does: cargo
+#           and rustup search every parent of the cache, so
+#           ~/.cargo/config.toml, a ~/rust-toolchain.toml and rustup's
+#           default and directory overrides apply.
 # A warm cache needs no cargo and no network. A cold build needs cargo
 # 1.100+ and, when the lock names crates the cache lacks, the network.
 # Concurrent first runs each build in their own staging directory and
@@ -58,19 +72,68 @@ fail() { # <code> <message>
   printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$(json_escape "$2")" >&2
 }
 
+warn() { # <code> <message>
+  printf '{"warning":{"code":"%s","message":"%s"}}\n' "$1" "$(json_escape "$2")" >&2
+}
+
+# A directory this user alone controls: not a symlink, owned by the user,
+# writable by neither group nor others.
+private_dir() { # <path>
+  [[ -d "$1" && ! -L "$1" && -O "$1" ]] && not_shared "$1"
+}
+
+# A cached binary: a regular executable file this user alone controls.
+private_binary() { # <path>
+  [[ -f "$1" && ! -L "$1" && -O "$1" && -x "$1" ]] && not_shared "$1"
+}
+
+# True when <path> is writable by neither group nor others.
+not_shared() { # <path>
+  local loose
+  if ! loose="$(find "$1" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print 2>/dev/null)"; then
+    return 1
+  fi
+  [[ -z "$loose" ]]
+}
+
+# The nearest existing ancestor of <path>, for an unwritable-cache hint.
+existing_ancestor() { # <path>
+  local dir="$1"
+  while [[ ! -e "$dir" && "$dir" == */* ]]; do dir="${dir%/*}"; done
+  printf '%s' "${dir:-/}"
+}
+
+# stdin to stdout with credential values replaced by `***` (see header).
+redact() {
+  sed -E \
+    -e 's#(://)[^/@[:space:]]+@#\1***@#g' \
+    -e 's#([Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+)[^[:space:]]+#\1***#g' \
+    -e 's#(([Tt][Oo][Kk][Ee][Nn]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])[[:space:]]*[:=][[:space:]]*)[^[:space:]]+#\1***#g'
+}
+
+# Refuses a cache path that is not private to this user.
+unsafe() { # <path>
+  fail setup_error "build-rexlead: ${1} is not private to $(id -un 2>/dev/null) (a symlink, another owner, not the expected file type, or writable by group or others), so nothing there can be trusted — remove it (\`rm -rf ${1}\`), then rerun"
+}
+
 # Staging paths this run removes on exit.
 STAGE=""
 STAGED=""
+# Under `set -e` a failing rm here would end the trap with rm's status.
 cleanup() {
-  if [[ -n "$STAGED" ]]; then rm -f "$STAGED"; fi
-  if [[ -n "$STAGE" ]]; then rm -rf "$STAGE"; fi
+  if [[ -n "$STAGED" ]] && ! rm -f "$STAGED" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not remove the staged binary ${STAGED} — remove it by hand (\`rm -f ${STAGED}\`)"
+  fi
+  if [[ -n "$STAGE" ]] && ! rm -rf "$STAGE" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not remove the staging directory ${STAGE} — remove it by hand (\`chmod -R u+w ${STAGE} && rm -rf ${STAGE}\`)"
+  fi
   return 0
 }
 
 # The source files a build reads, relative to <source>, one per line, sorted.
 source_files() { # <source>
   local src="$1" listing
-  if ! listing="$(cd "$src" && find src -type f)"; then
+  if ! listing="$(cd "$src" 2>/dev/null && find src -type f 2>/dev/null)"; then
     return 1
   fi
   printf '%s\n' Cargo.toml Cargo.lock
@@ -83,7 +146,7 @@ source_key() { # <source> <files>
   {
     printf 'recipe %s\n' "$BUILD_RECIPE"
     while IFS= read -r f; do
-      if ! digest="$(shasum -a 256 < "$src/$f")"; then
+      if ! digest="$( { shasum -a 256 < "$src/$f"; } 2>/dev/null)"; then
         return 1
       fi
       printf '%s  %s\n' "${digest%% *}" "$f"
@@ -99,7 +162,7 @@ run_cargo() { # <cargo> <cache> <dir> <log> <cargo args...>
   for name in $CARGO_PASSTHROUGH; do
     if [[ -n "${!name+set}" ]]; then env_args+=("$name=${!name}"); fi
   done
-  (cd "$dir" && env -i "${env_args[@]}" "$cargo" "$@") >> "$log" 2>&1
+  (cd "$dir" && env -i "${env_args[@]}" "$cargo" "$@") 2>&1 | redact >> "$log"
 }
 
 main() {
@@ -108,8 +171,10 @@ main() {
     return 2
   fi
   local os arch
-  os="$(uname -s)"
-  arch="$(uname -m)"
+  if ! os="$(uname -s 2>/dev/null)" || ! arch="$(uname -m 2>/dev/null)"; then
+    fail setup_error "build-rexlead: uname failed, so the platform is unknown — check that /usr/bin/uname runs, then rerun"
+    return 1
+  fi
   if [[ "$os" != Darwin || "$arch" != "$SUPPORTED_ARCH" ]]; then
     fail setup_error "build-rexlead: rexlead builds only on macOS on Apple Silicon (this is ${os} ${arch}) — run the team commands through rex-team.sh, which uses the Python implementation"
     return 1
@@ -130,14 +195,25 @@ main() {
     return 1
   fi
 
-  local files key cache entry
+  local files key base cache entry dir
   if ! files="$(source_files "$src")" || ! key="$(source_key "$src" "$files")"; then
     fail setup_error "build-rexlead: cannot read the Rust source under ${src} — check its permissions or reinstall the plugin"
     return 1
   fi
-  cache="${HOME}/Library/Caches/coding-policy/rexlead"
+  base="${HOME}/Library/Caches/coding-policy"
+  cache="${base}/rexlead"
   entry="${cache}/${arch}-${key}"
-  if [[ -x "$entry/rexlead" ]]; then
+  for dir in "$base" "$cache" "$cache/cargo-home" "$entry"; do
+    if [[ -e "$dir" || -L "$dir" ]] && ! private_dir "$dir"; then
+      unsafe "$dir"
+      return 1
+    fi
+  done
+  if [[ -e "$entry/rexlead" || -L "$entry/rexlead" ]]; then
+    if ! private_binary "$entry/rexlead"; then
+      unsafe "$entry/rexlead"
+      return 1
+    fi
     printf '{"binary":"%s","built":false}\n' "$(json_escape "$entry/rexlead")"
     return 0
   fi
@@ -145,9 +221,15 @@ main() {
   umask 077
   trap cleanup EXIT
   if ! mkdir -p "$cache" 2>/dev/null || ! STAGE="$(mktemp -d "$cache/.stage.XXXXXX" 2>/dev/null)"; then
-    fail setup_error "build-rexlead: cannot write the cache ${cache} — make it writable by $(id -un) (\`ls -ld ${cache%/*}\`), then rerun"
+    fail setup_error "build-rexlead: cannot write the cache ${cache} — make it writable by $(id -un 2>/dev/null) (\`ls -ld $(existing_ancestor "$cache")\`), then rerun"
     return 1
   fi
+  for dir in "$base" "$cache"; do
+    if ! private_dir "$dir"; then
+      unsafe "$dir"
+      return 1
+    fi
+  done
 
   local cargo
   if ! cargo="$(command -v cargo)"; then
@@ -157,7 +239,7 @@ main() {
 
   local f snapshot="$STAGE/source" snapshot_key log
   while IFS= read -r f; do
-    if ! mkdir -p "$snapshot/$(dirname "$f")" || ! cp "$src/$f" "$snapshot/$f"; then
+    if ! mkdir -p "$snapshot/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$snapshot/$f" 2>/dev/null; then
       fail setup_error "build-rexlead: cannot copy ${src}/${f} into the cache ${cache} — check free space and permissions, then rerun"
       return 1
     fi
@@ -168,7 +250,7 @@ main() {
   fi
 
   # The log outlives a failed run so the message can name it; a success removes it.
-  if ! log="$(mktemp "$cache/build-log.XXXXXX")"; then
+  if ! log="$(mktemp "$cache/build-log.XXXXXX" 2>/dev/null)"; then
     fail setup_error "build-rexlead: cannot write the cache ${cache} — check free space and permissions, then rerun"
     return 1
   fi
@@ -186,13 +268,24 @@ main() {
   fi
 
   local built="$STAGE/target/$CARGO_TARGET_TRIPLE/release/rexlead"
-  if ! mkdir -p "$entry" || ! STAGED="$(mktemp "$entry/.rexlead.XXXXXX")" \
-    || ! cp "$built" "$STAGED" || ! chmod 700 "$STAGED" || ! mv -f "$STAGED" "$entry/rexlead"; then
+  if [[ -e "$entry" || -L "$entry" ]] && ! private_dir "$entry"; then
+    unsafe "$entry"
+    return 1
+  fi
+  if [[ -e "$entry/rexlead" || -L "$entry/rexlead" ]] && ! private_binary "$entry/rexlead"; then
+    unsafe "$entry/rexlead"
+    return 1
+  fi
+  if ! mkdir -p "$entry" 2>/dev/null || ! private_dir "$entry" || ! STAGED="$(mktemp "$entry/.rexlead.XXXXXX" 2>/dev/null)" \
+    || ! cp "$built" "$STAGED" 2>/dev/null || ! chmod 700 "$STAGED" 2>/dev/null || ! mv -f "$STAGED" "$entry/rexlead" 2>/dev/null; then
     fail setup_error "build-rexlead: cannot publish the binary into ${entry} — check free space and permissions under ${cache}, then rerun"
     return 1
   fi
   STAGED=""
-  rm -f "$log"
+  # Under `set -e` a failing bare rm here would skip the success answer.
+  if ! rm -f "$log" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not remove the build log ${log} — remove it by hand (\`rm -f ${log}\`)"
+  fi
   printf '{"binary":"%s","built":true}\n' "$(json_escape "$entry/rexlead")"
 }
 

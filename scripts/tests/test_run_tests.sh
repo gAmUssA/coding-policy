@@ -27,19 +27,22 @@ FAIL_COUNT=0
 PASS_COUNT=0
 pass() { PASS_COUNT=$((PASS_COUNT + 1)); echo "  pass: $1"; }
 fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); echo "  FAIL: $1" >&2; }
+# A failed fixture write aborts the run: an aggregate harness never reports
+# a verdict on a fixture it could not build (rules/error-handling.md).
+die() { echo "fatal: $*" >&2; exit 2; }
 
-make_base() { mktemp -d; }
+make_base() { base="$(mktemp -d)" || die "could not create a fixture base"; }
 add_suite() {
   local base="$1" name="$2" exit_code="$3"
   local dir="$base/skills/$name/tests"
-  mkdir -p "$dir"
+  mkdir -p "$dir" || die "could not create $dir"
   # A passing harness reports its pass count (the runner's summary contract,
   # #26); a failing one exits before it gets that far.
   if [[ "$exit_code" == 0 ]]; then
     # shellcheck disable=SC2016 # expands inside the generated fixture, by design
-    printf '#!/usr/bin/env bash\necho "test-summary: passed=1 failed=0 token=$TEST_SUMMARY_TOKEN"\nexit 0\n' > "$dir/test_$name.sh"
+    printf '#!/usr/bin/env bash\necho "test-summary: passed=1 failed=0 token=$TEST_SUMMARY_TOKEN"\nexit 0\n' > "$dir/test_$name.sh" || die "could not write $dir/test_$name.sh"
   else
-    printf '#!/usr/bin/env bash\nexit %s\n' "$exit_code" > "$dir/test_$name.sh"
+    printf '#!/usr/bin/env bash\nexit %s\n' "$exit_code" > "$dir/test_$name.sh" || die "could not write $dir/test_$name.sh"
   fi
 }
 
@@ -47,8 +50,8 @@ add_suite() {
 add_sh_body() {
   local base="$1" name="$2" body="$3"
   local dir="$base/skills/$name/tests"
-  mkdir -p "$dir"
-  printf '#!/usr/bin/env bash\n%s\n' "$body" > "$dir/test_$name.sh"
+  mkdir -p "$dir" || die "could not create $dir"
+  printf '#!/usr/bin/env bash\n%s\n' "$body" > "$dir/test_$name.sh" || die "could not write $dir/test_$name.sh"
 }
 
 # A Python suite, shaped like the real ones: self-driving via the
@@ -61,10 +64,10 @@ add_sh_body() {
 add_py_suite() {
   local base="$1" name="$2" exit_code="$3"
   local dir="$base/skills/$name/tests"
-  mkdir -p "$dir"
+  mkdir -p "$dir" || die "could not create $dir"
   if [[ "$exit_code" == 0 ]]; then
     printf 'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\nif __name__ == "__main__":\n    unittest.main()\n' \
-      > "$dir/test_$name.py"
+      > "$dir/test_$name.py" || die "could not write $dir/test_$name.py"
   else
     printf 'import sys\nif __name__ == "__main__":\n    sys.exit(%s)\n' \
       "$exit_code" > "$dir/test_$name.py"
@@ -76,18 +79,18 @@ add_py_suite() {
 add_py_vacuous_suite() {
   local base="$1" name="$2" kind="$3"
   local dir="$base/skills/$name/tests"
-  mkdir -p "$dir"
+  mkdir -p "$dir" || die "could not create $dir"
   if [[ "$kind" == empty ]]; then
     printf 'import sys, unittest\nif __name__ == "__main__":\n    result = unittest.main(exit=False).result\n    sys.exit(0)\n' \
-      > "$dir/test_$name.py"
+      > "$dir/test_$name.py" || die "could not write $dir/test_$name.py"
   else
-    printf 'print("no unittest here")\n' > "$dir/test_$name.py"
+    printf 'print("no unittest here")\n' > "$dir/test_$name.py" || die "could not write $dir/test_$name.py"
   fi
 }
 
 # Runs the runner; sets OUT (stdout), ERR (stderr), CODE (exit).
 invoke() {
-  local base="$1" errf; errf="$(mktemp)"
+  local base="$1" errf; errf="$(mktemp)" || die "mktemp failed"
   OUT="$("$RUNNER" "$base" 2>"$errf")"; CODE=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
 }
@@ -95,7 +98,7 @@ invoke() {
 echo "run-tests.sh tests"
 
 # --- all suites pass -> exit 0, JSON summary ---
-base="$(make_base)"; add_suite "$base" alpha 0; add_suite "$base" beta 0
+make_base; add_suite "$base" alpha 0; add_suite "$base" beta 0
 invoke "$base"
 if [[ "$CODE" == 0 ]] \
   && [[ "$(jq -r .suites <<<"$OUT")" == 2 ]] \
@@ -109,7 +112,7 @@ fi
 rm -rf "$base"
 
 # --- one suite fails -> exit 1, JSON names it in failures ---
-base="$(make_base)"; add_suite "$base" alpha 0; add_suite "$base" doomed 1
+make_base; add_suite "$base" alpha 0; add_suite "$base" doomed 1
 invoke "$base"
 if [[ "$CODE" == 1 ]] \
   && [[ "$(jq -r .failed <<<"$OUT")" == 1 ]] \
@@ -122,7 +125,7 @@ fi
 rm -rf "$base"
 
 # --- stdout is pure JSON; progress lives on stderr ---
-base="$(make_base)"; add_suite "$base" alpha 0
+make_base; add_suite "$base" alpha 0
 invoke "$base"
 if jq -e . <<<"$OUT" >/dev/null \
   && ! grep -q "▶" <<<"$OUT" \
@@ -134,10 +137,10 @@ fi
 rm -rf "$base"
 
 # --- path with space + newline still yields valid JSON (finding #145/#146) ---
-base="$(make_base)"
+make_base
 weird="$base/skills/we ird"$'\n'"name/tests"
-mkdir -p "$weird"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$weird/test_weird.sh"
+mkdir -p "$weird" || die "could not create $weird"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$weird/test_weird.sh" || die "could not write $weird/test_weird.sh"
 invoke "$base"
 if [[ "$CODE" == 1 ]] \
   && jq -e . <<<"$OUT" >/dev/null \
@@ -150,7 +153,7 @@ fi
 rm -rf "$base"
 
 # --- no suites found -> exit 2, JSON error, suites=0 ---
-base="$(make_base)"
+make_base
 invoke "$base"
 if [[ "$CODE" == 2 ]] \
   && [[ "$(jq -r .suites <<<"$OUT")" == 0 ]] \
@@ -170,7 +173,7 @@ else
 fi
 
 # --- a later suite failing still fails the run (no early-exit masking) ---
-base="$(make_base)"; add_suite "$base" aaa 0; add_suite "$base" zzz 1
+make_base; add_suite "$base" aaa 0; add_suite "$base" zzz 1
 invoke "$base"
 if [[ "$CODE" == 1 ]] && [[ "$(jq -r .failed <<<"$OUT")" == 1 ]]; then
   pass "later-suite failure not masked -> exit 1"
@@ -182,7 +185,7 @@ rm -rf "$base"
 # --- a Python suite is discovered and run at all ---
 # Pre-fix this exits 2 ("no test suites found"): the .sh-only glob matched
 # nothing, so a tree of passing Python tests read as an empty tree.
-base="$(make_base)"; add_py_suite "$base" pyalpha 0
+make_base; add_py_suite "$base" pyalpha 0
 invoke "$base"
 if [[ "$CODE" == 0 ]] && [[ "$(jq -r .suites <<<"$OUT")" == 1 ]] \
   && [[ "$(jq -r .passed <<<"$OUT")" == 1 ]]; then
@@ -195,7 +198,7 @@ rm -rf "$base"
 # --- a failing Python suite reddens the run ---
 # Discovery alone isn't enough: a suite that runs but whose exit code is
 # dropped would count as passed and let a real regression ship green.
-base="$(make_base)"; add_py_suite "$base" pyalpha 0; add_py_suite "$base" pydoomed 1
+make_base; add_py_suite "$base" pyalpha 0; add_py_suite "$base" pydoomed 1
 invoke "$base"
 if [[ "$CODE" == 1 ]] && [[ "$(jq -r .failed <<<"$OUT")" == 1 ]] \
   && [[ "$(jq -r '.failures[0]' <<<"$OUT")" == *"test_pydoomed.py" ]]; then
@@ -206,7 +209,7 @@ fi
 rm -rf "$base"
 
 # --- shell and python suites are counted in one run ---
-base="$(make_base)"; add_suite "$base" alpha 0; add_py_suite "$base" pybeta 0
+make_base; add_suite "$base" alpha 0; add_py_suite "$base" pybeta 0
 invoke "$base"
 if [[ "$CODE" == 0 ]] && [[ "$(jq -r .suites <<<"$OUT")" == 2 ]] \
   && [[ "$(jq -r .passed <<<"$OUT")" == 2 ]]; then
@@ -221,7 +224,7 @@ rm -rf "$base"
 # executable"). An earlier draft used 2 as the dispatcher's own setup-error
 # code, which made those suites read as a broken runner and stopped the run
 # — hiding a real red suite behind a setup error nobody could act on.
-base="$(make_base)"; add_suite "$base" alpha 0; add_suite "$base" fatal2 2
+make_base; add_suite "$base" alpha 0; add_suite "$base" fatal2 2
 invoke "$base"
 if [[ "$CODE" == 1 ]] \
   && [[ "$(jq -r .failed <<<"$OUT")" == 1 ]] \
@@ -234,7 +237,7 @@ fi
 rm -rf "$base"
 
 # --- a python suite exiting 2 is likewise a failure ---
-base="$(make_base)"; add_py_suite "$base" pyfatal2 2
+make_base; add_py_suite "$base" pyfatal2 2
 invoke "$base"
 if [[ "$CODE" == 1 ]] && [[ "$(jq -r .failed <<<"$OUT")" == 1 ]]; then
   pass "python suite exiting 2 -> counted as a failure"
@@ -246,10 +249,10 @@ rm -rf "$base"
 # --- a test_* file NESTED under tests/ is NOT dispatched as a suite ---
 # `find`'s `*` matches `/`, so `-path '*/tests/test_*.sh'` alone would match
 # `tests/test_fixtures/helper.sh`. The dirname==*/tests filter drops it.
-base="$(make_base)"; add_suite "$base" alpha 0
-nested="$base/skills/alpha/tests/test_fixtures"; mkdir -p "$nested"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$nested/test_helper.sh"       # would fail the run if dispatched
-printf 'import sys\nif __name__=="__main__": sys.exit(1)\n' > "$nested/test_helper.py"
+make_base; add_suite "$base" alpha 0
+nested="$base/skills/alpha/tests/test_fixtures"; mkdir -p "$nested" || die "could not create $nested"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$nested/test_helper.sh" || die "could not write $nested/test_helper.sh"       # would fail the run if dispatched
+printf 'import sys\nif __name__=="__main__": sys.exit(1)\n' > "$nested/test_helper.py" || die "could not write $nested/test_helper.py"
 invoke "$base"
 if [[ "$CODE" == 0 ]] && [[ "$(jq -r .suites <<<"$OUT")" == 1 ]]; then
   pass "nested test_* under tests/ -> not a suite (only the direct child counts)"
@@ -264,7 +267,7 @@ rm -rf "$base"
 # returning it, and a real red suite then reports as a broken runner and
 # stops the run. The fault now travels by side channel, so EVERY status a
 # suite returns is its own verdict. This pins that.
-base="$(make_base)"; add_suite "$base" alpha 0; add_suite "$base" sentinel125 125
+make_base; add_suite "$base" alpha 0; add_suite "$base" sentinel125 125
 invoke "$base"
 if [[ "$CODE" == 1 ]] \
   && [[ "$(jq -r .suites <<<"$OUT")" == 2 ]] \
@@ -280,8 +283,8 @@ rm -rf "$base"
 # Dispatching to an absent uv gives the suite exit 127. Counting that
 # as a failing suite reports red tests for a runner that never ran them,
 # sending whoever reads CI to debug a test that never executed.
-base="$(make_base)"; add_py_suite "$base" pyalpha 0
-errf="$(mktemp)"
+make_base; add_py_suite "$base" pyalpha 0
+errf="$(mktemp)" || die "mktemp failed"
 # Override UV_BIN rather than emptying PATH — the harness needs bash, find,
 # and mktemp on PATH to run at all, so nuking it tests the shebang, not the
 # dispatcher.
@@ -303,7 +306,7 @@ rm -rf "$base"
 # Python 3.11's unittest exits 0 on zero tests, so the exit code alone
 # would accept a vacuous suite.
 for kind in empty no-unittest; do
-  base="$(make_base)"; add_py_vacuous_suite "$base" pyvacuous "$kind"; add_py_suite "$base" pyreal 0
+  make_base; add_py_vacuous_suite "$base" pyvacuous "$kind"; add_py_suite "$base" pyreal 0
   invoke "$base"
   if [[ "$CODE" == 1 ]] \
     && [[ "$(jq -r .passed <<<"$OUT")" == 1 ]] \
@@ -319,7 +322,7 @@ done
 # Each harness counts its own failures and exits on that count alone, so a
 # harness whose cases were all removed, or never reached, exited 0 and read
 # as green.
-base="$(make_base)"; add_suite "$base" alpha 0
+make_base; add_suite "$base" alpha 0
 # shellcheck disable=SC2016 # expands inside the generated fixture, by design
 add_sh_body "$base" empty 'echo "test-summary: passed=0 failed=0 token=$TEST_SUMMARY_TOKEN"; exit 0'
 invoke "$base"
@@ -335,7 +338,7 @@ rm -rf "$base"
 # --- a shell suite that exits 0 with no summary line fails the run ---
 # The remediation must be followable: it names the save-and-unset prelude and
 # the saved SUMMARY_TOKEN, never the variable the prelude unsets.
-base="$(make_base)"; add_sh_body "$base" silent 'echo "all good"; exit 0'
+make_base; add_sh_body "$base" silent 'echo "all good"; exit 0'
 invoke "$base"
 # shellcheck disable=SC2016 # literal text the runner prints, not an expansion
 if [[ "$CODE" == 1 ]] && [[ "$(jq -r .failed <<<"$OUT")" == 1 ]] \
@@ -349,7 +352,7 @@ fi
 rm -rf "$base"
 
 # --- a shell suite that exits 0 while reporting failures fails the run ---
-base="$(make_base)"
+make_base
 # shellcheck disable=SC2016 # expands inside the generated fixture, by design
 add_sh_body "$base" liar 'echo "test-summary: passed=3 failed=2 token=$TEST_SUMMARY_TOKEN"; exit 0'
 invoke "$base"
@@ -365,7 +368,7 @@ rm -rf "$base"
 # A harness that echoes a nested harness's passing summary and then exits 0
 # before printing its own must not inherit the nested verdict, wherever the
 # nested line sits — including as the very last line.
-base="$(make_base)"
+make_base
 add_sh_body "$base" untokened 'echo "test-summary: passed=1 failed=0"; exit 0'
 invoke "$base"
 if [[ "$CODE" == 1 ]] && [[ "$ERR" == *"without a test-summary line carrying its token"* ]]; then
@@ -374,7 +377,7 @@ else
   fail "untokened summary: code=$CODE out=$OUT err=$ERR"
 fi
 rm -rf "$base"
-base="$(make_base)"
+make_base
 add_sh_body "$base" foreign 'echo "test-summary: passed=1 failed=0 token=some-other-run"; exit 0'
 invoke "$base"
 if [[ "$CODE" == 1 ]] && [[ "$ERR" == *"without a test-summary line carrying its token"* ]]; then
@@ -392,7 +395,7 @@ rm -rf "$base"
 inner='bash -c '"'"'echo "test-summary: passed=5 failed=0 token=${TEST_SUMMARY_TOKEN:-}"'"'"
 # shellcheck disable=SC2016 # expands inside the generated fixture, by design
 prelude='SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"; unset TEST_SUMMARY_TOKEN; '
-base="$(make_base)"
+make_base
 add_sh_body "$base" outer_early "${prelude}${inner}; exit 0"
 invoke "$base"
 if [[ "$CODE" == 1 ]] && [[ "$ERR" == *"without a test-summary line carrying its token"* ]]; then
@@ -401,7 +404,7 @@ else
   fail "inner masking outer: code=$CODE out=$OUT err=$ERR"
 fi
 rm -rf "$base"
-base="$(make_base)"
+make_base
 # shellcheck disable=SC2016 # expands inside the generated fixture, by design
 add_sh_body "$base" outer_done "${prelude}"'echo "test-summary: passed=2 failed=0 token=$SUMMARY_TOKEN"; '"${inner}"'; exit 0'
 invoke "$base"
@@ -412,30 +415,30 @@ else
 fi
 rm -rf "$base"
 
-# --- Cargo packages: suites on macOS, judged by cargo's own test counts ---
+# Cargo packages: suites on macOS, judged by cargo's own test counts.
 # The fake cargo logs its argv, prints $FAKE_CARGO_OUT and exits $FAKE_CARGO_RC.
-fakes="$(mktemp -d)"
-cat > "$fakes/cargo" <<'FAKE'
+fakes="$(mktemp -d)" || die "mktemp failed"
+cat > "$fakes/cargo" <<'FAKE' || die "could not write $fakes/cargo"
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_CARGO_LOG"
 printf '%b' "$FAKE_CARGO_OUT"
 exit "$FAKE_CARGO_RC"
 FAKE
-mkdir -p "$fakes/darwin" "$fakes/linux"
-printf '#!/bin/sh\necho Darwin\n' > "$fakes/darwin/uname"
-printf '#!/bin/sh\necho Linux\n' > "$fakes/linux/uname"
-chmod +x "$fakes/cargo" "$fakes/darwin/uname" "$fakes/linux/uname"
-add_cargo_package() { mkdir -p "$1/skills/$2/crate" && printf '[package]\nname = "x"\n' > "$1/skills/$2/crate/Cargo.toml"; }
+mkdir -p "$fakes/darwin" "$fakes/linux" || die "could not create the fake uname directories"
+printf '#!/bin/sh\necho Darwin\n' > "$fakes/darwin/uname" || die "could not write $fakes/darwin/uname"
+printf '#!/bin/sh\necho Linux\n' > "$fakes/linux/uname" || die "could not write $fakes/linux/uname"
+chmod +x "$fakes/cargo" "$fakes/darwin/uname" "$fakes/linux/uname" || die "could not chmod the fakes"
+add_cargo_package() { { mkdir -p "$1/skills/$2/crate" && printf '[package]\nname = "x"\n' > "$1/skills/$2/crate/Cargo.toml"; } || die "could not write a Cargo package under $1"; }
 # invoke_cargo <base> <os> <stdout> <rc>: invoke with the fakes; sets LOG too.
 invoke_cargo() {
-  local errf; errf="$(mktemp)"
-  LOG="$fakes/log"; : > "$LOG"
+  local errf; errf="$(mktemp)" || die "mktemp failed"
+  LOG="$fakes/log"; : > "$LOG" || die "could not reset $LOG"
   OUT="$(PATH="$fakes/$2:$PATH" CARGO_BIN="$fakes/cargo" FAKE_CARGO_LOG="$LOG" FAKE_CARGO_OUT="$3" FAKE_CARGO_RC="$4" "$RUNNER" "$1" 2>"$errf")"; CODE=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
 }
 ok_two='test result: ok. 2 passed; 0 failed\ntest result: ok. 0 passed; 0 failed\n'
 
-base="$(make_base)"; add_cargo_package "$base" rs
+make_base; add_cargo_package "$base" rs
 invoke_cargo "$base" darwin "$ok_two" 0
 if [[ "$CODE" == 0 && "$(jq -r .passed <<<"$OUT")" == 1 ]] && grep -qx "test --locked --manifest-path $base/skills/rs/crate/Cargo.toml" "$LOG"; then
   pass "macOS: a Cargo package is a suite run with cargo test --locked"
@@ -454,7 +457,7 @@ if [[ "$CODE" == 1 && "$(jq -r .failed <<<"$OUT")" == 1 ]]; then
 else
   fail "cargo failure: code=$CODE out=$OUT err=$ERR"
 fi
-LOG="$fakes/log"; : > "$LOG"
+LOG="$fakes/log"; : > "$LOG" || die "could not reset $LOG"
 OUT="$(PATH="$fakes/darwin:$PATH" CARGO_BIN="$fakes/absent-cargo" "$RUNNER" "$base" 2>/dev/null)"; CODE=$?
 if [[ "$CODE" == 2 ]] && jq -e '.error | test("Cargo.toml")' <<<"$OUT" >/dev/null; then
   pass "macOS: a missing cargo is a setup error, never a skip"
@@ -469,8 +472,8 @@ else
   fail "cargo off macOS: code=$CODE out=$OUT err=$ERR"
 fi
 rm -rf "$base"
-base="$(make_base)"; add_suite "$base" alpha 0
-mkdir -p "$base/skills/rs/crate/target/package" && printf '[package]\n' > "$base/skills/rs/crate/target/package/Cargo.toml"
+make_base; add_suite "$base" alpha 0
+{ mkdir -p "$base/skills/rs/crate/target/package" && printf '[package]\n' > "$base/skills/rs/crate/target/package/Cargo.toml"; } || die "could not write the target/ manifest"
 invoke_cargo "$base" darwin "$ok_two" 0
 if [[ "$CODE" == 0 && "$(jq -r .suites <<<"$OUT")" == 1 && ! -s "$LOG" ]]; then
   pass "a Cargo.toml under target/ is build output, not a suite"
@@ -478,6 +481,35 @@ else
   fail "cargo target dir: code=$CODE out=$OUT err=$ERR"
 fi
 rm -rf "$base" "$fakes"
+
+# --- temp files: a failing mktemp is a setup error with the JSON summary; a
+# temp file rm cannot remove warns and leaves the verdict alone ---
+tools="$(mktemp -d)" || die "mktemp failed"
+{ mkdir -p "$tools/nomktemp" "$tools/norm" \
+  && printf '#!/bin/sh\nexit 1\n' > "$tools/nomktemp/mktemp" \
+  && printf '#!/bin/sh\nexit 1\n' > "$tools/norm/rm" \
+  && chmod +x "$tools/nomktemp/mktemp" "$tools/norm/rm"; } || die "could not write the fake mktemp and rm"
+make_base; add_suite "$base" alpha 0
+errf="$(mktemp)" || die "mktemp failed"
+OUT="$(PATH="$tools/nomktemp:$PATH" "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+ERR="$(cat "$errf")"
+if [[ "$CODE" == 2 && "$(jq -r .suites <<<"$OUT")" == 0 ]] && jq -e '.error | test("cannot create a temp file")' <<<"$OUT" >/dev/null; then
+  pass "a failing mktemp -> exit 2 with a JSON setup error"
+else
+  fail "mktemp failure: code=$CODE out=$OUT err=$ERR"
+fi
+OUT="$(PATH="$tools/norm:$PATH" "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+ERR="$(cat "$errf")"
+kept="$(sed -n 's/^run-tests: warning: could not remove temp file \(.*\) — remove it by hand$/\1/p' "$errf")"
+if [[ "$CODE" == 0 && "$(jq -r .passed <<<"$OUT")" == 1 && "$(printf '%s\n' "$kept" | wc -l | tr -d ' ')" == 3 ]]; then
+  pass "an unremovable temp file -> a warning each, the summary and exit unchanged"
+else
+  fail "rm failure: code=$CODE out=$OUT err=$ERR"
+fi
+while IFS= read -r k; do
+  if [[ -n "$k" && -e "$k" ]] && ! rm -f "$k"; then echo "warn: could not remove $k" >&2; fi
+done <<<"$kept"
+rm -rf "$base" "$tools" "$errf"
 
 echo ""
 echo "run-tests.sh: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"

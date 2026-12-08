@@ -35,8 +35,8 @@
 #
 # Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
 # Cargo package (a Cargo.toml outside any target/ directory) is a suite run
-# with `cargo test --locked`. It passes only when cargo exits 0 and its
-# "test result: ok. <N> passed" lines sum to N > 0. Elsewhere the packages
+# through scripts/run-cargo-tests.sh, which passes only when `cargo test
+# --locked` exits 0 and ran at least one test. Elsewhere the packages
 # are skipped with a note on stderr: rexlead builds on macOS only, and a
 # missing cargo on macOS is the setup error, never a skip.
 #
@@ -73,6 +73,7 @@ set -euo pipefail
 SH_BIN="${SH_BIN:-bash}"
 UV_BIN="${UV_BIN:-uv}"
 CARGO_BIN="${CARGO_BIN:-cargo}"
+CARGO_GUARD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-cargo-tests.sh"
 PY_REQUIRES=">=3.11"
 
 # A dispatcher fault must be distinguishable from a suite's own exit code.
@@ -113,7 +114,7 @@ run_suite() {
   # under `set -u` on bash 3.2 (stock macOS).
   case "$suite" in
     *.py) "$interp" run --no-project --no-python-downloads --python "$PY_REQUIRES" "$suite" ;;
-    */Cargo.toml) "$interp" test --locked --manifest-path "$suite" ;;
+    */Cargo.toml) CARGO_BIN="$interp" "$SH_BIN" "$CARGO_GUARD" "$suite" ;;
     *) "$interp" "$suite" ;;
   esac
 }
@@ -166,22 +167,6 @@ python_verdict() {
   fi
 }
 
-# Judge a Cargo suite that exited 0 by the sum of cargo's "test result: ok.
-# <N> passed" lines; prints the reason on stdout when it fails the contract.
-CARGO_RE='^test result: ok\. ([0-9]+) passed'
-cargo_verdict() {
-  local output="$1" line ran=0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" =~ $CARGO_RE ]]; then
-      ran=$((ran + BASH_REMATCH[1]))
-    fi
-  done < "$output"
-  if (( ran == 0 )); then
-    echo "exited 0 but cargo ran zero tests"
-    return 1
-  fi
-}
-
 # JSON string escaper. A Unix path may contain any byte except NUL and
 # '/', so escape the JSON-mandatory characters AND the C0 control set
 # (newline/tab/CR/etc.) rather than assuming paths are control-free.
@@ -208,6 +193,22 @@ json_str() {
   printf '"%s"' "$out"
 }
 
+# Best-effort temp cleanup: under `set -e` a failing bare rm would end the
+# run before its summary, so warn and go on (rules/error-handling.md).
+discard() { # <path>
+  if [[ -n "$1" ]] && ! rm -f "$1" 2>/dev/null; then
+    echo "run-tests: warning: could not remove temp file $1 — remove it by hand" >&2
+  fi
+  return 0
+}
+
+# The setup error for a temp file mktemp could not create.
+temp_failed() {
+  local msg="cannot create a temp file — make TMPDIR (${TMPDIR:-/tmp}) exist and be writable, then rerun"
+  echo "run-tests: $msg" >&2
+  printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "$msg")"
+}
+
 main() {
   local base="${1:-}"
   if [[ -z "$base" ]]; then
@@ -227,14 +228,18 @@ main() {
   # `set -o pipefail` propagates a `find` failure through `| sort -z` to
   # the redirection, and the `if !` catches it — a command substitution
   # can't be used because bash strips NUL bytes from its output.
-  local tmplist; tmplist="$(mktemp)"
+  local tmplist
+  if ! tmplist="$(mktemp 2>/dev/null)"; then
+    temp_failed
+    return 2
+  fi
   # `-path '*/tests/test_*.sh'` narrows to a tests/ dir, but `find`'s `*`
   # matches `/` too, so it still matches a NESTED file like
   # `tests/test_fixtures/helper.sh`. The direct-child requirement can't be
   # expressed portably in `-path`, so discovery casts wide here and the
   # collection loop below enforces `dirname == */tests`.
   if ! find "$base" -type f \( -path '*/tests/test_*.sh' -o -path '*/tests/test_*.py' \) -print0 | sort -z > "$tmplist"; then
-    rm -f "$tmplist"
+    discard "$tmplist"
     echo "run-tests: suite discovery (find) failed under $base" >&2
     printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' \
       "$(json_str "suite discovery failed under $base")"
@@ -251,13 +256,16 @@ main() {
     [[ "$(dirname "$s")" == */tests ]] || continue
     suites+=("$s")
   done < "$tmplist"
-  rm -f "$tmplist"
+  discard "$tmplist"
 
   # Cargo packages: suites on macOS, a note elsewhere (see header).
   local packages=() os
-  tmplist="$(mktemp)"
+  if ! tmplist="$(mktemp 2>/dev/null)"; then
+    temp_failed
+    return 2
+  fi
   if ! find "$base" -type f -name Cargo.toml -not -path '*/target/*' -print0 | sort -z > "$tmplist"; then
-    rm -f "$tmplist"
+    discard "$tmplist"
     echo "run-tests: Cargo package discovery (find) failed under $base" >&2
     printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' \
       "$(json_str "Cargo package discovery failed under $base")"
@@ -266,7 +274,7 @@ main() {
   while IFS= read -r -d '' s; do
     [[ -n "$s" ]] && packages+=("$s")
   done < "$tmplist"
-  rm -f "$tmplist"
+  discard "$tmplist"
   if [[ ${#packages[@]} -gt 0 ]]; then
     if ! os="$(uname -s)"; then
       echo "run-tests: uname -s failed — cannot tell whether the Cargo suites apply" >&2
@@ -309,7 +317,10 @@ main() {
   # A suite's output is captured to a file, not piped through `tee`: a pipe
   # would run run_suite in a subshell and lose the side channel.
   local failed=() setup_error="" suite_out reason token n=0
-  suite_out="$(mktemp)"
+  if ! suite_out="$(mktemp 2>/dev/null)"; then
+    temp_failed
+    return 2
+  fi
   for s in "${suites[@]}"; do
     echo "▶ $s" >&2
     local suite_rc=0
@@ -330,9 +341,6 @@ main() {
     elif [[ $suite_rc -eq 0 && "$s" == *.py ]] && ! reason="$(python_verdict "$suite_out")"; then
       echo "  ✗ $s — $reason" >&2
       failed+=("$s")
-    elif [[ $suite_rc -eq 0 && "$s" == */Cargo.toml ]] && ! reason="$(cargo_verdict "$suite_out")"; then
-      echo "  ✗ $s — $reason" >&2
-      failed+=("$s")
     elif [[ $suite_rc -eq 0 ]]; then
       echo "  ✓ $s" >&2
     else
@@ -341,7 +349,7 @@ main() {
     fi
     echo "" >&2
   done
-  rm -f "$suite_out"
+  discard "$suite_out"
 
   if [[ -n "$setup_error" ]]; then
     echo "─────────────────────────────────────────────" >&2

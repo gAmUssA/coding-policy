@@ -5,9 +5,13 @@
 //!
 //! The tables mirror `parser()` in declaration order, which fixes the order
 //! of choices, abbreviation matches and missing-argument lists in messages.
-//! Known divergences from Python, all in message text only: non-ASCII
-//! decimal digits are not numbers, `repr` escapes only control and
-//! well-known invisible characters, and non-UTF-8 arguments display lossily.
+//!
+//! Numbers convert as Python 3.13's `int` and `float` convert text: Unicode
+//! 15.1 decimal digits and whitespace, PEP 515 underscores, and at most 4,300
+//! integer digits. An integer beyond `i64` keeps only its sign ([`Int`]).
+//! Known divergences from Python, in message text only: `repr` escapes only
+//! control and well-known invisible characters, and non-UTF-8 arguments
+//! display lossily.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -20,6 +24,14 @@ pub enum Kind {
     Float(f64),
     Flag,
     Append,
+}
+
+/// An integer option's value. Python accepts any integer of at most 4,300
+/// digits; one beyond `i64` keeps only its sign, which every range rejects.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Int {
+    Exact(i64),
+    Beyond { negative: bool },
 }
 
 /// One option of a parser, as `add_argument` declares it.
@@ -275,7 +287,7 @@ pub const COMMANDS: &[Command] = &[
 pub enum Value {
     Absent,
     Text(OsString),
-    Int(i64),
+    Int(Int),
     Float(f64),
     Flag(bool),
     List(Vec<OsString>),
@@ -628,7 +640,7 @@ impl Table {
             .iter()
             .map(|o| match o.kind {
                 Kind::Text => Value::Absent,
-                Kind::Int(d) => Value::Int(d),
+                Kind::Int(d) => Value::Int(Int::Exact(d)),
                 Kind::Float(d) => Value::Float(d),
                 Kind::Flag => Value::Flag(false),
                 Kind::Append if o.required => Value::Absent,
@@ -819,26 +831,79 @@ fn partition(arg: &[u8]) -> (&[u8], Option<&[u8]>) {
     }
 }
 
-/// argparse `^-\d+$|^-\d*\.\d+$`; Python's `$` also matches before a final newline.
+/// argparse `^-\d+$|^-\d*\.\d+$`, where `\d` is any Unicode decimal digit;
+/// Python's `$` also matches before a final newline.
 fn negative_number(arg: &[u8]) -> bool {
-    let body = arg.strip_suffix(b"\n").unwrap_or(arg);
-    let Some(rest) = body.strip_prefix(b"-") else {
+    let Ok(text) = std::str::from_utf8(arg) else {
         return false;
     };
-    let digits = |s: &[u8]| s.iter().all(u8::is_ascii_digit);
-    match rest.iter().position(|&b| b == b'.') {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let Some(rest) = body.strip_prefix('-') else {
+        return false;
+    };
+    let digits = |s: &str| s.chars().all(decimal_digit);
+    match rest.split_once('.') {
         None => !rest.is_empty() && digits(rest),
-        Some(dot) => digits(&rest[..dot]) && rest.len() > dot + 1 && digits(&rest[dot + 1..]),
+        Some((whole, fraction)) => digits(whole) && !fraction.is_empty() && digits(fraction),
     }
+}
+
+/// A Unicode 15.1 decimal digit (Nd), Python's `\d` in a text pattern.
+fn decimal_digit(c: char) -> bool {
+    let code = u32::from(c);
+    DIGIT_ZEROS.iter().any(|&z| (z..z + 10).contains(&code))
 }
 
 fn lossy(arg: &OsStr) -> String {
     arg.to_string_lossy().into_owned()
 }
 
-/// Python `str.isspace`: Unicode White_Space plus the ASCII separators 0x1c–0x1f.
-fn python_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+/// The zero of every run of ten Unicode 15.1 decimal digits (Nd), as
+/// Python 3.13's `unicodedata.decimal` reports them.
+const DIGIT_ZEROS: [u32; 68] = [
+    0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66,
+    0xDE6, 0xE50, 0xED0, 0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90,
+    0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+    0x104A0, 0x10D30, 0x11066, 0x110F0, 0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0, 0x11650,
+    0x116C0, 0x11730, 0x118E0, 0x11950, 0x11C50, 0x11D50, 0x11DA0, 0x11F50, 0x16A60, 0x16AC0,
+    0x16B50, 0x1D7CE, 0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E950,
+    0x1FBF0,
+];
+
+/// Non-ASCII characters Python 3.13's `str.isspace` accepts.
+const WIDE_SPACES: [u32; 19] = [
+    0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008,
+    0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
+];
+
+/// Python's default `sys.get_int_max_str_digits()`.
+const INT_MAX_STR_DIGITS: usize = 4300;
+
+/// CPython `_PyUnicode_TransformDecimalAndSpaceToASCII`: ASCII stays, other
+/// whitespace becomes a space, other decimal digits their ASCII digit, and
+/// any other character refuses the number.
+fn to_ascii_number(text: &OsStr) -> Option<String> {
+    let mut out = String::new();
+    for c in text.to_str()?.chars() {
+        let code = u32::from(c);
+        if code < 0x7F {
+            out.push(c);
+        } else if WIDE_SPACES.contains(&code) {
+            out.push(' ');
+        } else {
+            let zero = DIGIT_ZEROS
+                .iter()
+                .copied()
+                .find(|&z| (z..z + 10).contains(&code))?;
+            out.push(char::from(b'0' + u8::try_from(code - zero).ok()?));
+        }
+    }
+    Some(out)
+}
+
+/// The text without the leading and trailing ASCII whitespace C's `isspace` names.
+fn trim_c_space(text: &str) -> &str {
+    text.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r'))
 }
 
 /// Underscores sit only between two ASCII digits (PEP 515); the text without them.
@@ -856,9 +921,10 @@ fn without_digit_underscores(text: &str) -> Option<String> {
     Some(text.replace('_', ""))
 }
 
-/// Python `int(text)` for ASCII digits; a value beyond `i64` saturates.
-pub fn python_int(text: &OsStr) -> Option<i64> {
-    let text = text.to_str()?.trim_matches(python_space);
+/// Python 3.13 `int(text)`; see [`Int`] for values beyond `i64`.
+pub fn python_int(text: &OsStr) -> Option<Int> {
+    let ascii = to_ascii_number(text)?;
+    let text = trim_c_space(&ascii);
     let (negative, digits) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),
         Some(b'+') => (false, &text[1..]),
@@ -868,7 +934,7 @@ pub fn python_int(text: &OsStr) -> Option<i64> {
         return None;
     }
     let digits = without_digit_underscores(digits)?;
-    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if !digits.bytes().all(|b| b.is_ascii_digit()) || digits.len() > INT_MAX_STR_DIGITS {
         return None;
     }
     let mut value: i64 = 0;
@@ -883,16 +949,18 @@ pub fn python_int(text: &OsStr) -> Option<i64> {
         });
         value = match next {
             Some(v) => v,
-            None => return Some(if negative { i64::MIN } else { i64::MAX }),
+            None => return Some(Int::Beyond { negative }),
         };
     }
-    Some(value)
+    Some(Int::Exact(value))
 }
 
-/// Python `float(text)`: whitespace trimmed, PEP 515 underscores, `inf`/`nan` in any case.
+/// Python 3.13 `float(text)`: the same digits and whitespace as [`python_int`],
+/// PEP 515 underscores, and `inf`, `infinity` and `nan` in any case.
 pub fn python_float(text: &OsStr) -> Option<f64> {
-    let text = text.to_str()?.trim_matches(python_space);
-    if text.is_empty() || !text.is_ascii() {
+    let ascii = to_ascii_number(text)?;
+    let text = trim_c_space(&ascii);
+    if text.is_empty() {
         return None;
     }
     without_digit_underscores(text)?.parse::<f64>().ok()
@@ -991,7 +1059,7 @@ mod tests {
         assert_eq!(inv.text("--task"), Some(OsStr::new("t1")));
         assert_eq!(inv.text("--role"), Some(OsStr::new("dev")));
         assert_eq!(inv.value("--read-only"), Some(&Value::Flag(true)));
-        assert_eq!(inv.value("--timeout"), Some(&Value::Int(5)));
+        assert_eq!(inv.value("--timeout"), Some(&Value::Int(Int::Exact(5))));
         assert_eq!(
             usage(&["spawn", "--task", "t1", "--r", "x"]),
             "ambiguous option: --r could match --role, --ref, --read-only"
@@ -1003,18 +1071,21 @@ mod tests {
         let inv = run(&[
             "spawn", "--task", "t1", "--role", "dev", "--agent", "claude",
         ]);
-        assert_eq!(inv.value("--timeout"), Some(&Value::Int(90)));
+        assert_eq!(inv.value("--timeout"), Some(&Value::Int(Int::Exact(90))));
         assert_eq!(inv.value("--safe"), Some(&Value::Flag(false)));
         assert_eq!(inv.value("--model"), Some(&Value::Absent));
         assert_eq!(
             run(&["wait", "--task", "t", "--role", "r"]).value("--timeout"),
-            Some(&Value::Int(300))
+            Some(&Value::Int(Int::Exact(300)))
         );
         assert_eq!(
             run(&["standup", "--task", "t"]).value("--timeout"),
             Some(&Value::Float(120.0))
         );
-        assert_eq!(run(&["board"]).value("--width"), Some(&Value::Int(80)));
+        assert_eq!(
+            run(&["board"]).value("--width"),
+            Some(&Value::Int(Int::Exact(80)))
+        );
         assert_eq!(
             run(&["suggest", "--task", "t", "--role", "r"]).value("--avoid"),
             Some(&Value::List(vec![]))
@@ -1075,7 +1146,7 @@ mod tests {
         );
         assert_eq!(
             run(&["wait", "--task", "t", "--role", "r", "--timeout", "-5"]).value("--timeout"),
-            Some(&Value::Int(-5))
+            Some(&Value::Int(Int::Exact(-5)))
         );
         assert_eq!(
             usage(&["status", "--task"]),
@@ -1146,11 +1217,34 @@ mod tests {
             ("-0", 0),
             ("1_000", 1000),
             ("007", 7),
-            ("99999999999999999999", i64::MAX),
+            ("\u{663}", 3),
+            ("\u{661}_\u{660}", 10),
+            ("\u{a0}-\u{ff13}\u{3000}", -3),
+            ("\u{b}7", 7),
         ] {
-            assert_eq!(python_int(OsStr::new(text)), Some(value), "{text}");
+            assert_eq!(
+                python_int(OsStr::new(text)),
+                Some(Int::Exact(value)),
+                "{text}"
+            );
         }
-        for text in ["", "1.0", "1__0", "_1", "1_", "0x1", "1e3", "٣"] {
+        assert_eq!(
+            python_int(OsStr::new("99999999999999999999")),
+            Some(Int::Beyond { negative: false })
+        );
+        assert_eq!(
+            python_int(OsStr::new("-99999999999999999999")),
+            Some(Int::Beyond { negative: true })
+        );
+        assert_eq!(
+            python_int(OsStr::new(&"0".repeat(4300))),
+            Some(Int::Exact(0))
+        );
+        assert_eq!(python_int(OsStr::new(&"0".repeat(4301))), None);
+        for text in [
+            "", "1.0", "1__0", "_1", "1_", "0x1", "1e3", "\u{1c}1", "\u{7f}1", "+ 1", "1 _0",
+            "\u{2003}",
+        ] {
             assert_eq!(python_int(OsStr::new(text)), None, "{text}");
         }
         for (text, value) in [
@@ -1159,11 +1253,16 @@ mod tests {
             ("1e3", 1000.0),
             ("-INF", f64::NEG_INFINITY),
             (".5", 0.5),
+            ("\u{661}.\u{665}", 1.5),
+            ("\u{663}e\u{663}", 3000.0),
+            ("1_0e1_0", 1e11),
+            ("1e500", f64::INFINITY),
+            ("\u{2003}1", 1.0),
         ] {
             assert_eq!(python_float(OsStr::new(text)), Some(value), "{text}");
         }
         assert!(python_float(OsStr::new("nan")).is_some_and(f64::is_nan));
-        for text in ["", "1_.0", "x", "1e", "0x10"] {
+        for text in ["", "1_.0", "x", "1e", "0x10", "1e_1", "inf_", "\u{1c}1.5"] {
             assert_eq!(python_float(OsStr::new(text)), None, "{text}");
         }
         assert_eq!(
