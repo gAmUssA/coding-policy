@@ -8,7 +8,7 @@
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
-# Selection: cases 1-5 and 13-15 run on every host; a fake `uname` first on PATH
+# Selection: cases 1-5 and 13-16 run on every host; a fake `uname` first on PATH
 # reports the platform each needs. Cases 6-12 build with the real cargo and
 # run only where `uname -s` is Darwin and `uname -m` is arm64, the one
 # platform the script builds on; elsewhere the harness names them skipped.
@@ -39,7 +39,10 @@
 #  15. One envelope     -> a failing uname, an unreadable source and an
 #                          unwritable entry each leave one JSON object on
 #                          stderr and exit 1.
-# Cases 13-15 run everywhere, with a fake cargo whose build writes a script
+#  16. Cleanup failure  -> a staging directory the exit cleanup cannot remove
+#                          leaves the success exit and stdout intact and adds
+#                          one cleanup_failed warning line naming it.
+# Cases 13-16 run everywhere, with a fake cargo whose build writes a script
 # where the binary goes.
 #
 # Run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
@@ -151,7 +154,8 @@ portable_cases() {
 
 # A fake cargo in <bindir>: --version and fetch succeed, fetch prints
 # credential placeholders and exits 7 when <mode> is fetch-leak, and build
-# writes an executable script where the release binary goes. cargo runs
+# writes an executable script where the release binary goes; with <mode>
+# pin-stage the build also leaves a read-only directory rm -rf cannot empty. cargo runs
 # under `env -i`, so the mode is written into the script.
 mk_fake_cargo() { # <bindir> <mode>
   mkdir -p "$1" || die "could not create $1"
@@ -169,7 +173,10 @@ case "\$1" in
   build)
     mkdir -p "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
     printf '#!/bin/sh\\necho fake-rexlead\\n' > "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead"
-    chmod +x "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead" ;;
+    chmod +x "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead"
+    if [ "$2" = pin-stage ]; then
+      mkdir -p "\$CARGO_TARGET_DIR/pinned" && : > "\$CARGO_TARGET_DIR/pinned/f" && chmod 500 "\$CARGO_TARGET_DIR/pinned"
+    fi ;;
 esac
 CARGO
   chmod +x "$1/cargo" || die "could not chmod $1/cargo"
@@ -235,6 +242,16 @@ hardening_cases() {
   build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
   { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
   if (( bad == 0 )); then pass; else fail "one envelope: expected exit 1 and one JSON line for a failing uname, unreadable source and unwritable entry, last rc=$RC err=$ERR"; fi
+
+  local pin="$TMP/hpin" stage
+  mk_fake_cargo "$pin" pin-stage
+  home="$TMP/h16"
+  build "$plugin" "$home" PATH="$bin:$pin:/usr/bin:/bin"
+  stage="$(find "$home/Library/Caches/coding-policy/rexlead" -maxdepth 1 -name '.stage.*' -print 2>/dev/null)"
+  if [[ $RC -eq 0 && -n "$stage" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] \
+    && printf '%s' "$OUT" | jq -e '.built == true' >/dev/null 2>&1 \
+    && printf '%s' "$ERR" | jq -e --arg s "$stage" '.warning.code == "cleanup_failed" and (.warning.message | contains($s))' >/dev/null 2>&1; then
+    pass; else fail "cleanup failure: expected exit 0, the built answer and one cleanup_failed warning, got rc=$RC out=$OUT err=$ERR"; fi
 }
 
 macos_cases() {

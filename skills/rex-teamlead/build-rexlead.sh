@@ -9,6 +9,9 @@
 #           is false when a cached binary for this source answered.
 #   stderr: one {"error":{"code","message"}} line on failure, and nothing
 #           else: tool diagnostics are dropped for the message's own advice.
+#           A staging path the exit cleanup cannot remove adds one
+#           {"warning":{"code":"cleanup_failed","message"}} line naming it,
+#           on success or failure; it never changes the exit status.
 #           cargo's output goes to the build log the message names, kept
 #           only on failure, with URL userinfo, `Bearer` values and the
 #           values of token, password, secret and authorization fields
@@ -64,6 +67,10 @@ fail() { # <code> <message>
   printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$(json_escape "$2")" >&2
 }
 
+warn() { # <code> <message>
+  printf '{"warning":{"code":"%s","message":"%s"}}\n' "$1" "$(json_escape "$2")" >&2
+}
+
 # A directory this user alone controls: not a symlink, owned by the user,
 # writable by neither group nor others.
 private_dir() { # <path>
@@ -107,9 +114,14 @@ unsafe() { # <path>
 # Staging paths this run removes on exit.
 STAGE=""
 STAGED=""
+# Under `set -e` a failing rm here would end the trap with rm's status.
 cleanup() {
-  if [[ -n "$STAGED" ]]; then rm -f "$STAGED"; fi
-  if [[ -n "$STAGE" ]]; then rm -rf "$STAGE"; fi
+  if [[ -n "$STAGED" ]] && ! rm -f "$STAGED" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not remove the staged binary ${STAGED} — remove it by hand (\`rm -f ${STAGED}\`)"
+  fi
+  if [[ -n "$STAGE" ]] && ! rm -rf "$STAGE" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not remove the staging directory ${STAGE} — remove it by hand (\`chmod -R u+w ${STAGE} && rm -rf ${STAGE}\`)"
+  fi
   return 0
 }
 
