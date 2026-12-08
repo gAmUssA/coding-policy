@@ -3,12 +3,12 @@
 //! `package` (the base..candidate review package). Each answers from a
 //! loaded record and notes its ledger fact on a fresh read under the lock.
 
-use super::git::{self, args, git, git_bytes};
 use super::paths::{arg_of, field_path, owned_file, replace_file, shown};
 use crate::cli::Invocation;
 use crate::commands::records::task;
 use crate::context::Ctx;
 use crate::error::Failure;
+use crate::git::{self, args, git, git_bytes};
 use crate::json::{Object, Text, Value};
 use crate::object;
 use crate::pytext;

@@ -3,15 +3,15 @@
 //! read for their exit codes and JSON only; neither `gh`'s nor git's stderr
 //! ever reaches a message, which keeps tokens in a URL or an error out.
 
-use super::git;
-use super::process::{self, Timed};
 use super::review::repo;
 use crate::cli::Invocation;
 use crate::commands::records::task;
 use crate::context::Ctx;
 use crate::error::{Failure, os_error_class};
+use crate::git;
 use crate::json::{self, Object, Value};
 use crate::object;
+use crate::process::{self, Timed};
 use crate::records::record_saved;
 use std::process::Command;
 use std::time::Duration;

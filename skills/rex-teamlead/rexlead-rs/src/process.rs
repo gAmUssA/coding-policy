@@ -71,7 +71,7 @@ pub fn run(command: &mut Command, timeout: Duration) -> io::Result<Timed> {
             kill(&mut child, status.is_some());
             return Ok(Timed::TimedOut);
         }
-        if super::check::Interrupts::fired() {
+        if crate::interrupt::Interrupts::fired() {
             // An interrupted `check` stops waiting on its tab label; the check then answers `check_interrupted`.
             kill(&mut child, status.is_some());
             return Err(io::Error::from(io::ErrorKind::Interrupted));

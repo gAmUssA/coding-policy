@@ -5,15 +5,18 @@
 //! Git runs as `git -C <repo> <args>`, with stdin closed. Its stderr is
 //! never kept or echoed: it can carry tokens from a remote URL or a config
 //! value. A non-zero exit is `git_failed` naming the first two arguments.
+//! During a `check`, every git call can be interrupted ([`run`]).
 
 use crate::error::Failure;
+use crate::interrupt::{Interrupts, interrupted, kill_group};
 use crate::json::Value;
 use crate::object;
 use crate::pytext;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 /// The marker files an interrupted merge, cherry-pick, revert or rebase leaves.
 const ONGOING: [&str; 5] = [
@@ -24,56 +27,112 @@ const ONGOING: [&str; 5] = [
     "rebase-apply",
 ];
 
-fn failed(repo: &Path, args: &[&OsStr]) -> Failure {
-    let named: Vec<String> = args
-        .iter()
+/// `" ".join(args[:2])` of a git argument list, for a message.
+pub fn first_two<S: AsRef<OsStr>>(args: &[S]) -> String {
+    args.iter()
         .take(2)
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
+        .map(|a| a.as_ref().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Owned arguments from anything string-like.
+pub fn args<I, S>(items: I) -> Vec<OsString>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    items
+        .into_iter()
+        .map(|s| s.as_ref().to_os_string())
+        .collect()
+}
+
+fn failed<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Failure {
     Failure::team(
         "git_failed",
         format!(
             "`git {}` failed in {} — check the repository path, permissions and Git configuration, then retry",
-            named.join(" "),
+            first_two(args),
             repo.display()
         ),
     )
 }
 
-/// `git -C repo args`: its exit status and stdout; stderr is discarded.
-fn output(repo: &Path, args: &[&OsStr]) -> Result<(Option<i32>, Vec<u8>), Failure> {
-    let done = Command::new("git")
+/// How often a git child is polled while a `check` can be interrupted.
+const POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Runs a git `command` to its end: stdout captured, stdin closed, stderr
+/// discarded. While a `check` holds [`Interrupts`], git runs in its own
+/// process group, polled: an interrupt kills that group and answers
+/// `check_interrupted`.
+pub fn run(command: &mut Command) -> Result<Output, Failure> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if !Interrupts::active() {
+        return Ok(command.output()?);
+    }
+    let mut child = command.process_group(0).spawn()?;
+    let out = crate::process::reader(child.stdout.take());
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait()?;
+        }
+        if let Some(status) = status
+            && out.is_finished()
+        {
+            return Ok(Output {
+                status,
+                stdout: out.join().unwrap_or_default(),
+                stderr: Vec::new(),
+            });
+        }
+        if Interrupts::fired() {
+            kill_group(i32::try_from(child.id()).unwrap_or(0));
+            let _reaped = child.wait();
+            return Err(interrupted());
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// `git -C <repo> <args>`: its exit status and stdout.
+pub fn output<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<Output, Failure> {
+    run(Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()?;
-    Ok((done.status.code(), done.stdout))
+        .args(args.iter().map(AsRef::as_ref)))
 }
 
 /// `team.py` `git_bytes`: raw stdout less trailing newlines.
 pub fn git_bytes<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<Vec<u8>, Failure> {
-    let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
-    let (code, mut out) = output(repo, &args)?;
-    if code != Some(0) {
-        return Err(failed(repo, &args));
+    let done = output(repo, args)?;
+    if !done.status.success() {
+        return Err(failed(repo, args));
     }
+    let mut out = done.stdout;
     while out.last() == Some(&b'\n') {
         out.pop();
     }
     Ok(out)
 }
 
+/// Bytes decoded as Python's `text=True` does: strict UTF-8, `\r\n` and `\r` as `\n`.
+pub fn text(bytes: Vec<u8>) -> Result<String, Failure> {
+    let text = String::from_utf8(bytes).map_err(|_| Failure::internal("UnicodeDecodeError"))?;
+    Ok(pytext::universal_newlines(&text))
+}
+
 /// `team.py` `git`: stdout decoded as UTF-8 text, newlines translated, whitespace stripped.
 pub fn git<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<String, Failure> {
-    let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
-    let (code, out) = output(repo, &args)?;
-    if code != Some(0) {
-        return Err(failed(repo, &args));
+    let done = output(repo, args)?;
+    if !done.status.success() {
+        return Err(failed(repo, args));
     }
-    let text = String::from_utf8(out).map_err(|_| Failure::internal("UnicodeDecodeError"))?;
-    Ok(pytext::strip(&pytext::universal_newlines(&text)).to_string())
+    Ok(pytext::strip(&text(done.stdout)?).to_string())
 }
 
 /// Python 3.13 `Path(path).resolve()` (`os.path.realpath`, non-strict):

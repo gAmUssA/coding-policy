@@ -3,7 +3,6 @@
 //! its one save, so the ruling, the exhaustion it settles and the `stopped`
 //! obligation a `stop` opens are written together.
 
-use super::git::detached_at;
 use super::paths::field_path;
 use super::review::{
     candidate, dispatch_text, last_dispatch, numbered, one_writer, prefixed, repo, report_lines,
@@ -13,6 +12,7 @@ use crate::cli::Invocation;
 use crate::commands::records::task;
 use crate::context::Ctx;
 use crate::error::Failure;
+use crate::git::detached_at;
 use crate::isotime::Stamp;
 use crate::json::{Object, Text, Value};
 use crate::object;

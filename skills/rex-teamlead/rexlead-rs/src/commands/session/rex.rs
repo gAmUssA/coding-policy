@@ -632,6 +632,15 @@ impl Transport for ProcessTransport {
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
                 Ok(None) if Instant::now() >= deadline => break None,
+                Ok(None)
+                    if crate::interrupt::Interrupts::active()
+                        && crate::interrupt::Interrupts::fired() =>
+                {
+                    // An interrupted `check` stops waiting on Rex; the check then answers `check_interrupted`.
+                    kill_and_reap(&mut child);
+                    let _ = reader.join();
+                    return Err(CallError::Io(io::Error::from(io::ErrorKind::Interrupted)));
+                }
                 Ok(None) => std::thread::sleep(REAP_POLL),
                 Err(err) => {
                     kill_and_reap(&mut child);

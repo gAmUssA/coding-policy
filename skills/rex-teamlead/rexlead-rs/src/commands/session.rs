@@ -143,7 +143,7 @@ impl<'a> Team<'a> {
     }
 
     /// `team.py` `Team._label`: name the worker's tab `<role> · <agent>[ · <suffix>]`.
-    /// Cosmetic: a Rex failure is reported in the result, never raised.
+    /// Cosmetic: a Rex failure, or a `rex` that cannot start, is reported in the result.
     pub fn label(
         &self,
         record: &Object,
@@ -155,7 +155,8 @@ impl<'a> Team<'a> {
             Text::from(role),
             pytext_str(worker.get("agent").unwrap_or(&Value::Null)),
         ];
-        if let Some(suffix) = suffix {
+        // Python's `[suffix] if suffix else []`: an empty suffix adds nothing.
+        if let Some(suffix) = suffix.filter(|s| !s.is_empty()) {
             parts.push(Text::from(suffix));
         }
         let label = join(&parts, " · ");
@@ -163,6 +164,17 @@ impl<'a> Team<'a> {
         let window = text_field(worker, "window")?;
         match self.rex.set_window_label(&session, &window, &label) {
             Ok(()) => Ok(vec![("tab_label", Value::Str(label))]),
+            // The label is cosmetic: a `rex` that cannot even start is reported, never raised.
+            Err(RexError::Other(Failure::Io { class, .. })) => Ok(vec![
+                ("tab_label", Value::Null),
+                (
+                    "tab_label_error",
+                    Value::str(format!(
+                        "`{}` could not be started ({class}) — check that it is Rex and executable, or pass --rex with its path",
+                        self.ctx.rex_bin.to_string_lossy()
+                    )),
+                ),
+            ]),
             Err(RexError::Other(failure)) => Err(failure),
             Err(err) => Ok(vec![
                 ("tab_label", Value::Null),
