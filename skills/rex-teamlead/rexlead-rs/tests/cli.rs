@@ -1,0 +1,242 @@
+//! The `rexlead` binary as a process: exit code, stdout and stderr bytes.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A directory removed when dropped; unique per test within this process.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("rexlead-cli-{}-{n}-{name}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create the scratch directory");
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Err(err) = fs::remove_dir_all(&self.0) {
+            eprintln!("warning: could not remove {}: {err}", self.0.display());
+        }
+    }
+}
+
+/// Runs the binary with only HOME and REX_TEAM_HOME set, both inside `scratch`.
+fn rexlead(scratch: &Path, argv: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rexlead"))
+        .args(argv)
+        .env_clear()
+        .env("HOME", scratch.join("home"))
+        .env("REX_TEAM_HOME", scratch.join("state"))
+        .current_dir(scratch)
+        .output()
+        .expect("run rexlead")
+}
+
+fn envelope(code: &str, message: &str) -> String {
+    format!("{{\"error\": {{\"code\": \"{code}\", \"message\": \"{message}\"}}}}\n")
+}
+
+fn assert_outcome(output: &Output, code: i32, stdout: &str, stderr: &str, argv: &[&str]) {
+    assert_eq!(output.status.code(), Some(code), "{argv:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), stdout, "{argv:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), stderr, "{argv:?}");
+}
+
+/// Every subcommand with every option it takes, and the options it requires.
+const COMMANDS: &[(&str, &[&str], &str)] = &[
+    ("up", &["--task", "t1", "--repo", "/r"], "--task, --repo"),
+    (
+        "spawn",
+        &[
+            "--task",
+            "t1",
+            "--role",
+            "dev",
+            "--agent",
+            "claude",
+            "--model",
+            "m",
+            "--effort",
+            "e",
+            "--ref",
+            "abc",
+            "--read-only",
+            "--timeout",
+            "5",
+            "--safe",
+        ],
+        "--task, --role, --agent",
+    ),
+    (
+        "assign",
+        &["--task", "t1", "--role", "dev", "--brief", "b.md", "--fix"],
+        "--task, --role, --brief",
+    ),
+    (
+        "wait",
+        &["--task", "t1", "--role", "dev", "--timeout", "5"],
+        "--task, --role",
+    ),
+    (
+        "candidate",
+        &["--task", "t1", "--role", "dev", "--sha", "abc"],
+        "--task, --role, --sha",
+    ),
+    (
+        "check",
+        &[
+            "--task",
+            "t1",
+            "--role",
+            "dev",
+            "--candidate",
+            "abc",
+            "--run",
+            "true",
+            "--run",
+            "false",
+            "--timeout",
+            "5",
+        ],
+        "--task, --role, --candidate, --run",
+    ),
+    (
+        "verdict",
+        &["--task", "t1", "--role", "rev", "--candidate", "abc"],
+        "--task, --role, --candidate",
+    ),
+    (
+        "diagnose",
+        &[
+            "--task",
+            "t1",
+            "--role",
+            "judge",
+            "--assessment",
+            "inv",
+            "--candidate",
+            "abc",
+        ],
+        "--task, --role, --assessment, --candidate",
+    ),
+    ("attention", &["--task", "t1", "--all"], "--task"),
+    (
+        "resolve",
+        &["--task", "t1", "--id", "a1", "--resolution", "done"],
+        "--task, --id, --resolution",
+    ),
+    ("stow", &["--task", "t1", "--note", "n"], "--task, --note"),
+    ("resume", &["--task", "t1", "--id", "s1"], "--task"),
+    (
+        "standup",
+        &["--task", "t1", "--ask", "--timeout", "2.5"],
+        "--task",
+    ),
+    ("retro", &["--task", "t1", "--note", "n"], "--task, --note"),
+    ("retros", &["--task", "t1", "--id", "r1"], "--task"),
+    ("ledger", &["--task", "t1"], "--task"),
+    (
+        "package",
+        &["--task", "t1", "--candidate", "abc"],
+        "--task, --candidate",
+    ),
+    ("authority", &["--task", "t1"], "--task"),
+    (
+        "suggest",
+        &[
+            "--task", "t1", "--role", "dev", "--avoid", "codex", "--avoid", "grok", "--writer",
+        ],
+        "--task, --role",
+    ),
+    ("status", &["--task", "t1"], "--task"),
+    ("down", &["--task", "t1", "--role", "dev"], "--task"),
+    ("board", &["--project", "/r", "--width", "100"], ""),
+];
+
+#[test]
+fn every_command_parses_and_answers_not_ported() {
+    let scratch = Scratch::new("parses");
+    for (name, options, _) in COMMANDS {
+        let mut argv = vec!["--rex", "/bin/rex", *name];
+        argv.extend_from_slice(options);
+        let message = format!(
+            "`team {name}` is not ported to the Rust rexlead yet — run it through skills/rex-teamlead/rex-team.sh, which runs the Python implementation"
+        );
+        let expected = envelope("not_ported", &message.replace('—', "\\u2014"));
+        assert_outcome(&rexlead(&scratch.0, &argv), 1, "", &expected, &argv);
+    }
+}
+
+#[test]
+fn every_command_names_its_missing_required_options() {
+    let scratch = Scratch::new("required");
+    for (name, _, required) in COMMANDS
+        .iter()
+        .filter(|(_, _, required)| !required.is_empty())
+    {
+        let expected = envelope(
+            "usage_error",
+            &format!("the following arguments are required: {required}"),
+        );
+        assert_outcome(&rexlead(&scratch.0, &[name]), 2, "", &expected, &[name]);
+    }
+}
+
+#[test]
+fn usage_errors_are_the_json_envelope() {
+    let scratch = Scratch::new("envelope");
+    let expected = envelope(
+        "usage_error",
+        "the following arguments are required: --role, --agent",
+    );
+    assert_outcome(
+        &rexlead(&scratch.0, &["spawn", "--task", "t1"]),
+        2,
+        "",
+        &expected,
+        &["spawn"],
+    );
+}
+
+#[test]
+fn task_ids_are_validated() {
+    let scratch = Scratch::new("task-ids");
+    for task in ["../x", "a/b", "Up"] {
+        let argv = ["up", "--task", task, "--repo", "/r"];
+        let expected = envelope("usage_error", "task must match [a-z][a-z0-9-]{0,30}");
+        assert_outcome(&rexlead(&scratch.0, &argv), 2, "", &expected, &argv);
+    }
+    let written: Vec<_> = fs::read_dir(&scratch.0)
+        .expect("list the scratch directory")
+        .collect();
+    assert!(written.is_empty(), "a refused task wrote {written:?}");
+}
+
+#[test]
+fn a_command_line_without_a_command_is_a_usage_error() {
+    let scratch = Scratch::new("no-command");
+    let expected = envelope(
+        "usage_error",
+        "the following arguments are required: command",
+    );
+    assert_outcome(&rexlead(&scratch.0, &[]), 2, "", &expected, &[]);
+}
+
+#[test]
+fn help_prints_usage_on_stdout_and_exits_0() {
+    let scratch = Scratch::new("help");
+    let output = rexlead(&scratch.0, &["status", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .starts_with("usage: team status [-h] --task TASK\n")
+    );
+}
