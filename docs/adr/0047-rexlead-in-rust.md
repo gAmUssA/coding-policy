@@ -47,7 +47,8 @@ failure is redacted of credentials. Only macOS on Apple Silicon is supported.
 Python stays the only live implementation until a cutover slice selects the Rust binary
 in `rex-team.sh`. The pull request checks on macOS Apple Silicon (`tests.yml` `rust-macos`)
 are the Rust gate for now; the publish job runs no Rust check. Binding publication to the
-Rust-validated source is tracked in #191 and is due before the cutover slice.
+Rust-validated source is tracked in [#191](https://github.com/gAmUssA/coding-policy/issues/191)
+and is due before the cutover slice.
 
 ## Consequences
 
