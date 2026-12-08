@@ -22,7 +22,7 @@ name: Tests
 #   5. changelog-fragment — PR only: a change to shipped content carries a
 #      changelog.d/ fragment, and the PR edits no manifest version and adds no
 #      CHANGELOG version heading; publish.yml assigns the version on merge.
-# publish.yml reruns lint + diagnostics + the suites + rust-macos before
+# publish.yml reruns lint + diagnostics + the suites + the portable Rust checks before
 # release as defense-in-depth.
 on:
   pull_request:
