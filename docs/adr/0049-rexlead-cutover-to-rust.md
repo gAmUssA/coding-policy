@@ -49,8 +49,8 @@ hold-once fallback that ADR 0029 gives a missing interpreter.
   command of each plugin version builds for a minute or more. uv is no longer needed for
   them.
 - Until any `rex-team.sh` command has run for the installed plugin version, the Stop gate
-  cannot evaluate: a marked lead is held once per stop chain, any other terminal is
-  allowed with a warning.
+  cannot evaluate: a marked lead is held once per stop chain, and every other Rex
+  terminal that is not a worker's is allowed with a stderr warning on each stop.
 - A lead marked by an older plugin version still holds through the fallback after an
   update, until the first `rex-team.sh` command builds the new binaries.
 - The Rust owner refuses a symlink or another user's entry under `$REX_TEAM_HOME/<task>/`

@@ -171,16 +171,16 @@ main() {
 
   echo "== 4. not built, a marked lead =="
   run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
-  expect_block 4 'rexlead is not built'
+  expect_block 4 'no ready rexlead could be located'
   [[ ! -s "$TOOLS/cargo.log" && ! -e "$bare/Library" ]] || fail "4: the hook built or created a cache (cargo=$(cat "$TOOLS/cargo.log" 2>&1))"
   echo "== 5. not built, stop_hook_active =="
   run_hook "$bare" "$TMP/marked" "$LEAD" "" "$ACTIVE"
   expect_silent 5
-  [[ "$ERR" == *'not built'* ]] || fail "5: expected the warning on stderr (err=$ERR)"
+  [[ "$ERR" == *'could be located'* ]] || fail "5: expected the warning on stderr (err=$ERR)"
   echo "== 6. not built, a Rex terminal no up marked =="
   run_hook "$bare" "$TMP/unmarked" "$LEAD" "" '{}'
   expect_silent 6
-  [[ "$ERR" == *'not built'* ]] || fail "6: expected the warning on stderr (err=$ERR)"
+  [[ "$ERR" == *'could be located'* ]] || fail "6: expected the warning on stderr (err=$ERR)"
 
   echo "== 7. the gate exits non-zero, a marked lead =="
   run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=fail
@@ -206,7 +206,7 @@ main() {
   printf 'schema_version: 1\n' > "$marker" || die "cannot restore the marker"
   echo "== 10. the exact marker marks a lead =="
   run_hook "$bare" "$TMP/marked" "$LEAD" "" '{}'
-  expect_block 10 'rexlead is not built'
+  expect_block 10 'no ready rexlead could be located'
 
   echo "== 11. nothing written into the plugin or the cache =="
   if [[ "$(tree_state "$plugin")" == "$plugin_before" && "$(tree_state "$ready")" == "$cache_before" && ! -s "$TOOLS/cargo.log" ]]; then

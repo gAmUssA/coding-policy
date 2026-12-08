@@ -63,7 +63,7 @@ main() {
   fi
   # The bootstrap's own diagnostic is replaced by the reason below.
   if ! located="$(bash "${plugin_root}/skills/rex-teamlead/build-rexlead.sh" --locate 2>/dev/null)"; then
-    hold_once "$input" 'rexlead is not built for this plugin version — run any rex-team.sh command once to build it'
+    hold_once "$input" 'no ready rexlead could be located for this plugin version — run any rex-team.sh command once: it builds rexlead or names what stops it'
     return 0
   fi
   if [[ ! "$located" =~ \"stop\":\"([^\"\\]*)\" ]]; then
