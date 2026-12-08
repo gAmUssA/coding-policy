@@ -185,8 +185,8 @@ t_missing_engine_exits_two() {
 
 # Rust: a fixture with one Cargo package, a stub cargo logging its argv and
 # working directory and exiting $STUB_CARGO_RC, and a fake uname reporting
-# <os>. Sets RC and LOG.
-invoke_rust() { # <fixture> <os> <cargo-rc>
+# <os>; [path-prefix] goes first on PATH. Sets RC and LOG.
+invoke_rust() { # <fixture> <os> <cargo-rc> [path-prefix]
   local d="$1"
   mkdir -p "$d/base/skills/rs/crate" "$d/$2" || die "could not create the Rust fixture directories"
   printf '[package]\nname = "x"\n' > "$d/base/skills/rs/crate/Cargo.toml" || die "could not write the fixture Cargo.toml"
@@ -200,8 +200,36 @@ STUB
   chmod +x "$d/$2/uname" "$d/bin/cargo" || die "could not chmod the Rust fakes"
   LOG="$d/stub.log"; : > "$LOG" || die "could not reset $LOG"
   RC=0
-  PATH="$d/$2:$d/bin:$PATH" STUB_LOG="$LOG" STUB_CARGO_RC="$3" CARGO_BIN="$d/bin/cargo" \
+  PATH="${4:+$4:}$d/$2:$d/bin:$PATH" STUB_LOG="$LOG" STUB_CARGO_RC="$3" CARGO_BIN="$d/bin/cargo" \
     bash "$RUNNER" "$d/base" >/dev/null 2>&1 || RC=$?
+}
+
+# A dirname that exits 1, in <dir>.
+mk_failing_dirname() { # <dir>
+  { mkdir -p "$1" && printf '#!/bin/sh\nexit 1\n' > "$1/dirname" && chmod +x "$1/dirname"; } \
+    || die "could not write the failing dirname in $1"
+}
+
+# A package directory dirname cannot resolve is a finding; cargo never runs elsewhere.
+t_rust_unresolvable_package_is_a_finding() {
+  local d; d=$(make_fixture) || die "could not build the fixture"
+  mk_failing_dirname "$d/nodirname"
+  invoke_rust "$d" Darwin 0 "$d/nodirname"
+  local calls; calls=$(grep -c '^cargo ' "$LOG")
+  rm -rf "$d"
+  assert_eq "exit" "1" "$RC" || return 1
+  assert_eq "cargo not invoked" "0" "$calls"
+}
+
+# With no base argument, a repo root dirname cannot resolve is a setup error.
+t_unresolvable_root_exits_two() {
+  local d; d=$(make_fixture) || die "could not build the fixture"
+  mk_failing_dirname "$d/nodirname"
+  local err; RC=0
+  err="$(cd "$d/base/scripts" && PATH="$d/nodirname:$d/bin:$PATH" STUB_LOG="$d/stub.log" bash "$RUNNER" 2>&1 >/dev/null)" || RC=$?
+  rm -rf "$d"
+  assert_eq "exit" "2" "$RC" || return 1
+  assert_eq "names the repo root" "yes" "$([[ "$err" == *"cannot resolve the repo root"* ]] && echo yes || echo "no: $err")"
 }
 
 t_rust_checks_run_on_macos() {
@@ -275,6 +303,8 @@ run "macOS: a Rust finding exits 1, both checks run"     t_rust_finding_exits_on
 run "elsewhere: the Rust checks are skipped"             t_rust_checks_skip_off_macos
 run "macOS: no cargo with a Cargo package -> exit 2"     t_rust_without_cargo_exits_two
 run "a failing mktemp -> exit 2 naming TMPDIR"           t_mktemp_failure_exits_two
+run "macOS: an unresolvable package dir is a finding"    t_rust_unresolvable_package_is_a_finding
+run "an unresolvable repo root -> exit 2"                t_unresolvable_root_exits_two
 
 echo "== summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed =="
 echo "test-summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} token=${SUMMARY_TOKEN}"

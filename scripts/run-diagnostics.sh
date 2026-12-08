@@ -39,8 +39,10 @@
 #             a fixture tree.
 #             pyright always runs against pyrightconfig.json at the cwd,
 #             independent of base-dir.
-# Exit: 0 if every engine reports zero findings, 1 on any finding, 2 on
-#       setup error (base dir missing, no scripts found, engine absent).
+# Exit: 0 if every engine reports zero findings, 1 on any finding (a Cargo
+#       package whose directory cannot be resolved counts as one), 2 on
+#       setup error (repo root unresolvable, base dir missing, no scripts
+#       found, engine absent).
 
 set -uo pipefail
 
@@ -57,7 +59,10 @@ discard() {
 main() {
   local base="${1:-}"
   if [[ -z "$base" ]]; then
-    base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    if ! base="$(dirname "${BASH_SOURCE[0]}")" || ! base="$(cd "$base/.." 2>/dev/null && pwd)"; then
+      echo "run-diagnostics: cannot resolve the repo root from ${BASH_SOURCE[0]} — pass the base dir as the first argument" >&2
+      return 2
+    fi
   fi
   if [[ ! -d "$base" ]]; then
     echo "run-diagnostics: base dir not found: $base" >&2
@@ -172,7 +177,7 @@ main() {
   if (( rust )); then
     local dir
     for pkg in "${packages[@]}"; do
-      if ! dir="$(cd "$(dirname "$pkg")" && pwd)"; then
+      if ! dir="$(dirname "$pkg")" || ! dir="$(cd "$dir" 2>/dev/null && pwd)"; then
         echo "  ✗ cannot enter the directory of $pkg — check its permissions" >&2
         rc=1
         continue

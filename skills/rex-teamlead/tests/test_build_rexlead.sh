@@ -80,7 +80,8 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 # A plugin copy: the script and the crate's build inputs, nothing else.
 mk_plugin() { # <dir>
   local skill dir="$1"
-  skill="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  skill="$(dirname "${BASH_SOURCE[0]}")" || die "dirname failed on ${BASH_SOURCE[0]}"
+  skill="$(cd "$skill/.." && pwd)" || die "cannot enter the skill directory above $skill"
   mkdir -p "$dir/rexlead-rs" || die "could not create $dir"
   cp "$skill/build-rexlead.sh" "$dir/" || die "could not copy build-rexlead.sh into $dir"
   cp "$skill/rexlead-rs/Cargo.toml" "$skill/rexlead-rs/Cargo.lock" "$dir/rexlead-rs/" || die "could not copy the manifests into $dir"
