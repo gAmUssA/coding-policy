@@ -240,3 +240,89 @@ fn help_prints_usage_on_stdout_and_exits_0() {
             .starts_with("usage: team status [-h] --task TASK\n")
     );
 }
+
+/// Outcomes Python 3.13.17's `int` and `float` give for these option values.
+#[test]
+fn numbers_are_accepted_exactly_where_python_3_13_accepts_them() {
+    let scratch = Scratch::new("numbers");
+    let nines_4300 = "9".repeat(4300);
+    let nines_4301 = "9".repeat(4301);
+    let accepted: &[(&str, &str)] = &[
+        ("--timeout", "\u{663}"),
+        ("--timeout", "\u{661}_\u{660}"),
+        ("--timeout", "\u{ff13}"),
+        ("--timeout", "-\u{663}"),
+        ("--timeout", "\u{a0}5\u{3000}"),
+        ("--timeout", "\u{b}7\u{c}"),
+        ("--timeout", "\u{85}1"),
+        ("--timeout", &nines_4300),
+    ];
+    for (option, value) in accepted {
+        let argv = ["wait", "--task", "t", "--role", "r", option, value];
+        let output = rexlead(&scratch.0, &argv);
+        assert_eq!(output.status.code(), Some(1), "{value:?} should parse");
+    }
+    for value in [
+        "\u{661}.\u{665}",
+        "\u{663}e\u{663}",
+        "\u{2003}1",
+        "1_0e1_0",
+        "+nan",
+        "1e500",
+    ] {
+        let argv = ["standup", "--task", "t", "--timeout", value];
+        assert_eq!(
+            rexlead(&scratch.0, &argv).status.code(),
+            Some(1),
+            "{value:?} should parse"
+        );
+    }
+    let argv = ["board", "--width", "\u{663}\u{663}"];
+    assert_eq!(
+        rexlead(&scratch.0, &argv).status.code(),
+        Some(1),
+        "board --width ٣٣ should parse"
+    );
+
+    let refused: &[(&str, &str, String)] = &[
+        (
+            "wait",
+            "\u{1c}1",
+            "argument --timeout: invalid int value: '\\\\x1c1'".to_string(),
+        ),
+        (
+            "wait",
+            "\u{7f}1",
+            "argument --timeout: invalid int value: '\\\\x7f1'".to_string(),
+        ),
+        (
+            "wait",
+            "+ 1",
+            "argument --timeout: invalid int value: '+ 1'".to_string(),
+        ),
+        (
+            "wait",
+            &nines_4301,
+            format!("argument --timeout: invalid int value: '{nines_4301}'"),
+        ),
+        (
+            "standup",
+            "\u{1c}1.5",
+            "argument --timeout: invalid float value: '\\\\x1c1.5'".to_string(),
+        ),
+        (
+            "standup",
+            "1e_1",
+            "argument --timeout: invalid float value: '1e_1'".to_string(),
+        ),
+    ];
+    for (command, value, message) in refused {
+        let argv: Vec<&str> = if *command == "wait" {
+            vec!["wait", "--task", "t", "--role", "r", "--timeout", value]
+        } else {
+            vec!["standup", "--task", "t", "--timeout", value]
+        };
+        let expected = envelope("usage_error", message);
+        assert_outcome(&rexlead(&scratch.0, &argv), 2, "", &expected, &argv);
+    }
+}
