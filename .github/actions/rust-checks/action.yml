@@ -29,10 +29,11 @@ runs:
       working-directory: skills/rex-teamlead/rexlead-rs
       run: cargo clippy --all-targets --locked -- -D warnings
 
+    # The guard fails a run that executed zero tests, not only a failing one.
     - name: cargo test
       shell: bash
       working-directory: skills/rex-teamlead/rexlead-rs
-      run: cargo test --locked
+      run: bash ../../../scripts/run-cargo-tests.sh Cargo.toml
 
     - uses: astral-sh/setup-uv@v10.3.0
       with:

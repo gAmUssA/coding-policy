@@ -35,8 +35,8 @@
 #
 # Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
 # Cargo package (a Cargo.toml outside any target/ directory) is a suite run
-# with `cargo test --locked`. It passes only when cargo exits 0 and its
-# "test result: ok. <N> passed" lines sum to N > 0. Elsewhere the packages
+# through scripts/run-cargo-tests.sh, which passes only when `cargo test
+# --locked` exits 0 and ran at least one test. Elsewhere the packages
 # are skipped with a note on stderr: rexlead builds on macOS only, and a
 # missing cargo on macOS is the setup error, never a skip.
 #
@@ -73,6 +73,7 @@ set -euo pipefail
 SH_BIN="${SH_BIN:-bash}"
 UV_BIN="${UV_BIN:-uv}"
 CARGO_BIN="${CARGO_BIN:-cargo}"
+CARGO_GUARD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-cargo-tests.sh"
 PY_REQUIRES=">=3.11"
 
 # A dispatcher fault must be distinguishable from a suite's own exit code.
@@ -113,7 +114,7 @@ run_suite() {
   # under `set -u` on bash 3.2 (stock macOS).
   case "$suite" in
     *.py) "$interp" run --no-project --no-python-downloads --python "$PY_REQUIRES" "$suite" ;;
-    */Cargo.toml) "$interp" test --locked --manifest-path "$suite" ;;
+    */Cargo.toml) CARGO_BIN="$interp" "$SH_BIN" "$CARGO_GUARD" "$suite" ;;
     *) "$interp" "$suite" ;;
   esac
 }
@@ -162,22 +163,6 @@ python_verdict() {
   fi
   if (( ran == 0 )); then
     echo "exited 0 but ran zero tests"
-    return 1
-  fi
-}
-
-# Judge a Cargo suite that exited 0 by the sum of cargo's "test result: ok.
-# <N> passed" lines; prints the reason on stdout when it fails the contract.
-CARGO_RE='^test result: ok\. ([0-9]+) passed'
-cargo_verdict() {
-  local output="$1" line ran=0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" =~ $CARGO_RE ]]; then
-      ran=$((ran + BASH_REMATCH[1]))
-    fi
-  done < "$output"
-  if (( ran == 0 )); then
-    echo "exited 0 but cargo ran zero tests"
     return 1
   fi
 }
@@ -328,9 +313,6 @@ main() {
       echo "  ✗ $s — $reason" >&2
       failed+=("$s")
     elif [[ $suite_rc -eq 0 && "$s" == *.py ]] && ! reason="$(python_verdict "$suite_out")"; then
-      echo "  ✗ $s — $reason" >&2
-      failed+=("$s")
-    elif [[ $suite_rc -eq 0 && "$s" == */Cargo.toml ]] && ! reason="$(cargo_verdict "$suite_out")"; then
       echo "  ✗ $s — $reason" >&2
       failed+=("$s")
     elif [[ $suite_rc -eq 0 ]]; then
