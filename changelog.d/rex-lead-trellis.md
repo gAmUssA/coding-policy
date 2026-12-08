@@ -1,5 +1,5 @@
 ---
-bump: patch
+bump: minor
 ---
 ### Added
 
@@ -7,4 +7,4 @@ bump: patch
 
 ### Changed
 
-- **Step 23 of `skills/rex-teamlead/SKILL.md` closes the task's own Rex session at round end** (issue #180, Step 23 part only). The operator asked that finished rounds stop leaving sessions behind. The lead runs `rex session kill <session>` only on the full session id `down` reported, only with no worker left, no open obligation and nothing but the team's `shell` block in the session, and never on its own `REX_SESSION`; otherwise it tells the operator. The Step 2 sweep of older sessions and the do-not-rename delivery line from #180 stay open there.
+- **Step 23 of `skills/rex-teamlead/SKILL.md` offers the operator the task's own Rex session to close at round end** (issue #180, Step 23 part only). The operator asked that finished rounds stop leaving sessions behind. Once `down` reports `workers_left: 0` and `attention` reports no open obligation, the lead reports the full session id `down` named as ready to close, with `rex session kill <session>`, and runs it only on the operator's yes. It never closes another session or its own `REX_SESSION`. The lead never kills on its own judgment: a lone tab or its label does not prove the shell is idle, and `rex session kill` ends every program in the session. This is a process change, hence `minor`. The Step 2 sweep of older sessions and the do-not-rename delivery line from #180 stay open there.

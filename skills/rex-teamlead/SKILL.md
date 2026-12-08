@@ -569,17 +569,17 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down -
 
 If the output carries `warnings`, relay each to the operator before going on: the lead marker was kept, and the retry is named in the warning.
 
-Close the task's own Rex session once the round has left nothing in it:
+Offer the operator the task's own Rex session to close; close it only on their yes:
 
 - `<session>` is the full `session:` id `down` reported in `session`, never a label or a suffix
-- Require `workers_left: 0` from `down`
-- Require `open: 0` from `attention --task <task>`
-- Require `rex session inspect <session> --json` to show one window holding one block, labelled `shell`
-- Require `<session>` to differ from the lead's own `REX_SESSION`
+- With `workers_left: 0` from `down` and `open: 0` from `attention --task <task>`, report `<session>` to the operator as ready to close
+- Give the command with it: `rex session kill <session>` (it ends every program in the session)
+- Run that command only on the operator's yes
+- A tab count, a pane count or a tab label never stands in for that yes
 - Never close a session other than the one `down` reported
-- Every requirement holds: run `rex session kill <session>`
-- A requirement unmet: leave the session open
-- Name the unmet requirement to the operator
+- Never close the lead's own `REX_SESSION`
+- Workers left or an obligation open: leave the session open
+- Name to the operator what keeps it open
 
 Proceed immediately to Step 24, unless the route that brought you here says to finish after this step.
 
