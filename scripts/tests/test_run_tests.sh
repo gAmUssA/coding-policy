@@ -248,7 +248,7 @@ rm -rf "$base"
 
 # --- a test_* file NESTED under tests/ is NOT dispatched as a suite ---
 # `find`'s `*` matches `/`, so `-path '*/tests/test_*.sh'` alone would match
-# `tests/test_fixtures/helper.sh`. The dirname==*/tests filter drops it.
+# `tests/test_fixtures/helper.sh`. The parent-directory==*/tests filter drops it.
 make_base; add_suite "$base" alpha 0
 nested="$base/skills/alpha/tests/test_fixtures"; mkdir -p "$nested" || die "could not create $nested"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$nested/test_helper.sh" || die "could not write $nested/test_helper.sh"       # would fail the run if dispatched

@@ -247,7 +247,7 @@ main() {
   # matches `/` too, so it still matches a NESTED file like
   # `tests/test_fixtures/helper.sh`. The direct-child requirement can't be
   # expressed portably in `-path`, so discovery casts wide here and the
-  # collection loop below enforces `dirname == */tests`.
+  # collection loop below enforces a parent directory matching `*/tests`.
   if ! find "$base" -type f \( -path '*/tests/test_*.sh' -o -path '*/tests/test_*.py' \) -print0 | sort -z > "$tmplist"; then
     discard "$tmplist"
     echo "run-tests: suite discovery (find) failed under $base" >&2
@@ -263,7 +263,7 @@ main() {
   local s
   while IFS= read -r -d '' s; do
     [[ -n "$s" ]] || continue
-    [[ "$(dirname "$s")" == */tests ]] || continue
+    [[ "${s%/*}" == */tests ]] || continue
     suites+=("$s")
   done < "$tmplist"
   discard "$tmplist"
