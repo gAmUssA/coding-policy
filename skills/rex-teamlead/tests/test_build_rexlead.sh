@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# Outcome-based tests for skills/rex-teamlead/build-rexlead.sh.
+#
+# The script and the crate's sources are copied into a temp plugin per run,
+# and every case uses its own temp HOME, so the real cache is never touched.
+#
+# The harness drops `set -e` to aggregate results, so every fixture-setup
+# command is checked explicitly and aborts with a fatal diagnostic on failure
+# (rules/error-handling.md aggregate-reporting carve-out).
+#
+# Selection: cases 1-5 run on every host; a fake `uname` first on PATH
+# reports the platform each needs. Cases 6-12 build with the real cargo and
+# run only where `uname -s` is Darwin and `uname -m` is arm64, the one
+# platform the script builds on; elsewhere the harness names them skipped.
+# On that platform a missing cargo or jq fails the run, never skips it.
+#
+# Covers:
+#   1. Usage            -> any argument is usage_error, exit 2.
+#   2. Platform         -> Linux and Intel macOS are setup_error, no cache.
+#   3. Unwritable cache -> setup_error naming the cache, nothing written.
+#   4. No cargo         -> setup_error naming cargo, no binary, no staging.
+#   5. Missing source   -> setup_error naming the reinstall command.
+#   6. Cold build       -> a read-only plugin builds into the 0700 cache, the
+#                          binary answers, the plugin tree is unchanged.
+#   7. Warm cache       -> answers without cargo on PATH, built false.
+#   8. New source       -> a changed source file builds under a new key.
+#   9. Concurrent       -> three first runs all succeed with one binary and
+#                          leave no staging directory.
+#  10. Offline          -> a crate whose dependency is not cached fails the
+#                          fetch step with a setup_error naming the log.
+#  11. Compile error    -> fails the build step, publishes nothing.
+#  12. Consumer config  -> a consumer's .cargo/config.toml, toolchain file
+#                          and RUSTFLAGS do not reach the build.
+#
+# Run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
+set -uo pipefail
+
+SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
+unset TEST_SUMMARY_TOKEN
+
+#: The cases that need a real Apple Silicon build.
+readonly MACOS_CASES=7
+
+die() { echo "fatal: $*" >&2; exit 2; }
+
+cleanup() {
+  if [[ -n "${TMP:-}" ]]; then
+    chmod -R u+w "$TMP" 2>/dev/null || echo "warn: could not make $TMP writable" >&2
+    rm -rf "$TMP" || echo "warn: could not remove $TMP" >&2
+  fi
+  return 0
+}
+
+pass() { PASS=$((PASS+1)); }
+fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
+
+# A plugin copy: the script and the crate's build inputs, nothing else.
+mk_plugin() { # <dir>
+  local skill dir="$1"
+  skill="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  mkdir -p "$dir/rexlead-rs" || die "could not create $dir"
+  cp "$skill/build-rexlead.sh" "$dir/" || die "could not copy build-rexlead.sh into $dir"
+  cp "$skill/rexlead-rs/Cargo.toml" "$skill/rexlead-rs/Cargo.lock" "$dir/rexlead-rs/" || die "could not copy the manifests into $dir"
+  cp -R "$skill/rexlead-rs/src" "$dir/rexlead-rs/src" || die "could not copy the sources into $dir"
+}
+
+# A fake uname reporting <os> for -s and <arch> for -m, in <bindir>.
+mk_uname() { # <bindir> <os> <arch>
+  mkdir -p "$1" || die "could not create $1"
+  cat > "$1/uname" <<UNAME || die "could not write $1/uname"
+#!/bin/sh
+case "\$1" in -s) echo $2 ;; -m) echo $3 ;; *) exit 64 ;; esac
+UNAME
+  chmod +x "$1/uname" || die "could not chmod $1/uname"
+}
+
+# Every path and file digest under <dir>, for before/after comparison.
+tree_state() { # <dir>
+  (cd "$1" && find . -print | LC_ALL=C sort && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort)
+}
+
+# Runs build-rexlead.sh of <plugin> with HOME=<home>; sets OUT, ERR, RC.
+build() { # <plugin> <home> [env assignments...]
+  local plugin="$1" home="$2"
+  shift 2
+  OUT="$(env HOME="$home" "$@" bash "$plugin/build-rexlead.sh" 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+}
+
+# True when ERR is one setup_error envelope whose message contains <text>.
+setup_error_names() { # <text>
+  printf '%s' "$ERR" | jq -e --arg t "$1" '.error.code == "setup_error" and (.error.message | contains($t))' >/dev/null 2>&1
+}
+
+portable_cases() {
+  local plugin="$TMP/plugin" bin="$TMP/bin-darwin" home
+  mk_plugin "$plugin"
+  mk_uname "$bin" Darwin arm64
+
+  # 1. Usage.
+  OUT="$(env HOME="$TMP/h1" PATH="$bin:$PATH" bash "$plugin/build-rexlead.sh" now 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERR" | jq -e '.error.code == "usage_error"' >/dev/null 2>&1; then
+    pass; else fail "usage: expected exit 2 usage_error, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 2. Platform.
+  local platform os arch
+  for platform in "Linux x86_64" "Darwin x86_64"; do
+    os="${platform% *}" arch="${platform#* }"
+    mk_uname "$TMP/bin-$os-$arch" "$os" "$arch"
+    home="$TMP/h2-$os-$arch"
+    build "$plugin" "$home" PATH="$TMP/bin-$os-$arch:$PATH"
+    if [[ $RC -eq 1 && -z "$OUT" && ! -e "$home" ]] && setup_error_names "macOS on Apple Silicon" && setup_error_names "$os $arch"; then
+      pass; else fail "platform $platform: expected setup_error and no cache, got rc=$RC out=$OUT err=$ERR"; fi
+  done
+
+  # 3. Unwritable cache.
+  home="$TMP/h3"
+  mkdir -p "$home/Library/Caches" || die "could not create $home/Library/Caches"
+  chmod 555 "$home/Library/Caches" || die "could not make $home/Library/Caches read-only"
+  build "$plugin" "$home" PATH="$bin:$PATH"
+  if [[ $RC -eq 1 && -z "$OUT" && ! -e "$home/Library/Caches/coding-policy" ]] && setup_error_names "cannot write the cache $home/Library/Caches/coding-policy/rexlead"; then
+    pass; else fail "unwritable cache: expected setup_error naming the cache, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 4. No cargo.
+  local dir
+  for dir in /usr/bin /bin; do
+    [[ ! -e "$dir/cargo" ]] || die "$dir/cargo exists, so a PATH without cargo cannot be built here"
+  done
+  home="$TMP/h4"
+  build "$plugin" "$home" PATH="$bin:/usr/bin:/bin"
+  local cache="$home/Library/Caches/coding-policy/rexlead"
+  [[ -d "$cache" ]] || die "the no-cargo case expected the cache at $cache to exist"
+  if [[ $RC -eq 1 && -z "$OUT" ]] && setup_error_names "cargo not found on PATH" \
+    && [[ -z "$(find "$cache" -type f -name rexlead -o -name '.stage.*')" ]]; then
+    pass; else fail "no cargo: expected setup_error naming cargo and nothing published, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 5. Missing source.
+  local bare="$TMP/bare"
+  mkdir -p "$bare" || die "could not create $bare"
+  cp "$plugin/build-rexlead.sh" "$bare/" || die "could not copy build-rexlead.sh into $bare"
+  build "$bare" "$TMP/h5" PATH="$bin:$PATH"
+  if [[ $RC -eq 1 && -z "$OUT" ]] && setup_error_names "tessl install gamussa/coding-policy"; then
+    pass; else fail "missing source: expected setup_error naming the reinstall, got rc=$RC out=$OUT err=$ERR"; fi
+}
+
+macos_cases() {
+  command -v cargo >/dev/null || { fail "cargo is required on macOS arm64 — install Rust 1.100+ (\`brew install rust\`)"; return; }
+  # A rustup proxy finds its toolchains through RUSTUP_HOME, else $HOME/.rustup; each case runs under a temp HOME.
+  if [[ -z "${RUSTUP_HOME:-}" ]] && command -v rustup >/dev/null; then
+    RUSTUP_HOME="$(rustup show home)" || die "rustup show home failed — check the rustup installation"
+    export RUSTUP_HOME
+  fi
+  local plugin="$TMP/mplugin" home="$TMP/m6" cache binary before
+  mk_plugin "$plugin"
+  before="$(tree_state "$plugin")"
+  chmod -R a-w "$plugin" || die "could not make $plugin read-only"
+
+  # 6. Cold build from a read-only plugin.
+  build "$plugin" "$home" PATH="$PATH"
+  cache="$home/Library/Caches/coding-policy/rexlead"
+  binary="$(printf '%s' "$OUT" | jq -r 'select(.built == true) | .binary' 2>/dev/null)"
+  local answer mode
+  answer="$("$binary" status --task t1 2>&1)"
+  mode="$(stat -f '%Lp' "$cache" 2>/dev/null)"
+  if [[ $RC -eq 0 && -z "$ERR" && "$binary" == "$cache"/arm64-*/rexlead && "$mode" == 700 ]] \
+    && printf '%s' "$answer" | jq -e '.error.code == "not_ported"' >/dev/null 2>&1 \
+    && [[ "$(tree_state "$plugin")" == "$before" ]] \
+    && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
+    pass; else fail "cold build: expected a built binary in the 0700 cache and an unchanged plugin, got rc=$RC out=$OUT err=$ERR mode=$mode answer=$answer"; fi
+
+  # 7. Warm cache without cargo.
+  build "$plugin" "$home" PATH="/usr/bin:/bin"
+  if [[ $RC -eq 0 && -z "$ERR" ]] && printf '%s' "$OUT" | jq -e --arg b "$binary" '.built == false and .binary == $b' >/dev/null 2>&1; then
+    pass; else fail "warm cache: expected the cached binary without cargo, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 8. A changed source builds under a new key.
+  local changed="$TMP/mchanged"
+  mk_plugin "$changed"
+  printf '\n// A changed source file.\n' >> "$changed/rexlead-rs/src/main.rs" || die "could not change $changed"
+  build "$changed" "$home" PATH="$PATH"
+  local second
+  second="$(printf '%s' "$OUT" | jq -r 'select(.built == true) | .binary' 2>/dev/null)"
+  if [[ $RC -eq 0 && -x "$second" && "$second" != "$binary" && -x "$binary" ]]; then
+    pass; else fail "new source: expected a second binary under a new key, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 9. Concurrent first runs.
+  home="$TMP/m9"
+  local n
+  for n in 1 2 3; do
+    (env HOME="$home" bash "$plugin/build-rexlead.sh" > "$TMP/c$n.out" 2> "$TMP/c$n.err"; echo $? > "$TMP/c$n.rc") &
+  done
+  wait
+  local paths ok=1
+  for n in 1 2 3; do
+    [[ "$(cat "$TMP/c$n.rc")" == 0 && ! -s "$TMP/c$n.err" ]] || ok=0
+  done
+  paths="$(cat "$TMP"/c[123].out | jq -r .binary 2>/dev/null | sort -u)"
+  cache="$home/Library/Caches/coding-policy/rexlead"
+  answer="$("$paths" status --task t1 2>&1)"
+  if (( ok )) && [[ "$(printf '%s\n' "$paths" | wc -l | tr -d ' ')" == 1 && -x "$paths" ]] \
+    && printf '%s' "$answer" | jq -e '.error.code == "not_ported"' >/dev/null 2>&1 \
+    && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
+    pass; else fail "concurrent: expected three successes on one binary and no staging left, got paths=$paths errs=$(cat "$TMP"/c[123].err)"; fi
+
+  # 10. Offline with a dependency the cache lacks.
+  local offline="$TMP/moffline"
+  mkdir -p "$offline/rexlead-rs/src" || die "could not create $offline"
+  cp "$plugin/build-rexlead.sh" "$offline/" || die "could not copy build-rexlead.sh into $offline"
+  printf '[package]\nname = "rexlead"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nitoa = "=1.0.11"\n' > "$offline/rexlead-rs/Cargo.toml" || die "could not write the offline manifest"
+  printf 'fn main() {}\n' > "$offline/rexlead-rs/src/main.rs" || die "could not write the offline source"
+  printf 'version = 4\n\n[[package]]\nname = "itoa"\nversion = "1.0.11"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566673b"\n\n[[package]]\nname = "rexlead"\nversion = "0.1.0"\ndependencies = [\n "itoa",\n]\n' > "$offline/rexlead-rs/Cargo.lock" || die "could not write the offline lock"
+  home="$TMP/m10"
+  build "$offline" "$home" PATH="$PATH" CARGO_NET_OFFLINE=true
+  local log
+  log="$(printf '%s' "$ERR" | jq -r '.error.message' 2>/dev/null | sed -n 's/.*output is in \(.*\)$/\1/p')"
+  if [[ $RC -eq 1 && -z "$OUT" && -s "$log" ]] && setup_error_names "could not fetch" \
+    && [[ -z "$(find "$home" -name rexlead -type f)" ]]; then
+    pass; else fail "offline: expected a fetch setup_error naming a kept log, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 11. A compile error.
+  local broken="$TMP/mbroken"
+  mk_plugin "$broken"
+  printf 'fn broken( {\n' >> "$broken/rexlead-rs/src/main.rs" || die "could not break $broken"
+  home="$TMP/m11"
+  build "$broken" "$home" PATH="$PATH"
+  if [[ $RC -eq 1 && -z "$OUT" ]] && setup_error_names "could not build rexlead" \
+    && [[ -z "$(find "$home" -name rexlead -type f)" ]]; then
+    pass; else fail "compile error: expected a build setup_error and nothing published, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 12. A consumer's cargo configuration does not reach the build.
+  local consumer="$TMP/consumer"
+  mkdir -p "$consumer/.cargo" || die "could not create $consumer"
+  printf '[build]\ntarget-dir = "%s"\nrustflags = ["--bogus-flag"]\n' "$consumer/redirected" > "$consumer/.cargo/config.toml" || die "could not write the consumer config"
+  printf '[toolchain]\nchannel = "0.0.1"\n' > "$consumer/rust-toolchain.toml" || die "could not write the consumer toolchain file"
+  home="$TMP/m12"
+  OUT="$(cd "$consumer" && env HOME="$home" RUSTFLAGS="--bogus-flag" CARGO_TARGET_DIR="$consumer/redirected" bash "$plugin/build-rexlead.sh" 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  if [[ $RC -eq 0 && -z "$ERR" && ! -e "$consumer/redirected" ]] && printf '%s' "$OUT" | jq -e '.built == true' >/dev/null 2>&1; then
+    pass; else fail "consumer config: expected a clean build ignoring the consumer's cargo settings, got rc=$RC out=$OUT err=$ERR"; fi
+}
+
+main() {
+  command -v jq >/dev/null 2>&1 || die "jq is required — install it ('brew install jq' or 'apt install jq')"
+  TMP="$(mktemp -d -t build-rexlead-test.XXXXXX)" || die "mktemp failed"
+  trap cleanup EXIT
+  PASS=0; FAIL=0
+
+  portable_cases
+  if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]]; then
+    macos_cases
+  else
+    echo "note: skipped ${MACOS_CASES} cases that build with cargo; they run on macOS arm64 only" >&2
+  fi
+
+  echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
+  (( FAIL == 0 ))
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
