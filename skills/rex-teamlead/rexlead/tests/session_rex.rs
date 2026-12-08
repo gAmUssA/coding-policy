@@ -268,6 +268,7 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 fn alive(pid: &str) -> bool {
+    let _fork = fake_rex::spawning();
     std::process::Command::new("/bin/kill")
         .args(["-0", pid])
         .stderr(std::process::Stdio::null())

@@ -421,11 +421,14 @@ fn test_a_merge_in_progress_is_partial_work() {
         git(w, &["checkout", "-q", "-"]);
         std::fs::write(w.join("lib.py"), "main\n").expect("main");
         commit_all(w, "main");
-        let merged = std::process::Command::new("git")
-            .args(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "side"])
-            .current_dir(w)
-            .output()
-            .expect("merge");
+        let merged = {
+            let _fork = fake_rex::spawning();
+            std::process::Command::new("git")
+                .args(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "side"])
+                .current_dir(w)
+                .output()
+                .expect("merge")
+        };
         assert_eq!(
             merged.status.code(),
             Some(1),

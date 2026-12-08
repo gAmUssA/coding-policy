@@ -495,8 +495,30 @@ impl EventStream for Stream {
     }
 }
 
+/// The test threads of one binary share one process. A child spawned while a
+/// command holds a task lock carries that lock's descriptor until its exec, so
+/// a released `flock` stays held and the next non-waiting try reads it as busy.
+/// Commands therefore run exclusively ([`exclusive`]), and every child a test
+/// spawns itself takes [`spawning`].
+static FORKS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Held while a command runs: no test thread spawns a child meanwhile.
+pub fn exclusive() -> std::sync::RwLockWriteGuard<'static, ()> {
+    FORKS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Held while a test spawns a child of its own.
+pub fn spawning() -> std::sync::RwLockReadGuard<'static, ()> {
+    FORKS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// `git <args>` in `cwd`, which must succeed.
 pub fn git(cwd: &Path, args: &[&str]) {
+    let _fork = spawning();
     let done = Command::new("git")
         .args(args)
         .current_dir(cwd)
@@ -510,6 +532,7 @@ pub fn git(cwd: &Path, args: &[&str]) {
 }
 
 pub fn git_out(cwd: &Path, args: &[&str]) -> String {
+    let _fork = spawning();
     let done = Command::new("git")
         .args(args)
         .current_dir(cwd)
@@ -639,6 +662,7 @@ impl Fixture {
             which: self.which.borrow().clone(),
             timings: self.timings.get(),
         };
+        let _only = exclusive();
         let outcome = rexlead::run_with_seams(
             &argv_os,
             &env,

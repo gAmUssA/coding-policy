@@ -219,11 +219,14 @@ fn test_git_failure_withholds_stderr() {
     let f = Fixture::new("up-git-secret");
     let token = format!("ghp_{}", "0".repeat(36)); // Synthetic token; never a credential.
     git(&f.repo, &["config", "--local", "core.bare", &token]);
-    let failed = std::process::Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .current_dir(&f.repo)
-        .output()
-        .expect("git");
+    let failed = {
+        let _fork = fake_rex::spawning();
+        std::process::Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .current_dir(&f.repo)
+            .output()
+            .expect("git")
+    };
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains(&token));
     let ran = up(&f, &FakeRex::new());
@@ -552,13 +555,16 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
                 prefix.push((*name).into());
             }
             assert_eq!(argv.get(..prefix.len()), Some(&prefix[..]), "{agent}");
-            let started = std::process::Command::new(&argv[0])
-                .args(&argv[1..])
-                .env_clear()
-                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-                .envs(keys.iter().chain(&cloud).map(|(k, v)| (k, v)))
-                .output()
-                .expect("run the launch argv");
+            let started = {
+                let _fork = fake_rex::spawning();
+                std::process::Command::new(&argv[0])
+                    .args(&argv[1..])
+                    .env_clear()
+                    .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                    .envs(keys.iter().chain(&cloud).map(|(k, v)| (k, v)))
+                    .output()
+                    .expect("run the launch argv")
+            };
             assert!(started.status.success(), "{agent}");
             let printed = String::from_utf8_lossy(&started.stdout).into_owned();
             let names: Vec<&str> = printed

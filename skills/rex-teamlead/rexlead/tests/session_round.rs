@@ -7,7 +7,7 @@
 mod fake_rex;
 mod support;
 
-use fake_rex::{FakeRex, Fixture, git, git_out, head, s};
+use fake_rex::{FakeRex, Fixture, git, git_out, head, s, spawning};
 use rexlead::json::{self, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -563,51 +563,112 @@ fn test_a_reconnecting_spawn_marks_the_terminal_again() {
     );
 }
 
+/// A `rex` shared by separate processes: one session, every launched block listed live.
+const PROCESS_REX: &str = r#"#!/bin/sh
+s="$(dirname "$0")/../rex-state"
+case "$1" in
+  ls) printf '%s' '{"sessions": [{"session_id": "session:s1", "label": "team"}]}' ;;
+  new) printf '%s' '{"session_id": "session:s1", "initial_windows": [{"window_id": "window:shell", "block_ids": ["block:lead"]}]}' ;;
+  run) echo "block:b$$" >> "$s/blocks"; printf '{"window_id": "window:w%s", "block_ids": ["block:b%s"], "revision": 2}' "$$" "$$" ;;
+  do)
+    case "$5" in
+      *set_window_label*) printf '%s' '[{"revision":3}]' ;;
+      *list_blocks*)
+        out='{"blocks": [{"block_id": "block:lead"}'
+        while read -r b; do out="$out, {\"block_id\": \"$b\"}"; done < "$s/blocks"
+        printf '%s]}' "$out" ;;
+      *) printf '%s' '{"records": [{"app": "claude-code", "state": "idle", "updated_at": "2026-12-07T09:31:00-05:00"}]}' ;;
+    esac ;;
+  events) exec sleep 1 ;;
+  capture) printf 'welcome\n' ;;
+  api|send-key|block) ;;
+  *) exit 9 ;;
+esac
+"#;
+
 #[test]
 fn test_spawns_and_downs_of_two_tasks_in_separate_processes_never_leave_a_lead_with_workers_unmarked()
  {
-    // Python forks two processes; here two threads each run the commands with
-    // their own store, whose `flock` excludes the other's as a process's would.
+    // Two processes of the built binary, as Python forks two: each its own store, excluded by `flock`.
+    // One repository per task, so git's own lock files never race; the marker is what is under test.
     let (f, marker) = lead("mk-concurrent");
     let fake = FakeRex::new();
     up(&f, &fake, "t1");
-    up(&f, &fake, "t2");
-    let env: Vec<(String, std::ffi::OsString)> = f.env.borrow().clone();
-    let now = f.now();
+    let second = f.root().join("repo2");
+    std::fs::create_dir_all(&second).expect("repo2");
+    git(&second, &["init", "-q", "-b", "main"]);
+    git(
+        &second,
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    let second = second.display().to_string();
+    assert_eq!(
+        f.cli(&fake, &["up", "--task", "t2", "--repo", &second])
+            .code,
+        0
+    );
+    let bin = f.root().join("bin");
+    let state = f.root().join("rex-state");
+    std::fs::create_dir_all(&bin).expect("bin");
+    std::fs::create_dir_all(&state).expect("rex state");
+    std::fs::write(state.join("blocks"), "").expect("blocks");
+    for (name, body) in [("rex", PROCESS_REX), ("claude", "#!/bin/sh\nexit 0\n")] {
+        std::fs::write(bin.join(name), body).expect("fake");
+        std::fs::set_permissions(
+            bin.join(name),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("chmod");
+    }
+    let mut env: Vec<(String, std::ffi::OsString)> = f.env.borrow().clone();
+    env.push(("REX_TEAM_REX_BIN".into(), bin.join("rex").into_os_string()));
+    let mut path = bin.into_os_string();
+    path.push(":/usr/bin:/bin");
+    if let Some(dir) = std::env::var_os("PATH") {
+        path.push(":");
+        path.push(dir);
+    }
+    env.push(("PATH".into(), path));
     let threads: Vec<_> = ["t2", "t1"]
         .into_iter()
         .map(|task| {
             let env = env.clone();
-            std::thread::Builder::new()
-                .stack_size(rexlead::json::STACK_BYTES)
-                .spawn(move || {
-                    for _ in 0..3 {
-                        for argv in [
-                            vec![
-                                "spawn", "--task", task, "--role", "dev", "--agent", "claude",
-                            ],
-                            vec!["down", "--task", task],
-                        ] {
-                            let fake = FakeRex::new();
-                            let seams = rexlead::commands::session::Seams {
-                                transport: Rc::new(fake_rex::FakeTransport(fake)),
-                                which: Rc::new(|_: &str| true),
-                                timings: Default::default(),
-                            };
-                            let argv: Vec<std::ffi::OsString> =
-                                argv.iter().map(Into::into).collect();
-                            let outcome = rexlead::run_with_seams(
-                                &argv,
-                                &rexlead::context::Env::of(env.clone()),
-                                Box::new(move || now),
-                                Box::new(|| "0".repeat(16)),
-                                seams,
-                            );
-                            assert_eq!(outcome.code, 0, "{argv:?}: {}", outcome.stderr);
-                        }
+            std::thread::spawn(move || {
+                for _ in 0..3 {
+                    for argv in [
+                        vec![
+                            "spawn", "--task", task, "--role", "dev", "--agent", "claude",
+                        ],
+                        vec!["down", "--task", task],
+                    ] {
+                        let done = {
+                            let _fork = spawning();
+                            std::process::Command::new(env!("CARGO_BIN_EXE_rexlead"))
+                                .args(&argv)
+                                .env_clear()
+                                .envs(env.iter().map(|(k, v)| (k, v)))
+                                .output()
+                                .expect("rexlead")
+                        };
+                        assert_eq!(
+                            done.status.code(),
+                            Some(0),
+                            "{argv:?}: {}",
+                            String::from_utf8_lossy(&done.stderr)
+                        );
                     }
-                })
-                .expect("thread")
+                }
+            })
         })
         .collect();
     for thread in threads {
