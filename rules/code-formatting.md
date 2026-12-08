@@ -21,6 +21,7 @@ alwaysApply: true
 | Swift | swift-format or SwiftFormat | SwiftLint |
 | TypeScript | Prettier | ESLint |
 | Python | Ruff (`ruff format`) | Ruff (`ruff check`) |
+| Rust | rustfmt (`cargo fmt`) | clippy, `-D warnings` |
 | Shell | shfmt | shellcheck |
 
 ## CI Integration

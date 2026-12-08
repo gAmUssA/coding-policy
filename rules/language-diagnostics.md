@@ -18,6 +18,7 @@ alwaysApply: true
 | Swift | Xcode build with `SWIFT_TREAT_WARNINGS_AS_ERRORS`, SwiftLint |
 | TypeScript | `tsc --noEmit` under `strict` |
 | Python | pyright |
+| Rust | `cargo clippy --all-targets --locked -- -D warnings` |
 | Shell | shellcheck |
 
 ## Findings Are Non-Dismissible Without Cause
@@ -30,7 +31,7 @@ alwaysApply: true
 ## Gate It Deterministically
 
 - CI runs the engine's headless form as a gate at zero findings, before tests, alongside format/lint (see `rules/code-formatting.md` CI Integration)
-- In this repo the gate is `scripts/run-diagnostics.sh`; `hooks/stop-handoff-hygiene.sh` runs the same engines over the changed set before handoff
+- In this repo the gate is `scripts/run-diagnostics.sh`; `hooks/stop-handoff-hygiene.sh` runs shellcheck and pyright over the changed set before handoff
 - "Don't ignore the warnings" enforced by memory is not a gate — a deterministic check nobody runs does not exist (see `rules/script-delegation.md`)
 - Before handoff, the agent runs the same gate command CI runs and clears every finding, scoped to the changed set only where the gate supports it
 - The Stop hook blocks the handoff on the engine's error and warning tiers only

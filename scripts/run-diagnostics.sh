@@ -6,8 +6,16 @@
 # scripts/run-tests.sh — CI calls it on every PR (tests.yml) before the
 # unit suites.
 #
-# Both engines always run (explicit rc capture, not error suppression per
+# Every engine always runs (explicit rc capture, not error suppression per
 # rules/error-handling.md) so one invocation surfaces every finding.
+#
+# Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
+# Cargo package under the scanned roots (a Cargo.toml outside any target/
+# directory) also runs `cargo fmt --check` and `cargo clippy --all-targets
+# --locked -- -D warnings`, and cargo becomes a required engine. Each cargo
+# command runs from its package's directory, so rustup honors the toolchain
+# that directory's rust-toolchain.toml pins. Elsewhere the packages are
+# skipped with a note: rexlead builds on macOS only.
 #
 # `set -uo pipefail`, not `set -euo pipefail`: this script takes
 # rules/error-handling.md Shell Error Handling's carve-out for a script
@@ -21,6 +29,8 @@
 #
 # Output:
 #   stderr: each engine's native findings plus per-engine progress.
+#   env   : CARGO_BIN names the cargo binary (default cargo), so the
+#           runner's own test can stub it.
 # Usage: scripts/run-diagnostics.sh [base-dir]
 #   base-dir  Tree whose skills/, scripts/, hooks/, .github/actions/, and
 #             .github/codex-review/ are scanned for shell scripts.
@@ -29,8 +39,10 @@
 #             a fixture tree.
 #             pyright always runs against pyrightconfig.json at the cwd,
 #             independent of base-dir.
-# Exit: 0 if both engines report zero findings, 1 on any finding, 2 on
-#       setup error (base dir missing, no scripts found, engine absent).
+# Exit: 0 if every engine reports zero findings, 1 on any finding (a Cargo
+#       package whose directory cannot be resolved counts as one), 2 on
+#       setup error (repo root unresolvable, base dir missing, no scripts
+#       found, engine absent).
 
 set -uo pipefail
 
@@ -47,20 +59,15 @@ discard() {
 main() {
   local base="${1:-}"
   if [[ -z "$base" ]]; then
-    base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    if ! base="$(dirname "${BASH_SOURCE[0]}")" || ! base="$(cd "$base/.." 2>/dev/null && pwd)"; then
+      echo "run-diagnostics: cannot resolve the repo root from ${BASH_SOURCE[0]} — pass the base dir as the first argument" >&2
+      return 2
+    fi
   fi
   if [[ ! -d "$base" ]]; then
     echo "run-diagnostics: base dir not found: $base" >&2
     return 2
   fi
-
-  local engine
-  for engine in shellcheck pyright; do
-    if ! command -v "$engine" >/dev/null 2>&1; then
-      echo "run-diagnostics: $engine not installed — install it in CI (see .github/workflows/tests.yml)" >&2
-      return 2
-    fi
-  done
 
   local roots=()
   [[ -d "$base/skills" ]] && roots+=("$base/skills")
@@ -81,9 +88,55 @@ main() {
     return 2
   fi
 
+  local packages=() pkg pkglist os
+  if ! pkglist="$(mktemp 2>/dev/null)"; then
+    echo "run-diagnostics: cannot create a temp file — make TMPDIR (${TMPDIR:-/tmp}) exist and be writable, then rerun" >&2
+    return 2
+  fi
+  if ! find "${roots[@]}" -type f -name Cargo.toml -not -path '*/target/*' -print0 | sort -z > "$pkglist"; then
+    discard "$pkglist"
+    echo "run-diagnostics: Cargo package discovery (find) failed under $base" >&2
+    return 2
+  fi
+  while IFS= read -r -d '' pkg; do
+    [[ -n "$pkg" ]] && packages+=("$pkg")
+  done < "$pkglist"
+  discard "$pkglist"
+  if ! os="$(uname -s)"; then
+    echo "run-diagnostics: uname -s failed — cannot tell whether the Rust checks apply" >&2
+    return 2
+  fi
+  local rust=0
+  if [[ ${#packages[@]} -gt 0 && "$os" == Darwin ]]; then
+    rust=1
+  elif [[ ${#packages[@]} -gt 0 ]]; then
+    echo "run-diagnostics: note: skipped rustfmt and clippy for ${#packages[@]} Cargo package(s) — they run on macOS only" >&2
+  fi
+
+  local engine
+  for engine in shellcheck pyright; do
+    if ! command -v "$engine" >/dev/null 2>&1; then
+      echo "run-diagnostics: $engine not installed — install it in CI (see .github/workflows/tests.yml)" >&2
+      return 2
+    fi
+  done
+  # An absolute cargo path survives the per-package cd below.
+  local cargo=""
+  if (( rust )); then
+    if ! cargo="$(command -v "${CARGO_BIN:-cargo}" 2>/dev/null)"; then
+      echo "run-diagnostics: ${CARGO_BIN:-cargo} not installed — install it in CI (see .github/workflows/tests.yml)" >&2
+      return 2
+    fi
+    [[ "$cargo" == /* ]] || cargo="$PWD/$cargo"
+  fi
+
   # NUL-safe discovery (a Unix path may contain spaces or newlines). A temp
   # file keeps find's exit observable through the pipe (see run-tests.sh).
-  local tmplist; tmplist="$(mktemp)"
+  local tmplist
+  if ! tmplist="$(mktemp 2>/dev/null)"; then
+    echo "run-diagnostics: cannot create a temp file — make TMPDIR (${TMPDIR:-/tmp}) exist and be writable, then rerun" >&2
+    return 2
+  fi
   if ! find "${roots[@]}" -type f -name '*.sh' -print0 | sort -z > "$tmplist"; then
     discard "$tmplist"
     echo "run-diagnostics: shell-script discovery (find) failed under $base" >&2
@@ -120,6 +173,32 @@ main() {
     rc=1
   fi
   echo "" >&2
+
+  if (( rust )); then
+    local dir
+    for pkg in "${packages[@]}"; do
+      if ! dir="$(dirname "$pkg")" || ! dir="$(cd "$dir" 2>/dev/null && pwd)"; then
+        echo "  ✗ cannot enter the directory of $pkg — check its permissions" >&2
+        rc=1
+        continue
+      fi
+      echo "▶ rustfmt ($pkg)" >&2
+      if (cd "$dir" && "$cargo" fmt --check --manifest-path "$dir/Cargo.toml"); then
+        echo "  ✓ rustfmt clean" >&2
+      else
+        echo "  ✗ rustfmt findings" >&2
+        rc=1
+      fi
+      echo "▶ clippy ($pkg)" >&2
+      if (cd "$dir" && "$cargo" clippy --all-targets --locked --manifest-path "$dir/Cargo.toml" -- -D warnings); then
+        echo "  ✓ clippy clean" >&2
+      else
+        echo "  ✗ clippy findings" >&2
+        rc=1
+      fi
+      echo "" >&2
+    done
+  fi
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $rc -eq 0 ]]; then

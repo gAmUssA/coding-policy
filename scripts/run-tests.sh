@@ -33,6 +33,13 @@
 # suite exiting 0 passes only when unittest's final "Ran <N> test(s)" line
 # reports N > 0 (Python 3.11 exits 0 on zero tests).
 #
+# Rust (docs/adr/0047-rexlead-in-rust.md): where `uname -s` is Darwin, each
+# Cargo package (a Cargo.toml outside any target/ directory) is a suite run
+# through scripts/run-cargo-tests.sh, which passes only when `cargo test
+# --locked` exits 0 and ran at least one test. Elsewhere the packages
+# are skipped with a note on stderr: rexlead builds on macOS only, and a
+# missing cargo on macOS is the setup error, never a skip.
+#
 # Output contract (rules/script-delegation.md — structured stdout):
 #   stdout: one JSON object, the run summary —
 #     {"suites": N, "passed": P, "failed": F, "failures": ["<path>", ...]}
@@ -44,7 +51,8 @@
 #              (the script's parent's parent). The optional arg exists so
 #              the runner's own test can point it at a fixture tree.
 # Exit:  0 if every suite passes, 1 if any suite fails, 2 on setup error
-#        (base dir missing, or no suite found).
+#        (the runner's own directory unresolvable, base dir missing, or no
+#        suite found).
 
 set -euo pipefail
 
@@ -65,6 +73,9 @@ set -euo pipefail
 # is testable without breaking PATH for the harness itself.
 SH_BIN="${SH_BIN:-bash}"
 UV_BIN="${UV_BIN:-uv}"
+CARGO_BIN="${CARGO_BIN:-cargo}"
+# Set by main once the runner's own directory resolves.
+CARGO_GUARD=""
 PY_REQUIRES=">=3.11"
 
 # A dispatcher fault must be distinguishable from a suite's own exit code.
@@ -84,6 +95,7 @@ run_suite() {
   case "$suite" in
     *.sh) interp="$SH_BIN" ;;
     *.py) interp="$UV_BIN" ;;
+    */Cargo.toml) interp="$CARGO_BIN" ;;
     *)
       DISPATCH_FAULT_SUITE="$suite"
       echo "run-tests: no interpreter for suite type: $suite" >&2
@@ -104,6 +116,7 @@ run_suite() {
   # under `set -u` on bash 3.2 (stock macOS).
   case "$suite" in
     *.py) "$interp" run --no-project --no-python-downloads --python "$PY_REQUIRES" "$suite" ;;
+    */Cargo.toml) CARGO_BIN="$interp" "$SH_BIN" "$CARGO_GUARD" "$suite" ;;
     *) "$interp" "$suite" ;;
   esac
 }
@@ -182,10 +195,34 @@ json_str() {
   printf '"%s"' "$out"
 }
 
+# Best-effort temp cleanup: under `set -e` a failing bare rm would end the
+# run before its summary, so warn and go on (rules/error-handling.md).
+discard() { # <path>
+  if [[ -n "$1" ]] && ! rm -f "$1" 2>/dev/null; then
+    echo "run-tests: warning: could not remove temp file $1 — remove it by hand" >&2
+  fi
+  return 0
+}
+
+# The setup error for a temp file mktemp could not create.
+temp_failed() {
+  local msg="cannot create a temp file — make TMPDIR (${TMPDIR:-/tmp}) exist and be writable, then rerun"
+  echo "run-tests: $msg" >&2
+  printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "$msg")"
+}
+
 main() {
-  local base="${1:-}"
+  local base="${1:-}" here
+  if ! here="$(dirname "${BASH_SOURCE[0]}")" || ! here="$(cd "$here" 2>/dev/null && pwd)"; then
+    local msg="cannot resolve the runner's own directory from ${BASH_SOURCE[0]} — check that \`dirname\` runs and the directory is searchable, then rerun"
+    echo "run-tests: $msg" >&2
+    printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "$msg")"
+    return 2
+  fi
+  CARGO_GUARD="$here/run-cargo-tests.sh"
   if [[ -z "$base" ]]; then
-    base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    base="${here%/*}"
+    base="${base:-/}"
   fi
   if [[ ! -d "$base" ]]; then
     echo "run-tests: base dir not found: $base" >&2
@@ -201,14 +238,18 @@ main() {
   # `set -o pipefail` propagates a `find` failure through `| sort -z` to
   # the redirection, and the `if !` catches it — a command substitution
   # can't be used because bash strips NUL bytes from its output.
-  local tmplist; tmplist="$(mktemp)"
+  local tmplist
+  if ! tmplist="$(mktemp 2>/dev/null)"; then
+    temp_failed
+    return 2
+  fi
   # `-path '*/tests/test_*.sh'` narrows to a tests/ dir, but `find`'s `*`
   # matches `/` too, so it still matches a NESTED file like
   # `tests/test_fixtures/helper.sh`. The direct-child requirement can't be
   # expressed portably in `-path`, so discovery casts wide here and the
-  # collection loop below enforces `dirname == */tests`.
+  # collection loop below enforces a parent directory matching `*/tests`.
   if ! find "$base" -type f \( -path '*/tests/test_*.sh' -o -path '*/tests/test_*.py' \) -print0 | sort -z > "$tmplist"; then
-    rm -f "$tmplist"
+    discard "$tmplist"
     echo "run-tests: suite discovery (find) failed under $base" >&2
     printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' \
       "$(json_str "suite discovery failed under $base")"
@@ -222,10 +263,40 @@ main() {
   local s
   while IFS= read -r -d '' s; do
     [[ -n "$s" ]] || continue
-    [[ "$(dirname "$s")" == */tests ]] || continue
+    [[ "${s%/*}" == */tests ]] || continue
     suites+=("$s")
   done < "$tmplist"
-  rm -f "$tmplist"
+  discard "$tmplist"
+
+  # Cargo packages: suites on macOS, a note elsewhere (see header).
+  local packages=() os
+  if ! tmplist="$(mktemp 2>/dev/null)"; then
+    temp_failed
+    return 2
+  fi
+  if ! find "$base" -type f -name Cargo.toml -not -path '*/target/*' -print0 | sort -z > "$tmplist"; then
+    discard "$tmplist"
+    echo "run-tests: Cargo package discovery (find) failed under $base" >&2
+    printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' \
+      "$(json_str "Cargo package discovery failed under $base")"
+    return 2
+  fi
+  while IFS= read -r -d '' s; do
+    [[ -n "$s" ]] && packages+=("$s")
+  done < "$tmplist"
+  discard "$tmplist"
+  if [[ ${#packages[@]} -gt 0 ]]; then
+    if ! os="$(uname -s)"; then
+      echo "run-tests: uname -s failed — cannot tell whether the Cargo suites apply" >&2
+      printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "uname -s failed")"
+      return 2
+    fi
+    if [[ "$os" == Darwin ]]; then
+      suites+=("${packages[@]}")
+    else
+      echo "run-tests: note: skipped ${#packages[@]} Cargo package(s) — Rust suites run on macOS only" >&2
+    fi
+  fi
 
   if [[ ${#suites[@]} -eq 0 ]]; then
     echo "run-tests: no test suites found under ${base}/**/tests/test_*.{sh,py}" >&2
@@ -256,7 +327,10 @@ main() {
   # A suite's output is captured to a file, not piped through `tee`: a pipe
   # would run run_suite in a subshell and lose the side channel.
   local failed=() setup_error="" suite_out reason token n=0
-  suite_out="$(mktemp)"
+  if ! suite_out="$(mktemp 2>/dev/null)"; then
+    temp_failed
+    return 2
+  fi
   for s in "${suites[@]}"; do
     echo "▶ $s" >&2
     local suite_rc=0
@@ -285,7 +359,7 @@ main() {
     fi
     echo "" >&2
   done
-  rm -f "$suite_out"
+  discard "$suite_out"
 
   if [[ -n "$setup_error" ]]; then
     echo "─────────────────────────────────────────────" >&2
