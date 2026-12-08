@@ -23,6 +23,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 #: Record versions that carry `session` and `workers.<role>.{agent,block,dispatches}`.
 KNOWN_VERSIONS = range(1, 13)
@@ -90,11 +91,12 @@ def listed(value: object, key: str, field: str) -> set[str] | None:
 def state_of(value: object, sent_at: str | None) -> str:
     """The root program status, `unknown` unless it is current for the latest assignment."""
     try:
-        root = next(r for r in value["records"] if not r.get("id"))  # type: ignore[index]
-        state = root["state"]
+        records = cast("list[dict[str, object]]", cast("dict[str, object]", value)["records"])
+        root = next(r for r in records if not r.get("id"))
+        state = str(root["state"])
         if state not in STATES:
             return "unknown"
-        if sent_at is not None and datetime.fromisoformat(root["updated_at"]) < datetime.fromisoformat(sent_at):
+        if sent_at is not None and datetime.fromisoformat(str(root["updated_at"])) < datetime.fromisoformat(sent_at):
             return "unknown"
         return state
     except (KeyError, TypeError, ValueError, AttributeError, StopIteration):
