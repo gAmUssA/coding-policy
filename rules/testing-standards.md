@@ -46,6 +46,7 @@ alwaysApply: true
 | Swift | Swift Testing; XCTest for UI tests | `*Tests.swift`; no `sleep()` in tests |
 | TypeScript | vitest or jest | `*.test.ts` beside the module |
 | Python | pytest | `tests/test_*.py` |
+| Rust | `#[test]`, `cargo test --locked` | unit tests in `src/`, integration tests in `tests/*.rs` |
 | Shell | bash harness | `tests/test_*.sh`, discovered by `scripts/run-tests.sh` |
 
 - An existing project's convention wins over this table

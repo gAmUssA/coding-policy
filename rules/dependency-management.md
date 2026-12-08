@@ -12,10 +12,11 @@ alwaysApply: true
 
 ## Declaration and Pinning
 
-- All dependencies declared in the project's manifest file (`build.gradle.kts`, `pom.xml`, `Package.swift`, `package.json`, `pyproject.toml`) or a standalone Python script's PEP 723 metadata
+- All dependencies declared in the project's manifest file (`build.gradle.kts`, `pom.xml`, `Package.swift`, `package.json`, `pyproject.toml`, `Cargo.toml`) or a standalone Python script's PEP 723 metadata
 - No undeclared dependencies — if your code imports it, the manifest or script metadata lists it
 - Pin versions or use a lock file to ensure reproducible builds
 - Lock files are committed to the repo
+- Cargo builds, tests and CI pass `--locked`
 - A lock file is one this repo's build, test, or CI reads
 - Per-machine installer state (`skills-lock.json`) is not a lock file and may be gitignored
 - Separate test/dev dependencies from production dependencies using the project's convention (`testImplementation`, `devDependencies`, `[dependency-groups]`)

@@ -18,6 +18,7 @@ alwaysApply: true
 | Swift | Xcode build with `SWIFT_TREAT_WARNINGS_AS_ERRORS`, SwiftLint |
 | TypeScript | `tsc --noEmit` under `strict` |
 | Python | pyright |
+| Rust | `cargo clippy --all-targets --locked -- -D warnings` |
 | Shell | shellcheck |
 
 ## Findings Are Non-Dismissible Without Cause
