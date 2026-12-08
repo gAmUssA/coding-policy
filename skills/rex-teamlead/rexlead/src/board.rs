@@ -5,13 +5,15 @@
 //! project's `<main checkout>/.rex-team/board.json`, and `git worktree list`
 //! of each record's repo. Writes nothing: it never migrates, locks, creates
 //! or caches anything. One bad record or settings file degrades its own row
-//! or project and never fails the board.
+//! or project and never fails the board. Agent usage is one bounded
+//! `openusage` run per board (`crate::usage`); a failing one reads as unknown.
 //!
 //! Known divergence from Python: a file name that is not UTF-8 is shown
 //! with U+FFFD where Python shows `\udcXX`.
 
 use crate::cli::Invocation;
 use crate::commands::Entry;
+use crate::commands::session::spawn::AGENTS;
 use crate::context::Ctx;
 use crate::error::Failure;
 use crate::isotime::Stamp;
@@ -21,6 +23,7 @@ use crate::process;
 use crate::pytext;
 use crate::records::os_path;
 use crate::schema::{self, SCHEMA_VERSION};
+use crate::usage::Reader;
 use icu_properties::props::GeneralCategory;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -1447,8 +1450,56 @@ fn render_project(project: &Object, generated_at: &Stamp, width: usize) -> Vec<S
     lines
 }
 
-/// `board.py` `render`: the board as plain fixed-width text, no line wider than `width` cells.
+/// The usage section: one line per agent kind, live now, never from a record.
+fn render_usage(board: &Object, width: usize) -> Vec<String> {
+    let mut lines = wrap_str("USAGE now, from openusage", width, "");
+    for (kind, usage) in board
+        .get("usage")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Object::iter)
+    {
+        let kind = visible(kind);
+        let field = |name: &str| usage.as_object().and_then(|u| u.get(name));
+        let text = |name: &str| field(name).and_then(Value::as_str);
+        let percent = field("used_percent")
+            .and_then(Value::as_int)
+            .and_then(json::Int::as_i64);
+        let line = match (text("state"), percent, text("window")) {
+            (Some("known"), Some(percent), Some(window)) => {
+                let resets = text("resets_at")
+                    .and_then(Stamp::parse)
+                    .map(|s| format!(" {}", s.short()));
+                format!(
+                    "{kind:<7} {percent:>3}% {}{}",
+                    visible(&Text::from(window)),
+                    resets.as_deref().unwrap_or("")
+                )
+            }
+            (Some("not_applicable"), _, _) => format!("{kind:<7} not applicable"),
+            _ => match text("reason") {
+                Some(reason) => format!("{kind:<7} unknown ({})", visible(&Text::from(reason))),
+                None => format!("{kind:<7} unknown"),
+            },
+        };
+        // Wrapping joins words with one space: a line that fits keeps its column padding.
+        if cells(&line) <= width {
+            lines.push(line);
+        } else {
+            lines.extend(wrap_str(&line, width, "  "));
+        }
+    }
+    lines
+}
+
+/// `board.py` `render`: the board as plain fixed-width text, no line wider
+/// than `width` cells, then the usage section.
 pub fn render(board: &Object, width: usize) -> String {
+    let usage = render_usage(board, width).join("\n");
+    format!("{}\n\n{usage}", render_records(board, width))
+}
+
+fn render_records(board: &Object, width: usize) -> String {
     let generated = board
         .get("generated_at")
         .and_then(Value::as_str)
@@ -1472,12 +1523,14 @@ pub fn render(board: &Object, width: usize) -> String {
         .join("\n\n")
 }
 
-/// `team.py` `board`: the board for `home`, no task, no Rex and no lock.
+/// `team.py` `board`: the board for `home`, no task, no Rex and no lock;
+/// `usage` holds every agent kind's usage, read through `usage`.
 pub fn board(
     home: &OsStr,
     project: Option<&OsStr>,
     width: i64,
     now: Stamp,
+    usage: &mut Reader<'_>,
 ) -> Result<Value, Failure> {
     if !(MIN_WIDTH..=MAX_WIDTH).contains(&width) {
         return Err(Failure::Usage(format!(
@@ -1485,6 +1538,14 @@ pub fn board(
         )));
     }
     let mut result = collect(home, now, project)?;
+    let usage = Object::from_pairs(
+        AGENTS
+            .iter()
+            .map(|kind| (*kind, usage.usage(kind).to_value())),
+    );
+    if let Value::Object(o) = &mut result {
+        o.insert("usage", Value::Object(usage));
+    }
     let markdown = render(result.as_object().unwrap_or(&Object::new()), width as usize);
     if let Value::Object(o) = &mut result {
         o.insert("markdown", Value::str(markdown));
@@ -1497,12 +1558,18 @@ fn board_command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         Some(crate::cli::Value::Int(width)) => width.saturating(),
         _ => DEFAULT_WIDTH,
     };
-    board(
+    let mut usage = Reader::new(ctx.openusage_bin.as_deref(), ctx.now());
+    let result = board(
         &ctx.board_home,
         invocation.text("--project"),
         width,
         ctx.now(),
-    )
+        &mut usage,
+    );
+    if let Some(problem) = usage.problem() {
+        ctx.warn(problem);
+    }
+    result
 }
 
 #[cfg(test)]

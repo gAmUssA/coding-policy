@@ -18,7 +18,7 @@ never reused for a later candidate: its checkout stays at the commit it started 
 
 ## Sequence
 
-1. `<cmd> suggest --task <task> --role <investigator>`; `no_agent` means no installed kind can take the role: report the missing kinds and their install commands to the operator and install nothing, or drop an `--avoid`
+1. `<cmd> suggest --task <task> --role <investigator>`; `no_agent` means no installed kind can take the role: report the missing kinds and their install commands to the operator and install nothing, drop an `--avoid`, or tell the operator which windows are at the limit and when they reset
 2. `<cmd> spawn --task <task> --role <investigator> --agent <pick> --ref <candidate> --read-only`
 3. Fill `skills/rex-teamlead/templates/brief-specialist.md` with the question "why is this loop not converging, and what must change", then `<cmd> assign --task <task> --role <investigator> --brief <file>`
 4. `<cmd> wait --task <task> --role <investigator>`; on `delivered: true`, read its report in full, otherwise route the result as `skills/rex-teamlead/SKILL.md` Step 8 routes the developer's

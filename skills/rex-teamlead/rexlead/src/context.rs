@@ -91,6 +91,9 @@ pub struct Ctx {
     pub gh_bin: OsString,
     /// `--rex`: the Rex executable.
     pub rex_bin: OsString,
+    /// The `openusage` executable: `$REX_TEAM_OPENUSAGE_BIN`, else `openusage`,
+    /// resolved on this environment's `PATH`; `None` when neither resolves.
+    pub openusage_bin: Option<PathBuf>,
     /// How the session commands reach Rex, `PATH` and their waits; `None`
     /// is the production world ([`crate::commands::session::Seams::production`]).
     pub session: Option<crate::commands::session::Seams>,
@@ -126,6 +129,11 @@ impl Ctx {
                 .non_empty("REX_TEAM_GH_BIN")
                 .map_or_else(|| OsString::from("gh"), OsStr::to_os_string),
             rex_bin,
+            openusage_bin: crate::commands::session::which_path(
+                env.non_empty("REX_TEAM_OPENUSAGE_BIN")
+                    .unwrap_or(OsStr::new("openusage")),
+                env.get("PATH"),
+            ),
             session: None,
             clock,
             nonce: RefCell::new(nonce),

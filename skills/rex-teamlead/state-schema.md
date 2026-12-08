@@ -348,9 +348,45 @@ spent. `stop` is terminal: `assign --fix` answers `fix_stopped` and no later
 diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 `BOUND_CEILING`; a value outside it is refused, never clamped.
 
+## Agent Usage
+
+`suggest`, `status` and `board` read agent usage from the optional `openusage` CLI
+(`skills/rex-teamlead/rexlead/src/usage.rs`; `docs/adr/0050-rex-agent-usage-from-openusage.md`).
+Usage is a live reading: no record, cache or file holds it, and the record schema is unchanged.
+
+- Each command runs `openusage` at most once, with no argument, stdin closed, stderr discarded and the `WORKER_UNSET_ENV` variables removed (Worker Environment), bounded by `OPENUSAGE_TIMEOUT` and `OPENUSAGE_MAX_BYTES`
+- The executable is `REX_TEAM_OPENUSAGE_BIN` when set, else `openusage`, resolved on `PATH`
+- Nothing installs `openusage`
+- Kinds: claude reads `claude`, codex `codex`, copilot `copilot`, grok `cursor` (Grok Build; the `grok` entry is ignored), agy `antigravity`; pi is `not_applicable`
+- Counted windows: claude and codex `session`, `weekly`; grok `totalUsage`, `requests`; agy `geminiSession`, `geminiWeekly`; copilot `premiumCredits`, `orgCredits`
+- Per-model windows are ignored: `suggest` takes no model
+- A kind's accounts are the `providers` keys `<kind>` or `<kind>@<id>`
+- The highest valid counted `utilization` over a kind's accounts counts
+- A valid counted window is a resource object with a finite, non-negative `utilization`
+- A counted window the provider omits is no evidence either way: an account with at least one valid counted window and the rest omitted is a complete reading
+- A counted window that is present without a valid `utilization` makes the kind `unknown`, reason `malformed`
+- A valid window of a fresh account at `LIMIT_UTILIZATION` or above makes the kind `known` at that window, whatever its other windows and accounts show
+- Otherwise any account problem makes the kind `unknown`
+- The usage object's `reason` names the cause
+- `reason` values: `not_found` (no executable, or it cannot start), `timeout`, `exit` (non-zero exit, signal or read error), `malformed` (not UTF-8 JSON, no `providers` object, output past the cap, or a present counted window without a valid `utilization`), `unsupported_schema` (a `schema` other than `openusage.limits.v2`), `stale` (`stale` not `false`, or `expiresAt` past, naive or unreadable), `no_window` (no account for the kind, every counted window omitted, or a kind openusage does not cover)
+- Several accounts with problems report the first `reason` in the order above
+- A spawn or read error, or output past the cap, also adds a `warnings` entry to the command's result
+- The other unknown cases add no warning
+- Unknown usage is usable, ranked after known usage, and never counted as free
+- Known usage ranks by raw `utilization`
+- `used_percent` is for display only
+- The usage object is `{state, used_percent, window, resets_at, reason}`
+- `state` is `known`, `unknown` or `not_applicable`
+- `used_percent` is the rounded whole percent
+- `resets_at` is UTC ISO-8601 or null
+- `window`, `used_percent` and `resets_at` are null unless `known`
+- `reason` is null unless `unknown`
+- `reason` is a fixed name, never openusage output
+- No account id, `displayName`, `plan` or other openusage string is output, logged or stored
+
 ## Board
 
-`board` (`skills/rex-teamlead/rexlead/src/board.rs`) is a non-owner reader. It reads every
+`board` (`skills/rex-teamlead/rexlead/src/board.rs`) is a non-owner reader of records. It reads every
 regular `$REX_TEAM_HOME/*.json`, never through a symlink, never one larger than
 `RECORD_MAX_BYTES`, and never a report, lock or memory file. It takes no lock, migrates
 nothing, creates nothing, and keeps no cache: a missing home is an empty board. It reads
@@ -382,7 +418,8 @@ Output, `schema_version` 1; every field is required, and null means unknown:
 | `projects[].settings` | object | `path` (null when unresolved), `status` (`default`, `loaded`, `invalid` or `unavailable`), `schema_version` (null unless a file named one), `error` (`{code, message}` or null) |
 | `projects[].columns[]` | array | `{id, label, includes}` in configured order, then the system column `{id: "unknown", label: "Unknown", includes: ["unknown"]}` |
 | `projects[].tasks[]` | array | One row per record, sorted by `task`, below |
-| `markdown` | string | Plain fixed-width text of the same rows, no line wider than `--width` cells; presentation only, never parsed |
+| `usage` | object, optional for readers | Each agent kind's usage object (Agent Usage), keyed by kind in sorted order; read live from `openusage`, never from a record. This producer always writes it; a version-1 board without it, or without a kind, reads every missing kind as `unknown` |
+| `markdown` | string | Plain fixed-width text of the same rows, then one usage line per kind, no line wider than `--width` cells; presentation only, never parsed |
 
 Task row: `task` (the file name's stem), `record_schema_version`, `session`, `stage`
 (`develop`, `check`, `review`, `test`, `gate`, `needs-human` or `unknown`), `column`, `stage_at`
@@ -410,3 +447,4 @@ Stage, from the record alone, never from Rex, a report or a guess, first match w
    at all, are `unknown`.
 
 A stage is the last recorded activity, never proof that an agent is working now.
+Usage is the one live reading on the board: a failing `openusage` makes it `unknown`, never fails the board.

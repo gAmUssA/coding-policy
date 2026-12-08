@@ -14,7 +14,8 @@
 //! semantics the records depend on; [`schema`] validates a record,
 //! [`store`] reads, migrates, locks and writes it, [`records`] holds the
 //! helpers commands share, [`markers`] the lead markers; [`commands`] is the
-//! dispatch table; [`board`] and [`hook`] are the board and the Stop gate.
+//! dispatch table; [`board`] and [`hook`] are the board and the Stop gate;
+//! [`usage`] reads agent usage from the optional `openusage` CLI.
 
 pub mod board;
 pub mod cli;
@@ -32,6 +33,7 @@ pub mod pytext;
 pub mod records;
 pub mod schema;
 pub mod store;
+pub mod usage;
 
 use context::{Ctx, Env};
 use error::Failure;

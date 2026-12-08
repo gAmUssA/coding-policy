@@ -16,6 +16,7 @@ use crate::object;
 use crate::records;
 use crate::schema::SCHEMA_VERSION;
 use crate::store::LoadError;
+use crate::usage::{Reader, Reason, Usage};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 
@@ -159,17 +160,23 @@ pub fn status(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let task = task(invocation);
     let team = Team::new(ctx);
     let record = ctx.store.load(&task, true)?;
+    let mut usage = Reader::new(ctx.openusage_bin.as_deref(), ctx.now());
     let mut out = Object::new();
     for (role, worker) in records::workers(&record).iter() {
         let Some(worker) = worker.as_object() else {
             continue;
         };
         let state = live_state(&team, &record, worker, Value::str("unknown"))?;
+        let found = worker
+            .get("agent")
+            .and_then(Value::as_str)
+            .map_or(Usage::Unknown(Reason::NoWindow), |agent| usage.usage(agent));
         let mut entry = object! {
             "agent" => worker.get("agent").cloned().unwrap_or(Value::Null),
             "state" => state,
             "delivered" => delivered(worker)?,
             "check" => worker.get("check").cloned().unwrap_or(Value::Null),
+            "usage" => found.to_value(),
         };
         if records::is_writer(worker) {
             extend(
@@ -181,6 +188,9 @@ pub fn status(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             );
         }
         out.insert(role.clone(), entry);
+    }
+    if let Some(problem) = usage.problem() {
+        ctx.warn(problem);
     }
     let field = |d: &Object, name: &str| d.get(name).cloned().unwrap_or(Value::Null);
     let diagnoses: Vec<Value> = records::list(&record, "diagnoses")
@@ -264,32 +274,57 @@ pub fn suggest(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             .filter(|(_, w)| agent_of(w).as_deref() == Some(kind))
             .count()
     };
+    let held = workers.get(&role).and_then(agent_of);
+    let mut reader = Reader::new(ctx.openusage_bin.as_deref(), ctx.now());
+    let mut usage: Vec<(&str, Usage)> = Vec::new();
     let mut eligible: Vec<&str> = Vec::new();
-    let mut excluded: Vec<(String, &str)> = Vec::new();
+    let mut excluded: Vec<(String, String)> = Vec::new();
     for kind in AGENTS {
         let reason = if avoid.iter().any(|a| a == kind) {
-            "avoided by the lead"
+            "avoided by the lead".to_string()
         } else if MODEL_REQUIRED_AGENTS.contains(&kind) {
-            "seated only on request: it needs `--model <provider>/<id>`"
+            "seated only on request: it needs `--model <provider>/<id>`".to_string()
         } else if read_only && !READ_ONLY_AGENTS.contains(&kind) {
-            "seats a developer only"
+            "seats a developer only".to_string()
         } else if read_only && writers.iter().any(|w| w == kind) {
-            "the developer's kind"
+            "the developer's kind".to_string()
         } else if !(team.seams.which)(kind) {
-            "not installed on PATH"
+            "not installed on PATH".to_string()
         } else {
-            eligible.push(kind);
-            continue;
+            let found = reader.usage(kind);
+            let limit = found.limit_reason();
+            usage.push((kind, found));
+            match limit {
+                Some(reason) => reason,
+                None => {
+                    eligible.push(kind);
+                    continue;
+                }
+            }
         };
         excluded.push((kind.to_string(), reason));
     }
-    let held = workers.get(&role).and_then(agent_of);
+    if let Some(held) = &held
+        && !usage.iter().any(|(k, _)| k == held)
+        && let Some(kind) = AGENTS.iter().find(|k| *k == held)
+    {
+        usage.push((kind, reader.usage(kind)));
+    }
+    if let Some(problem) = reader.problem() {
+        ctx.warn(problem);
+    }
+    let usage_of = |kind: &str| {
+        usage
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map_or(Usage::Unknown(Reason::NoWindow), |(_, u)| u.clone())
+    };
     if eligible.is_empty() && held.is_none() {
         let reasons: Vec<String> = excluded.iter().map(|(a, r)| format!("{a} {r}")).collect();
         return Err(Failure::team(
             "no_agent",
             format!(
-                "no agent can take {role}: {} — report the missing kinds to the operator with their install commands, or drop an `--avoid`",
+                "no agent can take {role}: {} — report the missing kinds to the operator with their install commands, drop an `--avoid`, or wait for a named window to reset",
                 reasons.join("; ")
             ),
         ));
@@ -301,32 +336,57 @@ pub fn suggest(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     };
     let n = eligible.len();
     let mut ranked: Vec<String> = eligible.iter().map(|k| k.to_string()).collect();
-    ranked.sort_by_key(|kind| {
-        let index = eligible.iter().position(|e| e == kind).unwrap_or(0);
-        (seats(kind), (index + n - start) % n.max(1))
+    let rotation = |kind: &str| {
+        let index = eligible.iter().position(|e| *e == kind).unwrap_or(0);
+        (index + n - start) % n.max(1)
+    };
+    ranked.sort_by(|a, b| {
+        seats(a)
+            .cmp(&seats(b))
+            .then_with(|| usage_of(a).rank_cmp(&usage_of(b)))
+            .then_with(|| rotation(a).cmp(&rotation(b)))
     });
     let pick = held.clone().unwrap_or_else(|| ranked[0].clone());
     let mut out = object! { "task" => task.clone(), "role" => role.clone(), "pick" => pick, "seated" => held.is_some() };
     if let Some(held) = &held {
         // A seated role reconnects only to its own kind: `spawn` refuses another with `role_taken`.
-        let now = excluded.iter().find(|(a, _)| a == held).map(|(_, r)| *r);
+        let mut now: Vec<String> = excluded
+            .iter()
+            .filter(|(a, _)| a == held)
+            .map(|(_, r)| r.clone())
+            .collect();
+        if let Some(limit) = usage_of(held).limit_reason()
+            && !now.contains(&limit)
+        {
+            now.push(limit);
+        }
         excluded.retain(|(a, _)| a != held);
         if !ranked.contains(held) {
             ranked.push(held.clone());
         }
         let note = format!(
             "{role} is seated as {held}{}; `spawn` reconnects only to it. To change the kind, run `team down --task {task} --role {role}` (it needs a saved retrospective), then `suggest` again",
-            now.map(|r| format!(" ({r} now)")).unwrap_or_default()
+            if now.is_empty() {
+                String::new()
+            } else {
+                format!(" ({} now)", now.join("; "))
+            }
         );
         extend(&mut out, [("note", Value::str(note))]);
     }
     let candidates: Vec<Value> = ranked
         .iter()
-        .map(|kind| object! { "agent" => kind.as_str(), "seats" => seats(kind) })
+        .map(|kind| {
+            object! {
+                "agent" => kind.as_str(),
+                "seats" => seats(kind),
+                "usage" => usage_of(kind).to_value(),
+            }
+        })
         .collect();
     let excluded: Vec<Value> = excluded
         .iter()
-        .map(|(a, r)| object! { "agent" => a.as_str(), "reason" => *r })
+        .map(|(a, r)| object! { "agent" => a.as_str(), "reason" => r.as_str() })
         .collect();
     extend(
         &mut out,
