@@ -744,13 +744,14 @@ mod tests {
         assert_eq!((run.exit, run.verdict), (Some(0), "pass"));
     }
 
-    fn running(pid: i32) -> bool {
+    /// Whether `ps` positively shows `pid` as a zombie awaiting its reaper; a failed `ps` shows nothing.
+    fn zombie(pid: i32) -> bool {
         let done = Command::new("ps")
             .args(["-o", "stat=", "-p", &pid.to_string()])
             .output()
             .expect("ps");
         done.status.success()
-            && !String::from_utf8_lossy(&done.stdout)
+            && String::from_utf8_lossy(&done.stdout)
                 .trim()
                 .starts_with('Z')
     }
@@ -772,10 +773,10 @@ mod tests {
         let mut child = spawn.spawn().expect("bash");
         let pid = i32::try_from(child.id()).expect("pid");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while running(pid) && Instant::now() < deadline {
+        while !zombie(pid) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(!running(pid));
+        assert!(zombie(pid), "the exited leader is not an unreaped zombie");
         assert_eq!(kill_group(pid), !cfg!(target_os = "macos"));
         assert!(child.wait().expect("reap").success());
         assert!(kill_group(pid));
