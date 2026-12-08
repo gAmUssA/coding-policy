@@ -42,13 +42,15 @@ clamp_width() { # <columns>
   if [[ ! "$raw" =~ ^[0-9]+$ ]]; then
     usage "columns '${raw}' is not a whole number of cells"
   fi
-  # More than four digits is far above WIDTH_MAX; base 10 keeps leading zeros from reading as octal.
-  if (( ${#raw} > 4 )) || (( 10#$raw > WIDTH_MAX )); then
+  raw="${raw#"${raw%%[!0]*}"}"
+  raw="${raw:-0}"
+  # Without leading zeros, more than four digits is far above WIDTH_MAX and may overflow shell arithmetic.
+  if (( ${#raw} > 4 )) || (( raw > WIDTH_MAX )); then
     printf '%s' "$WIDTH_MAX"
-  elif (( 10#$raw < WIDTH_MIN )); then
+  elif (( raw < WIDTH_MIN )); then
     printf '%s' "$WIDTH_MIN"
   else
-    printf '%s' "$(( 10#$raw ))"
+    printf '%s' "$raw"
   fi
 }
 

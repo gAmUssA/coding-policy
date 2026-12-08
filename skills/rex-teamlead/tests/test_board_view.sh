@@ -11,8 +11,8 @@
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
 # Covers:
-#   1. Clamping        -> below, inside and above 40..500, leading zeros, and
-#                         a width too long for shell arithmetic.
+#   1. Clamping        -> below, inside and above 40..500, leading zeros of
+#                         any length, and a width too long for shell arithmetic.
 #   2. Width source    -> the argument wins, then COLUMNS, then 80.
 #   3. Usage errors    -> a non-numeric width, an unknown mode or a wrong
 #                         argument count exits 2 and never runs the board.
@@ -111,7 +111,7 @@ main() {
   local cols want before after big
 
   # 1. Clamping to the bounds of `board --width`.
-  for cols in 30:40 39:40 40:40 57:57 500:500 501:500 900:500 0080:80 123456789012345678901234:500; do
+  for cols in 30:40 39:40 40:40 57:57 500:500 501:500 900:500 0080:80 00080:80 00000:40 000000000000000000057:57 0000000501:500 123456789012345678901234:500; do
     view -- live /proj "${cols%%:*}"
     want="${cols##*:}"
     if [[ $RC -eq 0 && "$(width_seen)" == "$want" ]]; then
