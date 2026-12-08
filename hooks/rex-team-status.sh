@@ -15,7 +15,7 @@ main() {
   [[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ]] || return 0
   [[ -z "${REX_TEAM_TASK:-}${REX_TEAM_ROLE:-}" ]] || return 0
   command -v python3 >/dev/null 2>&1 || { warn "python3 not found — install Python 3.11+ to report the team status"; return 0; }
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || { warn "cannot enter the hooks directory — reinstall the plugin"; return 0; }
   out="$(python3 -B "${here}/rex_team_status.py")" || rc=$?
   if (( rc != 0 )); then
     warn "could not read the team status (exit ${rc}) — run \`python3 ${here}/rex_team_status.py\` to see why"

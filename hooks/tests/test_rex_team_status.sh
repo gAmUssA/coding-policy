@@ -5,7 +5,7 @@ set -uo pipefail
 SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "setup: cannot resolve the repo root — run the suite from a checkout" >&2; exit 1; }
 HOOK="$ROOT/hooks/rex-team-status.sh"
 TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$TMP"; :' EXIT
