@@ -248,7 +248,7 @@ rm -rf "$base"
 
 # --- a test_* file NESTED under tests/ is NOT dispatched as a suite ---
 # `find`'s `*` matches `/`, so `-path '*/tests/test_*.sh'` alone would match
-# `tests/test_fixtures/helper.sh`. The dirname==*/tests filter drops it.
+# `tests/test_fixtures/helper.sh`. The parent-directory==*/tests filter drops it.
 make_base; add_suite "$base" alpha 0
 nested="$base/skills/alpha/tests/test_fixtures"; mkdir -p "$nested" || die "could not create $nested"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$nested/test_helper.sh" || die "could not write $nested/test_helper.sh"       # would fail the run if dispatched
@@ -509,6 +509,29 @@ fi
 while IFS= read -r k; do
   if [[ -n "$k" && -e "$k" ]] && ! rm -f "$k"; then echo "warn: could not remove $k" >&2; fi
 done <<<"$kept"
+rm -rf "$base" "$tools" "$errf"
+
+# --- the runner's own directory: a dirname that fails, or names a missing
+# directory, is a setup error with the JSON summary and runs no suite ---
+tools="$(mktemp -d)" || die "mktemp failed"
+{ mkdir -p "$tools/nodirname" "$tools/baddirname" \
+  && printf '#!/bin/sh\nexit 1\n' > "$tools/nodirname/dirname" \
+  && printf '#!/bin/sh\necho %s\n' "$tools/nowhere" > "$tools/baddirname/dirname" \
+  && chmod +x "$tools/nodirname/dirname" "$tools/baddirname/dirname"; } || die "could not write the fake dirnames"
+make_base
+# shellcheck disable=SC2016 # expands inside the generated fixture, by design
+add_sh_body "$base" ran 'touch "${0%/*}/ran"; echo "test-summary: passed=1 failed=0 token=$TEST_SUMMARY_TOKEN"'
+errf="$(mktemp)" || die "mktemp failed"
+for fake in nodirname baddirname; do
+  OUT="$(PATH="$tools/$fake:$PATH" "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+  ERR="$(cat "$errf")"
+  if [[ "$CODE" == 2 && "$(jq -r .suites <<<"$OUT")" == 0 && ! -e "$base/skills/ran/tests/ran" ]] \
+    && jq -e '.error | test("cannot resolve the runner.s own directory")' <<<"$OUT" >/dev/null; then
+    pass "a $fake runner directory -> exit 2 with a JSON setup error"
+  else
+    fail "$fake: code=$CODE out=$OUT err=$ERR"
+  fi
+done
 rm -rf "$base" "$tools" "$errf"
 
 echo ""

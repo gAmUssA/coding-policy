@@ -39,8 +39,10 @@
 #             a fixture tree.
 #             pyright always runs against pyrightconfig.json at the cwd,
 #             independent of base-dir.
-# Exit: 0 if every engine reports zero findings, 1 on any finding, 2 on
-#       setup error (base dir missing, no scripts found, engine absent).
+# Exit: 0 if every engine reports zero findings, 1 on any finding (a Cargo
+#       package whose directory cannot be resolved counts as one), 2 on
+#       setup error (repo root unresolvable, base dir missing, no scripts
+#       found, engine absent).
 
 set -uo pipefail
 
@@ -57,7 +59,10 @@ discard() {
 main() {
   local base="${1:-}"
   if [[ -z "$base" ]]; then
-    base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    if ! base="$(dirname "${BASH_SOURCE[0]}")" || ! base="$(cd "$base/.." 2>/dev/null && pwd)"; then
+      echo "run-diagnostics: cannot resolve the repo root from ${BASH_SOURCE[0]} — pass the base dir as the first argument" >&2
+      return 2
+    fi
   fi
   if [[ ! -d "$base" ]]; then
     echo "run-diagnostics: base dir not found: $base" >&2
@@ -108,9 +113,8 @@ main() {
     echo "run-diagnostics: note: skipped rustfmt and clippy for ${#packages[@]} Cargo package(s) — they run on macOS only" >&2
   fi
 
-  local engine engines="shellcheck pyright"
-  if (( rust )); then engines+=" ${CARGO_BIN:-cargo}"; fi
-  for engine in $engines; do
+  local engine
+  for engine in shellcheck pyright; do
     if ! command -v "$engine" >/dev/null 2>&1; then
       echo "run-diagnostics: $engine not installed — install it in CI (see .github/workflows/tests.yml)" >&2
       return 2
@@ -119,7 +123,10 @@ main() {
   # An absolute cargo path survives the per-package cd below.
   local cargo=""
   if (( rust )); then
-    cargo="$(command -v "${CARGO_BIN:-cargo}")"
+    if ! cargo="$(command -v "${CARGO_BIN:-cargo}" 2>/dev/null)"; then
+      echo "run-diagnostics: ${CARGO_BIN:-cargo} not installed — install it in CI (see .github/workflows/tests.yml)" >&2
+      return 2
+    fi
     [[ "$cargo" == /* ]] || cargo="$PWD/$cargo"
   fi
 
@@ -170,7 +177,7 @@ main() {
   if (( rust )); then
     local dir
     for pkg in "${packages[@]}"; do
-      if ! dir="$(cd "$(dirname "$pkg")" && pwd)"; then
+      if ! dir="$(dirname "$pkg")" || ! dir="$(cd "$dir" 2>/dev/null && pwd)"; then
         echo "  ✗ cannot enter the directory of $pkg — check its permissions" >&2
         rc=1
         continue

@@ -14,9 +14,11 @@
 #   4. cargo's directory   -> runs from the manifest's directory, --locked
 #   5. usage               -> no argument, a missing manifest, no cargo: exit 2
 #   6. no temp file        -> a failing mktemp is exit 2 naming TMPDIR, no verdict
-#   7. cleanup failure     -> a temp file rm cannot remove keeps the verdict
+#   7. unresolvable dir    -> a dirname that fails, or names a missing
+#                             directory, is exit 2 with cargo not run
+#   8. cleanup failure     -> a temp file rm cannot remove keeps the verdict
 #                             and exit, adds one warning naming the file
-#   8. real crate (macOS)  -> passes as written, fails all-ignored
+#   9. real crate (macOS)  -> passes as written, fails all-ignored
 #
 # Run: bash scripts/tests/test_run_cargo_tests.sh
 set -uo pipefail
@@ -24,8 +26,11 @@ set -uo pipefail
 SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 
-SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/run-cargo-tests.sh"
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if ! SCRIPTS="$(dirname "${BASH_SOURCE[0]}")" || ! SCRIPTS="$(cd "$SCRIPTS/.." && pwd)"; then
+  echo "fatal: cannot resolve the scripts directory from ${BASH_SOURCE[0]}" >&2; exit 2
+fi
+SCRIPT="$SCRIPTS/run-cargo-tests.sh"
+ROOT="${SCRIPTS%/*}"
 [[ -f "$SCRIPT" ]] || { echo "fatal: run-cargo-tests.sh not found at $SCRIPT" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "fatal: jq required" >&2; exit 2; }
 
@@ -92,6 +97,21 @@ STUB
   guard PATH="$nomk:$PATH" CARGO_BIN="$stub" FAKE_CARGO_LOG="$log" FAKE_CARGO_OUT="$ran" FAKE_CARGO_RC=0 -- "$crate/Cargo.toml"
   if [[ $RC -eq 2 && -z "$OUT" && ! -s "$log" && "$ERR" == *"cannot create a temp file"*TMPDIR* ]]; then
     pass; else fail "no temp file: expected exit 2, no verdict and cargo not run, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # A dirname that fails, and one that names a directory that does not exist.
+  local nodir="$TMP/nodirname" baddir="$TMP/baddirname" fake
+  mkdir -p "$nodir" "$baddir" || die "could not create the fake dirname directories"
+  printf '#!/bin/sh\nexit 1\n' > "$nodir/dirname" || die "could not write the failing dirname"
+  printf '#!/bin/sh\necho %s\n' "$TMP/nowhere" > "$baddir/dirname" || die "could not write the misleading dirname"
+  chmod +x "$nodir/dirname" "$baddir/dirname" || die "could not chmod the fake dirnames"
+  bad=0
+  for fake in "$nodir" "$baddir"; do
+    : > "$log" || die "could not reset $log"
+    guard PATH="$fake:$PATH" CARGO_BIN="$stub" FAKE_CARGO_LOG="$log" FAKE_CARGO_OUT="$ran" FAKE_CARGO_RC=0 -- "$crate/Cargo.toml"
+    [[ $RC -eq 2 && -z "$OUT" && ! -s "$log" && "$ERR" == "run-cargo-tests: cannot resolve the directory of $crate/Cargo.toml"* ]] \
+      || { bad=1; echo "  ${fake##*/}: rc=$RC out=$OUT err=$ERR" >&2; }
+  done
+  if (( bad == 0 )); then pass; else fail "unresolvable dir: expected exit 2, no verdict and cargo not run"; fi
 
   local kept
   guard PATH="$norm:$PATH" CARGO_BIN="$stub" FAKE_CARGO_LOG="$log" FAKE_CARGO_OUT="$ran" FAKE_CARGO_RC=0 -- "$crate/Cargo.toml"

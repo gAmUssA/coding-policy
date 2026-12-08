@@ -39,8 +39,9 @@ so the calling project's cargo and rustup settings never apply; config on the ca
 ancestor path, `~/.cargo/config.toml` among it, still does.
 Concurrent first runs build in isolation and publish by atomic rename, and the binary is
 the only ready marker. Every cache directory and the binary must be the user's own, no
-symlink, and writable by nobody else, or the bootstrap refuses; the build log it keeps on
-failure is redacted of credentials. Only macOS on Apple Silicon is supported.
+symlink, and writable by nobody else, or the bootstrap refuses. Cargo's output is discarded,
+never written to the cache or the error: a failed step names the command that shows it when
+run by hand. Only macOS on Apple Silicon is supported.
 
 `scripts/rexlead-coverage.tsv` maps every Python test to its Rust test, `pending`, or
 `dropped` with a reason, and `scripts/check-rexlead-coverage.py` keeps it complete.

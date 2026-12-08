@@ -8,7 +8,7 @@
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
-# Selection: cases 1-5 and 13-21 run on every host; a fake `uname` first on PATH
+# Selection: cases 1-5 and 13-20 run on every host; a fake `uname` first on PATH
 # reports the platform each needs. Cases 6-12 build with the real cargo and
 # run only where `uname -s` is Darwin and `uname -m` is arm64, the one
 # platform the script builds on; elsewhere the harness names them skipped.
@@ -28,16 +28,23 @@
 #   9. Concurrent       -> three first runs all succeed with one binary and
 #                          leave no staging directory.
 #  10. Offline          -> a crate whose dependency is not cached fails the
-#                          fetch step with a setup_error naming the log.
+#                          fetch step with a setup_error naming the step and
+#                          the command to run by hand.
 #  11. Compile error    -> fails the build step, publishes nothing.
 #  12. Consumer config  -> a consumer's .cargo/config.toml, toolchain file
 #                          and RUSTFLAGS do not reach the build.
-#  13. Redaction        -> credentials cargo prints never reach the kept log
-#                          or the envelope.
+#  13. No cargo output  -> a cargo that prints a marker and a credential on
+#                          stdout and stderr at every step, failing at each
+#                          step in turn and then succeeding, leaves the marker
+#                          in no file under HOME and in neither stream; each
+#                          failure names its step and a by-hand command that
+#                          shows cargo's output under the same cleared
+#                          environment.
 #  14. Unsafe cache     -> a group- or world-writable cache, a symlinked
 #                          cache, a symlinked entry and a non-file binary are
 #                          refused; nothing is written outside the cache.
-#  15. One envelope     -> a failing uname, an unreadable source and an
+#  15. One envelope     -> a failing uname, a dirname that fails or names a
+#                          missing directory, an unreadable source and an
 #                          unwritable entry each leave one JSON object on
 #                          stderr and exit 1.
 #  16. Cleanup failure  -> a staging directory the exit cleanup cannot remove
@@ -47,16 +54,13 @@
 #                          keeps the publish failure's exit and envelope,
 #                          adds one cleanup_failed line, and the staging
 #                          directory is still removed.
-#  18. Log leftover     -> a build log a successful build cannot remove keeps
-#                          exit 0 and the built answer and adds one
-#                          cleanup_failed line naming the log.
-#  19. Locate, not built -> not_built, exit 1; cargo never runs and nothing is
+#  18. Locate, not built -> not_built, exit 1; cargo never runs and nothing is
 #                          created, not even the cache directory.
-#  20. Locate, built    -> both binaries' paths, built false, cargo never runs
+#  19. Locate, built    -> both binaries' paths, built false, cargo never runs
 #                          and the cache is unchanged.
-#  21. Locate, half     -> a cache holding rexlead without rexlead-stop is
+#  20. Locate, half     -> a cache holding rexlead without rexlead-stop is
 #                          refused as unsafe, never answered.
-# Cases 13-21 run everywhere, with a fake cargo whose build writes a script
+# Cases 13-20 run everywhere, with a fake cargo whose build writes a script
 # where each binary goes.
 #
 # Run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
@@ -84,7 +88,8 @@ fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 # A plugin copy: the script and the crate's build inputs, nothing else.
 mk_plugin() { # <dir>
   local skill dir="$1"
-  skill="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  skill="$(dirname "${BASH_SOURCE[0]}")" || die "dirname failed on ${BASH_SOURCE[0]}"
+  skill="$(cd "$skill/.." && pwd)" || die "cannot enter the skill directory above $skill"
   mkdir -p "$dir/rexlead" || die "could not create $dir"
   cp "$skill/build-rexlead.sh" "$dir/" || die "could not copy build-rexlead.sh into $dir"
   cp "$skill/rexlead/Cargo.toml" "$skill/rexlead/Cargo.lock" "$dir/rexlead/" || die "could not copy the manifests into $dir"
@@ -171,8 +176,13 @@ portable_cases() {
     pass; else fail "missing source: expected setup_error naming the reinstall, got rc=$RC out=$OUT err=$ERR"; fi
 }
 
-# A fake cargo in <bindir>: --version and fetch succeed, fetch prints
-# credential placeholders and exits 7 when <mode> is fetch-leak, and build
+#: Printed by every fake cargo call; it must never persist.
+readonly LEAK_MARK=LEAKED-CARGO-OUTPUT
+
+# A fake cargo in <bindir>: every call prints LEAK_MARK, inside a URL's
+# userinfo and as an `Authorization: Basic` credential, on stdout and stderr,
+# and names which of HOME, LANG, PATH, CARGO_HOME and RUSTFLAGS it sees.
+# With <mode> fail-<step> (version, fetch or build) that step exits 7. build
 # writes an executable script where the release binary goes; with <mode>
 # pin-stage the build also leaves a read-only directory rm -rf cannot empty,
 # and with dir-binary it writes a directory there, so publishing fails. cargo runs
@@ -182,14 +192,12 @@ mk_fake_cargo() { # <bindir> <mode>
   cat > "$1/cargo" <<CARGO || die "could not write $1/cargo"
 #!/bin/sh
 echo "\$*" >> "$1/cargo.log"
+step="\${1#--}"
+echo "\$step https://probe-user:$LEAK_MARK-userinfo@registry.invalid/index"
+echo "Authorization: Basic $LEAK_MARK-basic" >&2
+echo "env:\${HOME+ HOME}\${LANG+ LANG}\${PATH+ PATH}\${CARGO_HOME+ CARGO_HOME}\${RUSTFLAGS+ RUSTFLAGS}" >&2
+if [ "$2" = "fail-\$step" ]; then exit 7; fi
 case "\$1" in
-  fetch)
-    if [ "$2" = fetch-leak ]; then
-      echo "fetch https://probe-user:REVIEW_ONLY_PLACEHOLDER@registry.invalid/index"
-      echo "error: token=PLACEHOLDER_TOKEN_TWO rejected" >&2
-      echo "Authorization: Bearer PLACEHOLDER_BEARER_THREE" >&2
-      exit 7
-    fi ;;
   build)
     mkdir -p "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
     printf '#!/bin/sh\\necho fake-rexlead-stop\\n' > "\$CARGO_TARGET_DIR/aarch64-apple-darwin/release/rexlead-stop"
@@ -215,24 +223,60 @@ one_envelope() {
 }
 
 hardening_cases() {
-  local plugin="$TMP/hplugin" bin="$TMP/hbin" fake="$TMP/hfake" leak="$TMP/hleak" home cache entry log
+  local plugin="$TMP/hplugin" bin="$TMP/hbin" fake="$TMP/hfake" leak="$TMP/hleak" home cache entry
   mk_plugin "$plugin"
   mk_uname "$bin" Darwin arm64
   mk_fake_cargo "$fake" build
-  mk_fake_cargo "$leak" fetch-leak
 
-  home="$TMP/h13"
-  build "$plugin" "$home" PATH="$bin:$leak:/usr/bin:/bin"
-  log="$(printf '%s' "$ERR" | jq -r '.error.message' 2>/dev/null | sed -n 's/.*output is in \(.*\)$/\1/p')"
-  if [[ $RC -eq 1 && -s "$log" ]] && one_envelope && grep -q 'registry.invalid' "$log" \
-    && ! grep -q 'PLACEHOLDER' "$log" && [[ "$ERR" != *PLACEHOLDER* ]]; then
-    pass; else fail "redaction: expected a kept log without credentials, got rc=$RC err=$ERR log=$(cat "$log" 2>&1)"; fi
+  # Each failing step's literal message and by-hand command.
+  local step bad=0 rc cmd env_part manifest="$plugin/rexlead/Cargo.toml" expect shown
+  for step in version fetch build; do
+    mk_fake_cargo "$leak-$step" "fail-$step"
+    home="$TMP/h13-$step"; cache="$home/Library/Caches/coding-policy/rexlead"
+    # A cleared environment fixes which passthrough variables are set: LANG only.
+    OUT="$(env -i HOME="$home" PATH="$bin:$leak-$step:/usr/bin:/bin" LANG=C bash "$plugin/build-rexlead.sh" 2>"$TMP/err")"; RC=$?
+    ERR="$(cat "$TMP/err")"
+    env_part="env -i HOME=\"\$HOME\" PATH=\"\$PATH\" CARGO_HOME=$cache/cargo-home LANG=\"\$LANG\""
+    case "$step" in
+      version) expect="the toolchain check failed: \`cargo --version\` exited 7"
+        cmd="cd $cache && $env_part $leak-$step/cargo --version" ;;
+      fetch) expect="the fetch step failed: \`cargo fetch\` exited 7"
+        cmd="cd $cache && $env_part $leak-$step/cargo fetch --locked --manifest-path $manifest" ;;
+      build) expect="the build step failed: \`cargo build\` exited 7"
+        cmd="cd $cache && $env_part $leak-$step/cargo build --release --locked --offline --target aarch64-apple-darwin --manifest-path $manifest --target-dir \"\$(mktemp -d)\"" ;;
+    esac
+    grep -rqF -- "$LEAK_MARK" "$home"; rc=$?
+    if ! { [[ $RC -eq 1 && -z "$OUT" && $rc -eq 1 && "$ERR" != *"$LEAK_MARK"* ]] && one_envelope \
+      && setup_error_names "$expect" && setup_error_names "to see cargo's output, run \`$cmd\`"; }; then
+      bad=1; echo "  step $step: rc=$RC grep-rc=$rc out=$OUT err=$ERR" >&2
+    fi
+    shown="$(TMPDIR="$TMP" RUSTFLAGS=--not-for-cargo bash -c "$cmd" 2>&1)"
+    { [[ "$shown" == *"$LEAK_MARK-basic"* ]] && printf '%s\n' "$shown" | grep -qxF "env: HOME LANG PATH CARGO_HOME"; } \
+      || { bad=1; echo "  step $step: the by-hand command showed: $shown" >&2; }
+  done
+  # A proxy credential in a passthrough variable is named, never printed.
+  home="$TMP/h13-proxy"
+  OUT="$(env -i HOME="$home" PATH="$bin:$leak-fetch:/usr/bin:/bin" https_proxy="http://u:$LEAK_MARK-proxy@proxy.invalid:8080" \
+    bash "$plugin/build-rexlead.sh" 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  # shellcheck disable=SC2016 # the envelope names the variable unexpanded, by design
+  if ! { [[ $RC -eq 1 && "$ERR" != *"$LEAK_MARK"* ]] && one_envelope && setup_error_names 'https_proxy="$https_proxy"'; }; then
+    bad=1; echo "  proxy: rc=$RC err=$ERR" >&2
+  fi
+  home="$TMP/h13-ok"
+  build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
+  grep -rqF -- "$LEAK_MARK" "$home"; rc=$?
+  if ! { [[ $RC -eq 0 && -z "$ERR" && $rc -eq 1 && "$OUT" != *"$LEAK_MARK"* ]] \
+    && printf '%s' "$OUT" | jq -e '.built == true' >/dev/null 2>&1; }; then
+    bad=1; echo "  success: rc=$RC grep-rc=$rc out=$OUT err=$ERR" >&2
+  fi
+  if (( bad == 0 )); then pass; else fail "no cargo output: expected cargo's output in no file and no stream, and each failing step named with its by-hand command"; fi
 
   home="$TMP/h14a"; cache="$home/Library/Caches/coding-policy/rexlead"
   { mkdir -p "$cache" && chmod 777 "$cache"; } || die "could not make $cache world-writable"
   : > "$fake/cargo.log" || die "could not reset $fake/cargo.log"
   build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
-  local bad=0
+  bad=0
   { [[ $RC -eq 1 && -z "$OUT" && ! -s "$fake/cargo.log" ]] && one_envelope && setup_error_names "$cache"; } || bad=1
   home="$TMP/h14b"; cache="$home/Library/Caches/coding-policy/rexlead"
   build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
@@ -257,6 +301,16 @@ hardening_cases() {
   { printf '#!/bin/sh\necho probe-uname-failure >&2\nexit 7\n' > "$TMP/hbadbin/uname" && chmod +x "$TMP/hbadbin/uname"; } || die "could not write the failing uname"
   build "$plugin" "$TMP/h15a" PATH="$TMP/hbadbin:$fake:/usr/bin:/bin"
   { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
+  local fakedir
+  { mkdir -p "$TMP/hnodirname" "$TMP/hbaddirname" \
+    && printf '#!/bin/sh\nexit 1\n' > "$TMP/hnodirname/dirname" \
+    && printf '#!/bin/sh\necho %s\n' "$TMP/nowhere" > "$TMP/hbaddirname/dirname" \
+    && chmod +x "$TMP/hnodirname/dirname" "$TMP/hbaddirname/dirname"; } || die "could not write the fake dirnames"
+  for fakedir in hnodirname hbaddirname; do
+    build "$plugin" "$TMP/h15-$fakedir" PATH="$TMP/$fakedir:$bin:$fake:/usr/bin:/bin"
+    { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope && setup_error_names "cannot resolve the script's own directory"; } \
+      || { bad=1; echo "  $fakedir: rc=$RC err=$ERR" >&2; }
+  done
   local unreadable="$TMP/hunreadable"
   mk_plugin "$unreadable"
   chmod 000 "$unreadable/rexlead/src/lib.rs" || die "could not make a source file unreadable"
@@ -267,7 +321,7 @@ hardening_cases() {
   { mkdir -p "$cache/${entry##*/}" && chmod 700 "$home/Library/Caches/coding-policy" "$cache" && chmod 500 "$cache/${entry##*/}"; } || die "could not make the entry read-only"
   build "$plugin" "$home" PATH="$bin:$fake:/usr/bin:/bin"
   { [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope; } || bad=1
-  if (( bad == 0 )); then pass; else fail "one envelope: expected exit 1 and one JSON line for a failing uname, unreadable source and unwritable entry, last rc=$RC err=$ERR"; fi
+  if (( bad == 0 )); then pass; else fail "one envelope: expected exit 1 and one JSON line for a failing uname, a bad dirname, an unreadable source and an unwritable entry, last rc=$RC err=$ERR"; fi
 
   local pin="$TMP/hpin" stage
   mk_fake_cargo "$pin" pin-stage
@@ -296,23 +350,6 @@ FAKERM
     && printf '%s' "$ERR" | jq -se --arg s "$staged" 'length == 2 and .[0].error.code == "setup_error" and (.[0].error.message | contains("cannot publish")) and .[1].warning.code == "cleanup_failed" and (.[1].warning.message | contains($s))' >/dev/null 2>&1; then
     pass; else fail "staged leftover: expected exit 1, the publish envelope, one cleanup_failed line and no staging directory, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # A fake rm first on PATH refuses the build log and removes anything else.
-  local logrm="$TMP/hlogrm" kept
-  mkdir -p "$logrm" || die "could not create $logrm"
-  cat > "$logrm/rm" <<'FAKERM' || die "could not write the log-refusing rm"
-#!/bin/sh
-for a in "$@"; do case "$a" in */build-log.*) exit 9 ;; esac; done
-exec /bin/rm "$@"
-FAKERM
-  chmod +x "$logrm/rm" || die "could not chmod the log-refusing rm"
-  home="$TMP/h18"; cache="$home/Library/Caches/coding-policy/rexlead"
-  build "$plugin" "$home" PATH="$logrm:$bin:$fake:/usr/bin:/bin"
-  kept="$(find "$cache" -maxdepth 1 -name 'build-log.*' -print 2>/dev/null)"
-  if [[ $RC -eq 0 && -n "$kept" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] \
-    && printf '%s' "$OUT" | jq -e '.built == true' >/dev/null 2>&1 \
-    && printf '%s' "$ERR" | jq -e --arg l "$kept" '.warning.code == "cleanup_failed" and (.warning.message | contains($l))' >/dev/null 2>&1; then
-    pass; else fail "log leftover: expected exit 0, the built answer and one cleanup_failed line naming the log, got rc=$RC out=$OUT err=$ERR"; fi
-
   locate_cases "$plugin" "$bin"
 }
 
@@ -328,14 +365,14 @@ locate_cases() { # <plugin> <uname bindir>
   local plugin="$1" bin="$2" rec="$TMP/lrec" home before entry
   mk_fake_cargo "$rec" build
 
-  home="$TMP/h19"
+  home="$TMP/h18"
   : > "$rec/cargo.log" || die "could not reset $rec/cargo.log"
   locate "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
   if [[ $RC -eq 1 && -z "$OUT" && ! -e "$home" && ! -s "$rec/cargo.log" ]] \
     && printf '%s' "$ERR" | jq -e '.error.code == "not_built" and (.error.message | contains("rex-team.sh"))' >/dev/null 2>&1; then
     pass; else fail "locate, not built: expected not_built, no cache and no cargo call, got rc=$RC out=$OUT err=$ERR cargo=$(cat "$rec/cargo.log")"; fi
 
-  home="$TMP/h20"
+  home="$TMP/h19"
   build "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
   [[ $RC -eq 0 ]] || die "the fake build for the locate case failed: rc=$RC err=$ERR"
   entry="$(printf '%s' "$OUT" | jq -er .binary)" && [[ "$entry" == "$home"/* ]] || die "the fake build named no binary under $home: $OUT"
@@ -377,7 +414,7 @@ macos_cases() {
     && printf '%s' "$OUT" | jq -e --arg b "$binary" '.stop == ($b + "-stop")' >/dev/null 2>&1 \
     && printf '%s' "$answer" | jq -e '.error.code == "no_task"' >/dev/null 2>&1 \
     && [[ "$(tree_state "$plugin")" == "$before" ]] \
-    && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
+    && [[ -z "$(find "$cache" -name '.stage.*' -o -name '.rexlead*')" ]]; then
     pass; else fail "cold build: expected both binaries in the 0700 cache and an unchanged plugin, got rc=$RC out=$OUT err=$ERR mode=$mode answer=$answer stop=$stop_rc/$stopped"; fi
 
   build "$plugin" "$home" PATH="/usr/bin:/bin"
@@ -410,7 +447,7 @@ macos_cases() {
   answer="$(env -i HOME="$TMP/probe" REX_TEAM_HOME="$TMP/probe/state" "$paths" status --task t1 2>&1)"
   if (( ok )) && [[ "$(printf '%s\n' "$paths" | wc -l | tr -d ' ')" == 1 && -x "$paths" ]] \
     && printf '%s' "$answer" | jq -e '.error.code == "no_task"' >/dev/null 2>&1 \
-    && [[ -z "$(find "$cache" -name '.stage.*' -o -name 'build-log.*' -o -name '.rexlead.*')" ]]; then
+    && [[ -z "$(find "$cache" -name '.stage.*' -o -name '.rexlead*')" ]]; then
     pass; else fail "concurrent: expected three successes on one binary and no staging left, got paths=$paths errs=$(cat "$TMP"/c[123].err)"; fi
 
   local offline="$TMP/moffline"
@@ -421,11 +458,10 @@ macos_cases() {
   printf 'version = 4\n\n[[package]]\nname = "itoa"\nversion = "1.0.11"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566673b"\n\n[[package]]\nname = "rexlead"\nversion = "0.1.0"\ndependencies = [\n "itoa",\n]\n' > "$offline/rexlead/Cargo.lock" || die "could not write the offline lock"
   home="$TMP/m10"
   build "$offline" "$home" PATH="$PATH" CARGO_NET_OFFLINE=true
-  local log
-  log="$(printf '%s' "$ERR" | jq -r '.error.message' 2>/dev/null | sed -n 's/.*output is in \(.*\)$/\1/p')"
-  if [[ $RC -eq 1 && -z "$OUT" && -s "$log" ]] && setup_error_names "could not fetch" \
+  if [[ $RC -eq 1 && -z "$OUT" ]] && one_envelope && setup_error_names "the fetch step failed" \
+    && setup_error_names "to see cargo's output, run" \
     && [[ -z "$(find "$home" -name rexlead -type f)" ]]; then
-    pass; else fail "offline: expected a fetch setup_error naming a kept log, got rc=$RC out=$OUT err=$ERR"; fi
+    pass; else fail "offline: expected a fetch setup_error naming the by-hand command, got rc=$RC out=$OUT err=$ERR"; fi
 
   local broken="$TMP/mbroken"
   mk_plugin "$broken"

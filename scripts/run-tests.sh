@@ -51,7 +51,8 @@
 #              (the script's parent's parent). The optional arg exists so
 #              the runner's own test can point it at a fixture tree.
 # Exit:  0 if every suite passes, 1 if any suite fails, 2 on setup error
-#        (base dir missing, or no suite found).
+#        (the runner's own directory unresolvable, base dir missing, or no
+#        suite found).
 
 set -euo pipefail
 
@@ -73,7 +74,8 @@ set -euo pipefail
 SH_BIN="${SH_BIN:-bash}"
 UV_BIN="${UV_BIN:-uv}"
 CARGO_BIN="${CARGO_BIN:-cargo}"
-CARGO_GUARD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-cargo-tests.sh"
+# Set by main once the runner's own directory resolves.
+CARGO_GUARD=""
 PY_REQUIRES=">=3.11"
 
 # A dispatcher fault must be distinguishable from a suite's own exit code.
@@ -210,9 +212,17 @@ temp_failed() {
 }
 
 main() {
-  local base="${1:-}"
+  local base="${1:-}" here
+  if ! here="$(dirname "${BASH_SOURCE[0]}")" || ! here="$(cd "$here" 2>/dev/null && pwd)"; then
+    local msg="cannot resolve the runner's own directory from ${BASH_SOURCE[0]} — check that \`dirname\` runs and the directory is searchable, then rerun"
+    echo "run-tests: $msg" >&2
+    printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "$msg")"
+    return 2
+  fi
+  CARGO_GUARD="$here/run-cargo-tests.sh"
   if [[ -z "$base" ]]; then
-    base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    base="${here%/*}"
+    base="${base:-/}"
   fi
   if [[ ! -d "$base" ]]; then
     echo "run-tests: base dir not found: $base" >&2
@@ -237,7 +247,7 @@ main() {
   # matches `/` too, so it still matches a NESTED file like
   # `tests/test_fixtures/helper.sh`. The direct-child requirement can't be
   # expressed portably in `-path`, so discovery casts wide here and the
-  # collection loop below enforces `dirname == */tests`.
+  # collection loop below enforces a parent directory matching `*/tests`.
   if ! find "$base" -type f \( -path '*/tests/test_*.sh' -o -path '*/tests/test_*.py' \) -print0 | sort -z > "$tmplist"; then
     discard "$tmplist"
     echo "run-tests: suite discovery (find) failed under $base" >&2
@@ -253,7 +263,7 @@ main() {
   local s
   while IFS= read -r -d '' s; do
     [[ -n "$s" ]] || continue
-    [[ "$(dirname "$s")" == */tests ]] || continue
+    [[ "${s%/*}" == */tests ]] || continue
     suites+=("$s")
   done < "$tmplist"
   discard "$tmplist"
