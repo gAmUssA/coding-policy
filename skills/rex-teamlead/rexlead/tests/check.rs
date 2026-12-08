@@ -319,14 +319,18 @@ fn test_a_command_killed_by_a_signal_is_invalid() {
     assert!(at(&run, &["exit"]).is_null());
 }
 
+/// The run deadline under test, and the upper bound on the check: four times the deadline plus fixed slack for the git reads.
+const RUN_DEADLINE_SEC: u64 = 1;
+const TIMEOUT_BOUND: Duration = Duration::from_secs(4 * RUN_DEADLINE_SEC + 10);
+
 /// test_team.py CheckTest.test_a_command_past_its_timeout_is_killed_and_invalid
 #[test]
 fn test_a_command_past_its_timeout_is_killed_and_invalid() {
     let started = Instant::now();
-    let run = Checked::new("timeout").invalid("sleep 30", "timed out after 1s", Some("1"));
+    let deadline = RUN_DEADLINE_SEC.to_string();
+    let run = Checked::new("timeout").invalid("sleep 30", "timed out after 1s", Some(&deadline));
     assert!(at(&run, &["exit"]).is_null());
-    // Upper bound only: four times the 1 s deadline plus fixed slack for the git reads.
-    assert!(started.elapsed() < Duration::from_secs(4 + 10));
+    assert!(started.elapsed() < TIMEOUT_BOUND);
 }
 
 /// test_team.py CheckTest.test_a_command_that_commits_is_invalid

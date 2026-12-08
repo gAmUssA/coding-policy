@@ -339,15 +339,22 @@ fn org_admin(gh: &Gh<'_>, owner: &str, viewer: &str) -> Result<bool, Failure> {
 mod tests {
     use super::*;
 
+    /// The `gh` budget under test, shortened from GH_TIMEOUT_SEC to keep the suite fast, and the upper
+    /// bound on the call: four times the budget plus fixed slack.
+    const GH_BUDGET: Duration = Duration::from_millis(300);
+    const ELAPSED_BOUND: Duration = Duration::from_millis(4 * 300 + 2000);
+    /// test_team.py SENT: the fixed clock this test's context reads.
+    const SENT: &str = "2026-11-07T12:00:00+00:00";
+
     /// test_team.py AuthorityTest.test_a_gh_that_never_answers_is_authority_failed_not_a_hang
     #[test]
     fn test_a_gh_that_never_answers_is_authority_failed_not_a_hang() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!(
-            "rexlead-gh-{}-{}",
-            std::process::id(),
-            crate::store::token_hex(4)
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("rexlead-gh-{}-never-answers", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).expect("clear a stale scratch directory");
+        }
         std::fs::create_dir_all(&dir).expect("scratch");
         let slow = dir.join("slow-gh");
         std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").expect("script");
@@ -359,14 +366,14 @@ mod tests {
         let ctx = Ctx::new(
             &env,
             "rex".into(),
-            Box::new(crate::isotime::Stamp::now),
+            Box::new(|| crate::isotime::Stamp::parse(SENT).expect("a fixed stamp")),
             Box::new(|| "0".repeat(16)),
         );
-        // The same call `command` makes, with its 60 s budget shortened to keep the suite fast.
+        // The same call `command` makes, at GH_BUDGET.
         let gh = Gh {
             ctx: &ctx,
             binary: ctx.gh_bin.to_string_lossy().into_owned(),
-            timeout: Duration::from_millis(300),
+            timeout: GH_BUDGET,
         };
         let started = std::time::Instant::now();
         let refused = gh
@@ -378,8 +385,7 @@ mod tests {
             "{}",
             refused.message()
         );
-        // Upper bound only: four times the budget plus fixed slack.
-        assert!(started.elapsed() < Duration::from_millis(300 * 4 + 2000));
+        assert!(started.elapsed() < ELAPSED_BOUND);
         std::fs::remove_dir_all(&dir).expect("clean");
     }
 

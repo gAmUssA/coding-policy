@@ -174,12 +174,12 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
 mod tests {
     use super::*;
 
+    /// A scratch directory unique to this process and test name, emptied of any stale run.
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "rexlead-paths-{}-{name}-{}",
-            std::process::id(),
-            crate::store::token_hex(4)
-        ));
+        let dir = std::env::temp_dir().join(format!("rexlead-paths-{}-{name}", std::process::id()));
+        if dir.exists() {
+            fs::remove_dir_all(&dir).expect("clear a stale scratch directory");
+        }
         fs::create_dir_all(&dir).expect("scratch");
         dir
     }
