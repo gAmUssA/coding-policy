@@ -13,27 +13,6 @@
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
-# Covers:
-#   1. Clamping        -> below, inside and above 40..500, leading zeros of
-#                         any length, and a width too long for shell arithmetic.
-#   2. Width source    -> the argument wins, then COLUMNS, then 80.
-#   3. Usage errors    -> a non-numeric width, an unknown mode or a wrong
-#                         argument count exits 2 and never runs the board.
-#   4. Live mode       -> prints the markdown only; the project passes verbatim.
-#   5. Live failure    -> the board's envelope reaches stderr unchanged, exit
-#                         1, nothing on stdout.
-#   6. Page mode       -> `less` receives the whole markdown.
-#   7. Early quit      -> quitting less before it reads a page larger than a
-#                         pipe buffer, served from a file, exits 0, not 141.
-#   8. Pager env       -> less sees LESSSECURE=1, LESSHISTFILE=-, no lesskey
-#                         file and no preprocessor, even when the caller set
-#                         each otherwise. tests/test_board.py drives a real less.
-#   9. Page failure    -> a failed board or a board without markdown opens no
-#                         pager, prints nothing on stdout and exits 1.
-#  10. Prerequisites   -> a missing `jq`, or `less` in page mode, exits 1
-#                         naming it before the board runs.
-#  11. No writes       -> the working directory and skill dir are unchanged.
-#
 # Run: bash skills/rex-teamlead/tests/test_board_view.sh
 set -uo pipefail
 
@@ -140,7 +119,6 @@ main() {
   FAIL=0; PASS=0
   local cols want before after big
 
-  # 1. Clamping to the bounds of `board --width`.
   for cols in 30:40 39:40 40:40 57:57 500:500 501:500 900:500 0080:80 00080:80 00000:40 000000000000000000057:57 0000000501:500 123456789012345678901234:500; do
     view -- live /proj "${cols%%:*}"
     want="${cols##*:}"
@@ -148,7 +126,6 @@ main() {
       pass; else fail "clamp ${cols%%:*}: expected --width $want and exit 0, got rc=$RC width=$(width_seen) err=$ERR"; fi
   done
 
-  # 2. Width source: argument, then COLUMNS, then 80.
   view COLUMNS=60 -- live /proj 45
   if [[ $RC -eq 0 && "$(width_seen)" == 45 ]]; then pass; else fail "argument over COLUMNS: got rc=$RC width=$(width_seen)"; fi
   view COLUMNS=60 -- live /proj
@@ -158,7 +135,6 @@ main() {
   view -- live /proj
   if [[ $RC -eq 0 && "$(width_seen)" == 80 ]]; then pass; else fail "default 80: got rc=$RC width=$(width_seen)"; fi
 
-  # 3. Usage errors exit 2 and never run the board.
   view -- live /proj wide
   if [[ $RC -eq 2 && -z "$OUT" && ! -f "$TMP/board.log" && "$ERR" == *"'wide' is not a whole number"* ]]; then
     pass; else fail "non-numeric width: expected exit 2 naming it, got rc=$RC err=$ERR"; fi
@@ -174,23 +150,19 @@ main() {
   view -- live /proj 80 extra
   if [[ $RC -eq 2 && ! -f "$TMP/board.log" ]]; then pass; else fail "four arguments: expected exit 2, got rc=$RC"; fi
 
-  # 4. Live mode prints only the markdown and passes the project verbatim.
   view -- live "/my proj/with space" 80
   if [[ $RC -eq 0 && "$OUT" == "$MARKDOWN" && -z "$ERR" ]] \
     && [[ "$(cat "$TMP/board.log")" == $'board\n--project\n/my proj/with space\n--width\n80' ]]; then
     pass; else fail "live: expected the markdown and the verbatim argv, got rc=$RC out=$OUT argv=$(cat "$TMP/board.log")"; fi
 
-  # 5. Live failure: the board's envelope, exit 1, nothing on stdout.
   view FAKE_BOARD_FAIL=1 -- live /nowhere 80
   if [[ $RC -eq 1 && -z "$OUT" && "$ERR" == '{"error":{"code":"project_unresolved","message":"no checkout"}}' ]]; then
     pass; else fail "live failure: expected exit 1, empty stdout and the envelope alone, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 6. Page mode hands the whole markdown to less.
   view -- page /proj 900
   if [[ $RC -eq 0 && "$OUT" == paged && "$(width_seen)" == 500 && "$(cat "$TMP/less.log")" == "$MARKDOWN" ]]; then
     pass; else fail "page: expected less to receive the markdown, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 7. Quitting less early keeps its own exit status.
   jq -cn '{markdown: ([range(4000)] | map("row \(.) " + ("x" * 60)) | join("\n"))}' > "$TMP/big.json" || die "could not write the large board JSON"
   big="$(wc -c < "$TMP/big.json" | tr -d ' ')" || die "could not measure $TMP/big.json"
   (( big > 65536 )) || die "the large board is ${big} bytes, not larger than a 64 KiB pipe buffer"
@@ -198,13 +170,11 @@ main() {
   if [[ $RC -eq 0 && -z "$OUT" && -z "$ERR" ]]; then
     pass; else fail "early quit: expected exit 0 from less quitting before it read ${big} bytes, got rc=$RC err=$ERR"; fi
 
-  # 8. less runs with every writing feature off, whatever the caller's pager variables say.
   view LESSSECURE=0 LESSHISTFILE="$TMP/hist" LESSOPEN="|$TMP/pre %s" LESSCLOSE="$TMP/post" LESSSECURE_ALLOW=history,logfile \
     LESSKEY_CONTENT="#env"$'\n'"LESSHISTFILE=$TMP/hist" LESSKEYIN="$TMP/lesskey" LESSKEY="$TMP/lesskey.bin" -- page /proj 80
   if [[ $RC -eq 0 && "$(cat "$TMP/less.env")" == $'LESSSECURE=1\nLESSHISTFILE=-\nLESSKEYIN=/dev/null\nLESSKEY=/dev/null\nLESSKEYIN_SYSTEM=/dev/null\nLESSKEY_SYSTEM=/dev/null\nLESSOPEN=<unset>\nLESSCLOSE=<unset>\nLESSSECURE_ALLOW=<unset>\nLESSKEY_CONTENT=<unset>' ]]; then
     pass; else fail "pager environment: expected secure mode, no history, no lesskey and no preprocessor, got rc=$RC env=$(cat "$TMP/less.env")"; fi
 
-  # 9. Page failure opens no pager.
   view FAKE_BOARD_FAIL=1 -- page /nowhere 80
   if [[ $RC -eq 1 && -z "$OUT" && ! -f "$TMP/less.log" && "$ERR" == *project_unresolved* ]]; then
     pass; else fail "page failure: expected exit 1 and no pager, got rc=$RC out=$OUT less=$([[ -f "$TMP/less.log" ]] && echo ran)"; fi
@@ -215,7 +185,6 @@ main() {
   if [[ $RC -eq 1 && -z "$OUT" && "$ERR" == *"no markdown string"* ]]; then
     pass; else fail "null markdown: expected exit 1 and a diagnostic, got rc=$RC out=$OUT err=$ERR"; fi
 
-  # 10. Missing prerequisites are named before the board runs.
   view PATH="$TMP/empty" -- live /proj 80
   if [[ $RC -eq 1 && ! -f "$TMP/board.log" && "$ERR" == *"jq is not on PATH"* ]]; then
     pass; else fail "missing jq: expected exit 1 naming jq, got rc=$RC err=$ERR"; fi
@@ -223,7 +192,6 @@ main() {
   if [[ $RC -eq 1 && ! -f "$TMP/board.log" && "$ERR" == *"less is not on PATH"* ]]; then
     pass; else fail "missing less: expected exit 1 naming less, got rc=$RC err=$ERR"; fi
 
-  # 11. The view writes nothing.
   before="$(listing "$TMP/cwd"; listing "$TMP/skill")" || die "could not list the fixture dirs"
   view -- live /proj 80
   view -- page /proj 80
