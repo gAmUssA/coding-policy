@@ -1,0 +1,6 @@
+---
+bump: minor
+---
+### Changed
+
+- **The session-start Rex team status runs in `rexlead`, and the Python reader is gone.** `hooks/rex-team-status.sh` now finds `rexlead` with `build-rexlead.sh --locate --path`, a new locator mode that keeps the JSON answer and also writes the bare path on descriptor 3, and runs `rexlead --session-start-status`. The reader shares the crate's schema version, JSON and timestamp code instead of keeping its own copy. It refuses symlinked, non-regular and oversized records with a warning, and every `rex` call shares one deadline. The roster and its silences match the Python reader; warnings for refused or oddly named files are reworded. Two behaviours changed: a records directory that cannot be listed reports an unknown team state, and with no usable `rexlead` (a fresh plugin version before any `rex-team.sh` command built it, or a failing binary) a Rex terminal whose records directory may hold task records gets one `state unknown` status instead of nothing. That directory is resolved as `rexlead` resolves it, an unset `HOME` included, and an unsearchable ancestor counts as possibly holding records. See [ADR 0052](docs/adr/0052-rex-team-session-start-status-in-rust.md), which supersedes ADR 0048.

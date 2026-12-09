@@ -269,6 +269,25 @@ BEANS-GUIDE line two"
      && grep -qF -- "\`${header16} (from <hook>):\`" "$ROOT/docs/adr/0006-native-aggregating-session-start.md"; then
     pass; else fail "header contract: emitted header '${header16}' is not the literal named in rules/hook-action-reporting.md and ADR 0006"; fi
 
+  # 17. The real rex-team-status child with no rexlead built (a fresh plugin
+  # version) and a task record present: its unknown status reaches both hosts.
+  mk_case c17
+  cp "$ROOT/hooks/rex-team-status.sh" "$CASE/rex-team-status.sh" || die "c17 copy child failed"
+  mkdir -p "$TMP/c17-records" || die "c17 mkdir failed"
+  printf '{}\n' > "$TMP/c17-records/alpha.json" || die "c17 record failed"
+  # shellcheck disable=SC2016 # the backticks are literal Markdown in the expected status
+  local cold17='Session-start status — rex team: state unknown, no usable rexlead for this plugin version — run any `rex-team.sh` command once to build it, then start a new session'
+  local mode17 path17
+  for mode17 in native portable; do
+    if [[ "$mode17" == native ]]; then
+      run -u REX_SESSION -u REX_TEAM_ROLE SESSION_START_HOOKS="rex-team-status.sh" REX_BLOCK=block:me REX_TEAM_HOME="$TMP/c17-records"; path17='.hookSpecificOutput.additionalContext'
+    else
+      run -u REX_SESSION -u REX_TEAM_ROLE SESSION_START_HOOKS="rex-team-status.sh" REX_BLOCK=block:me REX_TEAM_HOME="$TMP/c17-records" TESSL_AGENT=cursor; path17='.additionalContext'
+    fi
+    if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e --arg c "$cold17" "$path17"' == $c' >/dev/null 2>&1; then
+      pass; else fail "cold rex team status ($mode17): expected the unknown status, got RC=$RC OUT=$OUT"; fi
+  done
+
   # 10. Shipped wiring: one SessionStart entry per tier, and the list resolves.
   local manifest="$ROOT/.tessl-plugin/plugin.json"
   if jq -e '

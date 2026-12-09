@@ -1,24 +1,135 @@
 #!/usr/bin/env bash
-# SessionStart: name the live Rex team workers and their state.
+# SessionStart: name the live Rex team workers and their state
+# (docs/adr/0052-rex-team-session-start-status-in-rust.md).
 #
-# Silent outside a Rex terminal, in a worker's terminal, and when no recorded
-# worker's tab is live. Informative only; stdin/stdout/env contract:
-# hooks/rex_team_status.py.
+# Silent outside a Rex terminal (neither REX_BLOCK nor REX_SESSION set) and in
+# a worker's terminal (REX_TEAM_TASK or REX_TEAM_ROLE set). Otherwise it runs
+# `rexlead --session-start-status`, the binary
+# skills/rex-teamlead/build-rexlead.sh built on first use, located with
+# `--locate --path` (the path on descriptor 3) and never built here; its
+# env/stdout contract is skills/rex-teamlead/rexlead/src/session_status.rs.
+# Stdin is not read.
 #
-#   exit  : always 0. A failure warns on stderr and reports nothing.
+# When no usable rexlead runs (none built for this plugin version yet, or it
+# exits non-zero, its partial stdout dropped) this hook checks only whether
+# task records may exist: a records directory ($REX_TEAM_HOME, else
+# ~/.rex-team as rexlead resolves it) that provably does not exist or holds
+# no *.json entry stays silent; any other answers one status that the team
+# state is unknown, with a warning (a failed rexlead adds its own stderr), never that there is no worker. It
+# parses no record and queries no Rex on that path.
+#
+#   stdout: nothing, or one {"additionalContext": "Session-start status — rex team: ..."} line.
+#   stderr: warnings, each `rex-team-status: <message>`.
+#   exit  : always 0.
 set -euo pipefail
+
+readonly MARKER='Session-start status — rex team: '
 
 warn() { printf 'rex-team-status: %s\n' "$1" >&2; }
 
+# The account's home directory from the password database (bash expands
+# `~` from it when HOME is unset), printed without a newline; fails when it
+# cannot be entered.
+account_home() {
+  CDPATH='' cd -- ~ 2>/dev/null && printf '%s' "$PWD"
+}
+
+# The records directory as rexlead resolves it (context.rs Env::home_dir):
+# a non-empty REX_TEAM_HOME; else HOME, set even if empty, less trailing
+# slashes (nothing left is /), else the account home; then /.rex-team.
+records_dir() {
+  local home
+  if [[ -n "${REX_TEAM_HOME:-}" ]]; then
+    printf '%s' "$REX_TEAM_HOME"
+    return 0
+  fi
+  if [[ -n "${HOME+set}" ]]; then
+    home="$HOME"
+  elif ! home="$(account_home && printf x)"; then
+    return 1
+  else
+    home="${home%x}"
+  fi
+  while [[ "$home" == */ ]]; do home="${home%/}"; done
+  printf '%s/.rex-team' "$home"
+}
+
+# True when <path> provably does not exist: its nearest existing ancestor
+# stats and is a searchable directory, or no directory at all, so the next
+# component is missing. An ancestor that exists but cannot be searched, or a
+# symlink whose target cannot be stat'd, proves nothing.
+proven_absent() { # <path>
+  local path="$1"
+  while [[ ! -e "$path" && ! -L "$path" ]]; do
+    if [[ "$path" == / || "$path" == . ]]; then
+      return 1
+    fi
+    case "$path" in
+      */*) path="${path%/*}"; path="${path:-/}" ;;
+      *) path=. ;;
+    esac
+  done
+  [[ -e "$path" ]] || return 1
+  [[ ! -d "$path" || -x "$path" ]]
+}
+
+# True unless the records directory provably does not exist or provably
+# holds no *.json entry. The entry check is one `find` listing by name, so
+# dotfiles count as the reader lists them, an entry whose metadata cannot be
+# read still counts, no shell glob option applies, and a listing error means
+# records may exist.
+records_may_exist() {
+  local dir match
+  # The x keeps trailing newlines, which command substitution would strip, in the name.
+  dir="$(records_dir && printf x)" || return 0
+  dir="${dir%x}"
+  if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+    if proven_absent "$dir"; then
+      return 1
+    fi
+    return 0
+  fi
+  if [[ ! -d "$dir" ]]; then
+    return 0
+  fi
+  case "$dir" in /*) ;; *) dir="./$dir" ;; esac
+  if ! match="$(find -H "$dir" -mindepth 1 -maxdepth 1 -name '*.json' -print -quit 2>/dev/null)"; then
+    return 0
+  fi
+  [[ -n "$match" ]]
+}
+
+# Without a reader: warn <why> and print the unknown status <reason>, both
+# only when task records may exist.
+unknown() { # <why> <reason>
+  records_may_exist || return 0
+  warn "$1"
+  printf '{"additionalContext": "%s"}\n' "${MARKER}state unknown, $2"
+}
+
 main() {
-  local here rc=0 out
+  local plugin_root locator diagnose binary out rc=0
   [[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ]] || return 0
   [[ -z "${REX_TEAM_TASK:-}${REX_TEAM_ROLE:-}" ]] || return 0
-  command -v python3 >/dev/null 2>&1 || { warn "python3 not found — install Python 3.11+ to report the team status"; return 0; }
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || { warn "cannot enter the hooks directory — reinstall the plugin"; return 0; }
-  out="$(python3 -B "${here}/rex_team_status.py")" || rc=$?
+  if ! plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; then
+    unknown 'cannot resolve the plugin directory — reinstall the plugin' \
+      'the status hook cannot find its plugin — reinstall coding-policy, then start a new session'
+    return 0
+  fi
+  locator="${plugin_root}/skills/rex-teamlead/build-rexlead.sh"
+  # The locator's JSON stdout is dropped; descriptor 3 carries the bare path.
+  if ! binary="$(bash "$locator" --locate --path 3>&1 1>/dev/null 2>/dev/null)" \
+    || [[ "$binary" != /* || ! -f "$binary" || ! -x "$binary" ]]; then
+    printf -v diagnose 'bash %q --locate' "$locator"
+    # shellcheck disable=SC2016 # the backticks are literal Markdown in the status text
+    unknown "no usable rexlead is built for this plugin version — run \`${diagnose}\` to see why" \
+      'no usable rexlead for this plugin version — run any `rex-team.sh` command once to build it, then start a new session'
+    return 0
+  fi
+  out="$("$binary" --session-start-status </dev/null)" || rc=$?
   if (( rc != 0 )); then
-    warn "could not read the team status (exit ${rc}) — run \`python3 ${here}/rex_team_status.py\` to see why"
+    unknown "rexlead --session-start-status failed (exit ${rc})" \
+      "rexlead could not read the team records (exit ${rc}) — run \`team status --task <task>\` for each task to see why"
     return 0
   fi
   [[ -z "$out" ]] || printf '%s\n' "$out"

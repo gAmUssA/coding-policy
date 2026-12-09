@@ -2,14 +2,13 @@
 //! real `hooks/rex-team-stop.sh` at mode 0644 in a copied plugin whose path
 //! holds a space, the real `build-rexlead.sh --locate`, and this build's
 //! `rexlead` and `rexlead-stop` placed in the cache entry the bootstrap's
-//! own key function names. Ported from test_supervision_hook.py Registered.
+//! own key function names ([`support::installed_plugin`]). Ported from test_supervision_hook.py Registered.
 //! Runs on macOS on Apple Silicon only, the one platform the bootstrap serves.
 
 mod support;
 
 use rexlead::json::{self, Value};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use support::{Scratch, at};
@@ -18,32 +17,7 @@ const LEAD: &str = "session:01a1b968-0000-7000-8000-000000000001";
 const EARLY: &str = "2026-11-07T12:00:00+00:00";
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .expect("the repository root")
-        .to_path_buf()
-}
-
-fn crate_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("mkdir");
-    for entry in fs::read_dir(from).expect("list") {
-        let entry = entry.expect("entry");
-        let target = to.join(entry.file_name());
-        if entry.file_type().expect("type").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).expect("copy");
-        }
-    }
-}
-
-fn private(path: &Path, mode: u32) {
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+    support::repo()
 }
 
 struct Installed {
@@ -56,72 +30,15 @@ struct Installed {
 impl Installed {
     fn new(name: &str) -> Installed {
         let scratch = Scratch::new(name);
-        let plugin = scratch.0.join("installed plugin");
-        let skill = plugin.join("skills/rex-teamlead");
-        let crate_name = crate_dir()
-            .file_name()
-            .expect("crate dir name")
-            .to_os_string();
-        let copied = skill.join(&crate_name);
-        fs::create_dir_all(&copied).expect("crate copy");
-        for file in ["Cargo.toml", "Cargo.lock"] {
-            fs::copy(crate_dir().join(file), copied.join(file)).expect("manifest");
-        }
-        copy_tree(&crate_dir().join("src"), &copied.join("src"));
-        fs::copy(
-            repo().join("skills/rex-teamlead/build-rexlead.sh"),
-            skill.join("build-rexlead.sh"),
-        )
-        .expect("bootstrap");
-        fs::create_dir_all(plugin.join("hooks")).expect("hooks");
-        let hook = plugin.join("hooks/rex-team-stop.sh");
-        fs::copy(repo().join("hooks/rex-team-stop.sh"), &hook).expect("hook");
-        private(&hook, 0o644);
         let home = scratch.0.join("home");
-        fs::create_dir_all(&home).expect("home");
+        let plugin = support::installed_plugin(&scratch.0, &home, &["rex-team-stop.sh"]);
         let project = scratch.0.join("project");
         fs::create_dir_all(&project).expect("project");
-        let installed = Installed {
+        Installed {
             scratch,
             plugin,
             home,
             project,
-        };
-        installed.place_binaries(&skill, &crate_name);
-        installed
-    }
-
-    /// This build's binaries in the entry `build-rexlead.sh`'s own key names, private as it requires.
-    fn place_binaries(&self, skill: &Path, crate_name: &std::ffi::OsStr) {
-        let key = Command::new("bash")
-            .args([
-                "-c",
-                r#"source "$1/build-rexlead.sh" && src="$1/$2" && files="$(source_files "$src")" && source_key "$src" "$files""#,
-                "_",
-            ])
-            .arg(skill)
-            .arg(crate_name)
-            .output()
-            .expect("bash");
-        assert!(key.status.success(), "the bootstrap's key function failed");
-        let key = String::from_utf8(key.stdout).expect("utf-8");
-        let base = self.home.join("Library/Caches/coding-policy");
-        let entry = base.join(format!("rexlead/arm64-{}", key.trim()));
-        fs::create_dir_all(&entry).expect("entry");
-        for dir in [
-            self.home.join("Library/Caches"),
-            base.clone(),
-            base.join("rexlead"),
-            entry.clone(),
-        ] {
-            private(&dir, 0o700);
-        }
-        for (name, built) in [
-            ("rexlead-stop", env!("CARGO_BIN_EXE_rexlead-stop")),
-            ("rexlead", env!("CARGO_BIN_EXE_rexlead")),
-        ] {
-            fs::copy(built, entry.join(name)).expect("binary");
-            private(&entry.join(name), 0o700);
         }
     }
 
@@ -283,7 +200,7 @@ fn test_a_file_in_the_project_directory_named_like_a_tool_the_hook_runs_never_ru
             format!("#!/bin/sh\ntouch {}\necho shadowed\n", ran.display()),
         )
         .expect("decoy");
-        private(&decoy, 0o755);
+        support::private(&decoy, 0o755);
     }
     let path = format!(".:{}:{}", i.project.display(), system_path());
     for (agent, line) in i.registrations() {

@@ -375,3 +375,33 @@ fn numbers_are_accepted_exactly_where_python_3_13_accepts_them() {
         assert_outcome(&rexlead(&scratch.0, &argv), 2, "", &expected, &argv);
     }
 }
+
+#[test]
+fn the_session_start_status_is_one_private_argument_outside_the_team_parser() {
+    let scratch = Scratch::new("status-mode");
+    assert_outcome(
+        &rexlead(&scratch.0, &["--session-start-status"]),
+        0,
+        "",
+        "",
+        &["--session-start-status"],
+    );
+    for argv in [
+        &["--session-start-status", "status"][..],
+        &["status", "--session-start-status"][..],
+    ] {
+        let output = rexlead(&scratch.0, argv);
+        assert_eq!(output.status.code(), Some(2), "{argv:?}");
+        assert!(output.stdout.is_empty(), "{argv:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("\"code\": \"usage_error\""),
+            "{argv:?}"
+        );
+    }
+    let help = rexlead(&scratch.0, &["--help"]);
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("session-start"));
+    let written: Vec<_> = fs::read_dir(&scratch.0)
+        .expect("list the scratch directory")
+        .collect();
+    assert!(written.is_empty(), "the status mode wrote {written:?}");
+}

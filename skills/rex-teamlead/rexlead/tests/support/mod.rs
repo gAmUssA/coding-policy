@@ -10,6 +10,7 @@ use rexlead::isotime::Stamp;
 use rexlead::json::{self, Value};
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -252,4 +253,94 @@ pub fn install_script(path: &Path, text: &str) {
         "install {}",
         path.display()
     );
+}
+
+/// The repository root above this crate.
+pub fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("the repository root")
+        .to_path_buf()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("mkdir");
+    for entry in fs::read_dir(from).expect("list") {
+        let entry = entry.expect("entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).expect("copy");
+        }
+    }
+}
+
+pub fn private(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+/// An installed plugin at `<root>/installed plugin` (a path holding a space):
+/// the crate's build inputs, the real `build-rexlead.sh`, and each named
+/// `hooks/` script at mode 0644, with this build's `rexlead` and `rexlead-stop`
+/// placed private in the cache entry under `home` that the bootstrap's own
+/// key function names, so `build-rexlead.sh --locate` finds them warm.
+pub fn installed_plugin(root: &Path, home: &Path, hooks: &[&str]) -> PathBuf {
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let plugin = root.join("installed plugin");
+    let skill = plugin.join("skills/rex-teamlead");
+    let crate_name = crate_dir
+        .file_name()
+        .expect("crate dir name")
+        .to_os_string();
+    let copied = skill.join(&crate_name);
+    fs::create_dir_all(&copied).expect("crate copy");
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::copy(crate_dir.join(file), copied.join(file)).expect("manifest");
+    }
+    copy_tree(&crate_dir.join("src"), &copied.join("src"));
+    fs::copy(
+        repo().join("skills/rex-teamlead/build-rexlead.sh"),
+        skill.join("build-rexlead.sh"),
+    )
+    .expect("bootstrap");
+    fs::create_dir_all(plugin.join("hooks")).expect("hooks");
+    for hook in hooks {
+        let installed = plugin.join("hooks").join(hook);
+        fs::copy(repo().join("hooks").join(hook), &installed).expect("hook");
+        private(&installed, 0o644);
+    }
+    fs::create_dir_all(home).expect("home");
+    let key = std::process::Command::new("bash")
+        .args([
+            "-c",
+            r#"source "$1/build-rexlead.sh" && src="$1/$2" && files="$(source_files "$src")" && source_key "$src" "$files""#,
+            "_",
+        ])
+        .arg(&skill)
+        .arg(&crate_name)
+        .output()
+        .expect("bash");
+    assert!(key.status.success(), "the bootstrap's key function failed");
+    let key = String::from_utf8(key.stdout).expect("utf-8");
+    let base = home.join("Library/Caches/coding-policy");
+    let entry = base.join(format!("rexlead/arm64-{}", key.trim()));
+    fs::create_dir_all(&entry).expect("entry");
+    for dir in [
+        home.join("Library/Caches"),
+        base.clone(),
+        base.join("rexlead"),
+        entry.clone(),
+    ] {
+        private(&dir, 0o700);
+    }
+    for (name, built) in [
+        ("rexlead-stop", env!("CARGO_BIN_EXE_rexlead-stop")),
+        ("rexlead", env!("CARGO_BIN_EXE_rexlead")),
+    ] {
+        fs::copy(built, entry.join(name)).expect("binary");
+        private(&entry.join(name), 0o700);
+    }
+    plugin
 }
