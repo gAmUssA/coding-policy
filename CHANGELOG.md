@@ -5,6 +5,14 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 2.7.0 — 2026-12-09
+
+### Changed
+
+- **The repository tracks its work with beans** (ADR 0053). `.tesslignore` excludes `.beans/` and `.beans.yml`, so no bean ships in the plugin.
+- **A backlog of `draft` or `todo` beans can be committed without code** (`rules/work-tracking.md`).
+- **State files a third-party tool owns follow that tool's format** (`rules/stateful-artifacts.md`).
+
 ## 2.6.0 — 2026-12-08
 
 ### Added
