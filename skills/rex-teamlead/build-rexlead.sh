@@ -2,15 +2,21 @@
 # Build the Rust rexlead binaries on first use into a private per-user
 # cache and print where they are (docs/adr/0047-rexlead-in-rust.md).
 # rex-team.sh runs it before every command; hooks/rex-team-stop.sh runs it
-# with --locate only.
+# with --locate and hooks/rex-team-status.sh with --locate --path, never
+# building.
 #
 # Contract:
-#   argv  : none, or --locate: answer only binaries already built and
+#   argv  : none; --locate: answer only binaries already built and
 #           private, never running cargo, creating or removing anything,
-#           or taking a lock; none ready answers the code `not_built`.
+#           or taking a lock; none ready answers the code `not_built`;
+#           --locate --path: the same lookup and answer, plus the bare
+#           path on descriptor 3, which must be open (else usage_error).
 #   stdout: {"binary":"<absolute path>","stop":"<absolute path>","built":<bool>}
 #           on success: `binary` is rexlead, `stop` is rexlead-stop, the
 #           Stop gate; built is false when cached binaries answered.
+#   fd 3  : with --locate --path, on success only: the rexlead path and a
+#           newline, unescaped, so a shell caller without a JSON parser
+#           takes it whole from `$(... 3>&1 1>/dev/null)`.
 #   stderr: one {"error":{"code","message"}} line on failure, and nothing
 #           else: tool diagnostics are dropped for the message's own advice.
 #           A failed cargo step's message names the step, cargo's exit
@@ -169,11 +175,18 @@ answer() { # <entry> <built>
 }
 
 main() {
-  local locate=false f
+  local locate=false path_only=false f
   if (( $# == 1 )) && [[ "$1" == --locate ]]; then
     locate=true
+  elif (( $# == 2 )) && [[ "$1" == --locate && "$2" == --path ]]; then
+    locate=true
+    path_only=true
+    if ! { : >&3; } 2>/dev/null; then
+      fail usage_error "build-rexlead: --locate --path writes the path to descriptor 3, which is not open — run it as \`bash build-rexlead.sh --locate --path 3>&1 1>/dev/null\` to read the path"
+      return 2
+    fi
   elif (( $# > 0 )); then
-    fail usage_error "build-rexlead: takes no argument but --locate — run it as \`bash build-rexlead.sh\` or \`bash build-rexlead.sh --locate\`"
+    fail usage_error "build-rexlead: takes no argument but --locate or --locate --path — run it as \`bash build-rexlead.sh\`, \`bash build-rexlead.sh --locate\` or \`bash build-rexlead.sh --locate --path\`"
     return 2
   fi
   local os arch
@@ -222,6 +235,10 @@ main() {
         return 1
       fi
     done
+    if [[ "$path_only" == true ]] && ! { printf '%s\n' "$entry/rexlead" >&3; } 2>/dev/null; then
+      fail setup_error "build-rexlead: could not write the rexlead path to descriptor 3 — keep descriptor 3 open and readable until the script exits"
+      return 1
+    fi
     answer "$entry" false
     return 0
   fi

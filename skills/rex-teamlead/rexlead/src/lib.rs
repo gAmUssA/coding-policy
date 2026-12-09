@@ -15,7 +15,10 @@
 //! [`store`] reads, migrates, locks and writes it, [`records`] holds the
 //! helpers commands share, [`markers`] the lead markers; [`commands`] is the
 //! dispatch table; [`board`] and [`hook`] are the board and the Stop gate;
-//! [`usage`] reads agent usage from the optional `openusage` CLI.
+//! [`session_status`] is the session-start team status the binary runs for
+//! its one private argument, outside this CLI; [`regular`] reads a record
+//! without following a link; [`usage`] reads agent usage from the optional
+//! `openusage` CLI.
 
 pub mod board;
 pub mod cli;
@@ -31,7 +34,9 @@ pub mod markers;
 pub mod process;
 pub mod pytext;
 pub mod records;
+pub mod regular;
 pub mod schema;
+pub mod session_status;
 pub mod store;
 pub mod usage;
 

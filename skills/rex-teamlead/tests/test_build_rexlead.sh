@@ -8,14 +8,15 @@
 # command is checked explicitly and aborts with a fatal diagnostic on failure
 # (rules/error-handling.md aggregate-reporting carve-out).
 #
-# Selection: cases 1-5 and 13-20 run on every host; a fake `uname` first on PATH
+# Selection: cases 1-5 and 13-24 run on every host; a fake `uname` first on PATH
 # reports the platform each needs. Cases 6-12 build with the real cargo and
 # run only where `uname -s` is Darwin and `uname -m` is arm64, the one
 # platform the script builds on; elsewhere the harness names them skipped.
 # On that platform a missing cargo or jq fails the run, never skips it.
 #
 # Covers:
-#   1. Usage            -> any argument but a lone --locate is usage_error, exit 2.
+#   1. Usage            -> any argument but a lone --locate or --locate --path
+#                          is usage_error, exit 2.
 #   2. Platform         -> Linux and Intel macOS are setup_error, no cache.
 #   3. Unwritable cache -> setup_error naming the cache, nothing written.
 #   4. No cargo         -> setup_error naming cargo, no binary, no staging.
@@ -60,7 +61,17 @@
 #                          and the cache is unchanged.
 #  20. Locate, half     -> a cache holding rexlead without rexlead-stop is
 #                          refused as unsafe, never answered.
-# Cases 13-20 run everywhere, with a fake cargo whose build writes a script
+#  21. Path, not built  -> --locate --path is not_built, exit 1, nothing on
+#                          stdout or descriptor 3, no cargo call.
+#  22. Path, built      -> --locate --path answers the same JSON on stdout and
+#                          the rexlead path alone on descriptor 3, whole under
+#                          a HOME holding a space, a quote and a backslash; no
+#                          cargo call, the cache unchanged.
+#  23. Path, half       -> --locate --path refuses the half entry as case 20,
+#                          nothing on descriptor 3.
+#  24. Path, no fd 3    -> --locate --path with descriptor 3 closed is
+#                          usage_error, exit 2, nothing on stdout.
+# Cases 13-24 run everywhere, with a fake cargo whose build writes a script
 # where each binary goes.
 #
 # Run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
@@ -130,7 +141,7 @@ portable_cases() {
   mk_uname "$bin" Darwin arm64
 
   local args bad=0
-  for args in now "--locate now" "now --locate"; do
+  for args in now "--locate now" "now --locate" --path "--path --locate" "--locate --path now" "--locate --locate"; do
     # shellcheck disable=SC2086 # each case is a word list on purpose
     OUT="$(env HOME="$TMP/h1" PATH="$bin:$PATH" bash "$plugin/build-rexlead.sh" $args 2>"$TMP/err")"; RC=$?; ERR="$(cat "$TMP/err")"
     { [[ $RC -eq 2 && -z "$OUT" && ! -e "$TMP/h1" ]] && printf '%s' "$ERR" | jq -e '.error.code == "usage_error"' >/dev/null 2>&1; } || bad=1
@@ -361,6 +372,17 @@ locate() { # <plugin> <home> [env assignments...]
   ERR="$(cat "$TMP/err")"
 }
 
+# Runs build-rexlead.sh --locate --path of <plugin> with HOME=<home>; sets OUT, ERR, RC, and FD3
+# to the bytes written on descriptor 3 (a trailing x keeps the final newline).
+locate_path() { # <plugin> <home> [env assignments...]
+  local plugin="$1" home="$2"
+  shift 2
+  OUT="$(env HOME="$home" "$@" bash "$plugin/build-rexlead.sh" --locate --path 2>"$TMP/err" 3>"$TMP/fd3")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  FD3="$(cat "$TMP/fd3"; printf x)"
+  FD3="${FD3%x}"
+}
+
 locate_cases() { # <plugin> <uname bindir>
   local plugin="$1" bin="$2" rec="$TMP/lrec" home before entry
   mk_fake_cargo "$rec" build
@@ -389,6 +411,35 @@ locate_cases() { # <plugin> <uname bindir>
   locate "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
   if [[ $RC -eq 1 && -z "$OUT" && ! -s "$rec/cargo.log" ]] && one_envelope && setup_error_names "$entry/rexlead-stop"; then
     pass; else fail "locate, half: expected the entry without rexlead-stop refused, got rc=$RC out=$OUT err=$ERR"; fi
+
+  home="$TMP/h21"
+  : > "$rec/cargo.log" || die "could not reset $rec/cargo.log"
+  locate_path "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  if [[ $RC -eq 1 && -z "$OUT" && -z "$FD3" && ! -e "$home" && ! -s "$rec/cargo.log" ]] \
+    && printf '%s' "$ERR" | jq -e '.error.code == "not_built"' >/dev/null 2>&1; then
+    pass; else fail "path, not built: expected not_built, no output and no cargo call, got rc=$RC out=$OUT fd3=$FD3 err=$ERR"; fi
+
+  home="$TMP/h 22 \"q\" \\b"
+  build "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  [[ $RC -eq 0 ]] || die "the fake build for the path case failed: rc=$RC err=$ERR"
+  entry="$(printf '%s' "$OUT" | jq -er .binary)" && [[ "$entry" == "$home"/* ]] || die "the fake build named no binary under $home: $OUT"
+  before="$(tree_state "$home")" || die "could not record $home"
+  : > "$rec/cargo.log" || die "could not reset $rec/cargo.log"
+  locate_path "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  if [[ $RC -eq 0 && -z "$ERR" && "$FD3" == "$entry"$'\n' && ! -s "$rec/cargo.log" && "$(tree_state "$home")" == "$before" ]] \
+    && printf '%s' "$OUT" | jq -e --arg b "$entry" '.binary == $b and .built == false' >/dev/null 2>&1 \
+    && [[ "$("$entry")" == fake-rexlead ]]; then
+    pass; else fail "path, built: expected the JSON answer and the rexlead path alone on descriptor 3, no cargo call and an unchanged cache, got rc=$RC out=$OUT fd3=$FD3 err=$ERR"; fi
+
+  rm -f "${entry%/rexlead}/rexlead-stop" || die "could not remove the path case's rexlead-stop"
+  locate_path "$plugin" "$home" PATH="$bin:$rec:/usr/bin:/bin"
+  if [[ $RC -eq 1 && -z "$OUT" && -z "$FD3" && ! -s "$rec/cargo.log" ]] && one_envelope && setup_error_names "rexlead-stop"; then
+    pass; else fail "path, half: expected the entry without rexlead-stop refused, got rc=$RC out=$OUT fd3=$FD3 err=$ERR"; fi
+
+  OUT="$(env HOME="$home" PATH="$bin:$rec:/usr/bin:/bin" bash "$plugin/build-rexlead.sh" --locate --path 2>"$TMP/err" 3>&-)"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  if [[ $RC -eq 2 && -z "$OUT" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] && printf '%s' "$ERR" | jq -e '.error.code == "usage_error" and (.error.message | contains("descriptor 3"))' >/dev/null 2>&1; then
+    pass; else fail "path, no fd 3: expected usage_error naming descriptor 3, got rc=$RC out=$OUT err=$ERR"; fi
 }
 
 macos_cases() {

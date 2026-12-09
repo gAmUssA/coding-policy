@@ -22,14 +22,14 @@ use crate::object;
 use crate::process;
 use crate::pytext;
 use crate::records::os_path;
+use crate::regular::{self, Refusal};
 use crate::schema::{self, SCHEMA_VERSION};
 use crate::usage::Reader;
 use icu_properties::props::GeneralCategory;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -89,71 +89,37 @@ enum ReadFailure {
 /// `board.py` `read_regular`: a regular file's bytes, never through a symlink, FIFO or device, at most `limit` bytes.
 fn read_regular(path: &Path, limit: u64) -> Result<Vec<u8>, ReadFailure> {
     let shown = path.display();
-    let mut file = match fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(ReadFailure::Missing),
-        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(ReadFailure::Unusable(unknown(
-                "symlink",
-                format!(
-                    "{shown} is a symbolic link, which the board never follows — replace it with a regular file"
-                ),
-            )));
-        }
-        Err(err) => {
-            return Err(ReadFailure::Unusable(unknown(
-                "unreadable",
-                format!(
-                    "{shown} cannot be opened ({}) — check its permissions",
-                    crate::error::strerror(&err)
-                ),
-            )));
-        }
-    };
-    let unreadable = |err: io::Error| {
-        ReadFailure::Unusable(unknown(
+    regular::read(path, limit).map_err(|refusal| match refusal {
+        Refusal::Missing => ReadFailure::Missing,
+        Refusal::Symlink => ReadFailure::Unusable(unknown(
+            "symlink",
+            format!(
+                "{shown} is a symbolic link, which the board never follows — replace it with a regular file"
+            ),
+        )),
+        Refusal::Open(err) => ReadFailure::Unusable(unknown(
+            "unreadable",
+            format!(
+                "{shown} cannot be opened ({}) — check its permissions",
+                crate::error::strerror(&err)
+            ),
+        )),
+        Refusal::NotRegular => ReadFailure::Unusable(unknown(
+            "not_regular",
+            format!("{shown} is not a regular file — replace it with one"),
+        )),
+        Refusal::TooLarge => ReadFailure::Unusable(unknown(
+            "too_large",
+            format!("{shown} is larger than {limit} bytes — the board does not read it"),
+        )),
+        Refusal::Read(err) => ReadFailure::Unusable(unknown(
             "unreadable",
             format!(
                 "{shown} cannot be read ({}) — check its permissions",
                 crate::error::strerror(&err)
             ),
-        ))
-    };
-    let info = file.metadata().map_err(unreadable)?;
-    let too_large = || {
-        ReadFailure::Unusable(unknown(
-            "too_large",
-            format!("{shown} is larger than {limit} bytes — the board does not read it"),
-        ))
-    };
-    if !info.file_type().is_file() {
-        return Err(ReadFailure::Unusable(unknown(
-            "not_regular",
-            format!("{shown} is not a regular file — replace it with one"),
-        )));
-    }
-    if info.len() > limit {
-        return Err(too_large());
-    }
-    let mut data = Vec::new();
-    let mut chunk = vec![0u8; 1 << 20];
-    loop {
-        let n = match file.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(unreadable(err)),
-        };
-        data.extend_from_slice(&chunk[..n]);
-        if data.len() as u64 > limit {
-            return Err(too_large());
-        }
-    }
-    Ok(data)
+        )),
+    })
 }
 
 /// `board.py` `parse_json(data, path, strict_keys=True)`.

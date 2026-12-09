@@ -60,14 +60,14 @@ class CodexSessionStart(unittest.TestCase):
         (self.root / ".tessl-plugin/plugin.json").write_text(json.dumps(self.manifest))
 
     def run_hook(
-        self, *args: str, event: object = EVENT
+        self, *args: str, event: object = EVENT, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(self.root / "hooks/codex-session-start.py"), *args],
             input=json.dumps(event),
             capture_output=True,
             text=True,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})},
         )
 
     def test_context_names_installed_version_paths_and_scopes(self):
@@ -140,6 +140,27 @@ class CodexSessionStart(unittest.TestCase):
                 "hookEventName": "SessionStart",
                 "additionalContext": f"/fixture/repository|{self.root}",
             },
+        )
+
+    def test_rex_team_status_without_a_built_rexlead_reports_an_unknown_state(self):
+        # A fresh plugin version has no rexlead yet; a task record may name live workers.
+        shutil.copy2(ROOT / "hooks/rex-team-status.sh", self.root / "hooks/rex-team-status.sh")
+        (self.root / "hooks/session-start-hooks.txt").write_text("rex-team-status.sh\n")
+        records = Path(self.temp.name) / "records"
+        records.mkdir()
+        (records / "alpha.json").write_text("{}\n")
+        worker_or_lead = ("REX_SESSION", "REX_TEAM_TASK", "REX_TEAM_ROLE")
+        environment = {k: v for k, v in os.environ.items() if k not in worker_or_lead}
+        with patch.dict(os.environ, environment, clear=True):
+            result = self.run_hook(
+                "rex-team-status.sh",
+                env={"REX_BLOCK": "block:me", "REX_TEAM_HOME": str(records)},
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"],
+            "Session-start status — rex team: state unknown, no usable rexlead for this plugin"
+            " version — run any `rex-team.sh` command once to build it, then start a new session",
         )
 
     def test_silent_child_stays_silent(self):
