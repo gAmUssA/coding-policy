@@ -136,7 +136,7 @@ Worker:
 | --- | --- | --- |
 | `agent` | string | `claude`, `codex` or `grok`; `pi` from `schema_version` 10; `copilot` from `schema_version` 11; `agy` from `schema_version` 12 |
 | `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default. A `pi` worker requires `model` as `<provider>/<id>` |
-| `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. Added in `schema_version` 9 |
+| `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. `false` when the worker ran with prompts: `spawn --safe` passed that kind's ask-first flags, or the worker was migrated from before version 9. agy and pi have no ask-first mode and `spawn --safe` is a usage error. Added in `schema_version` 9 |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
 | `block` | string | The worker's Rex block id (`block:<uuid>`) |
 | `worktree` | string | Absolute worktree path |

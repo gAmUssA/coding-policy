@@ -29,9 +29,12 @@ description: Standalone work and Rex team rounds — the mode switch, worker ess
 
 - A worker follows its brief; the brief carries the role, authority, paths and limits
 - A Rex worker starts in its agent's allow-all mode unless the lead spawned it with `--safe`
+- `--safe` passes that kind's ask-first flags (`skills/rex-teamlead/SKILL.md` Step 4)
+- agy and pi refuse `--safe` with a usage error: their `--help` documents no ask-first mode
 - Allow-all skips the agent's approval prompts
 - A brief's role, paths and no-subagent rule bind under allow-all
 - Codex allow-all also disables codex's sandbox
+- Codex `--safe` passes `--ask-for-approval on-request` and `--sandbox workspace-write`
 - One writer per worktree
 - A worker never creates, moves, or removes a worktree
 - A worker runs no git command against the shared checkout, mutating or otherwise

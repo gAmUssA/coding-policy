@@ -134,7 +134,7 @@ pub const COMMANDS: &[Command] = &[
             int("--timeout", READY_TIMEOUT_SEC, None),
             flag(
                 "--safe",
-                Some("keep the agent's approval prompts (default: allow-all)"),
+                Some("pass that kind's ask-first flags (default: allow-all)"),
             ),
         ],
     },

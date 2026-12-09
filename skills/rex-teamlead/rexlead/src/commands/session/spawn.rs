@@ -190,7 +190,40 @@ fn allow_all_flags(agent: &str) -> &'static [&'static str] {
     }
 }
 
-/// `team.py` `launch_argv`: the agent's argv, then its allow-all flags unless started safe.
+/// Ask-first flags for `--safe`. Empty means the CLI asks unless its allow-all
+/// flags are set. `None` means `--help` documents no ask-first mode.
+fn safe_flags(agent: &str) -> Option<&'static [&'static str]> {
+    match agent {
+        // claude 2.1.340 accepts `default` (`manual` is its alias). grok lists it.
+        "claude" | "grok" => Some(&["--permission-mode", "default"]),
+        // on-request asks; workspace-write keeps the sandbox the bypass flag drops.
+        "codex" => Some(&[
+            "--ask-for-approval",
+            "on-request",
+            "--sandbox",
+            "workspace-write",
+        ]),
+        "copilot" => Some(&[]),
+        _ => None,
+    }
+}
+
+fn safe_refusal(agent: &str) -> Failure {
+    let why = match agent {
+        "agy" => {
+            "agy --help lists --dangerously-skip-permissions and --mode accept-edits, auto, plan, and no ask-first mode"
+        }
+        "pi" => {
+            "pi --help lists --approve and --no-approve for project-local files and no ask-first mode"
+        }
+        _ => "its --help lists no ask-first mode",
+    };
+    Failure::Usage(format!(
+        "{agent} cannot take --safe: {why}. Spawn {agent} without --safe, or use claude, codex, grok or copilot"
+    ))
+}
+
+/// The agent's argv, then its allow-all flags or its ask-first flags.
 pub fn launch_argv(
     agent: &str,
     model: Option<&Text>,
@@ -198,9 +231,12 @@ pub fn launch_argv(
     allow_all: bool,
 ) -> Vec<Text> {
     let mut argv = agent_argv(agent, model, effort);
-    if allow_all {
-        argv.extend(allow_all_flags(agent).iter().map(|f| Text::from(*f)));
-    }
+    let flags = if allow_all {
+        allow_all_flags(agent)
+    } else {
+        safe_flags(agent).unwrap_or(&[])
+    };
+    argv.extend(flags.iter().map(|f| Text::from(*f)));
     argv
 }
 
@@ -264,6 +300,10 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let reference = option_text(invocation, "--ref");
     let read_only = flag(invocation, "--read-only");
     let safe = flag(invocation, "--safe");
+    // Before the held-worker check: a kind with no ask-first flag cannot reconnect under `--safe`.
+    if safe && safe_flags(agent).is_none() {
+        return Err(safe_refusal(agent));
+    }
     let timeout = int_option(invocation, "--timeout");
     let given = |t: &Option<Text>| t.as_ref().filter(|t| !t.is_empty()).cloned();
     if MODEL_REQUIRED_AGENTS.contains(&agent) && !given(&model).is_some_and(|m| model_ok(agent, &m))
