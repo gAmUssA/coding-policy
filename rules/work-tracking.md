@@ -25,6 +25,11 @@ description: In a repo that tracks work with beans (`.beans.yml`), every task li
 - The bean file is staged and committed with the code it describes, in the same commit (`rules/commit-conventions.md` One Change Per Commit still governs the shape)
 - The PR body's Policy and risks section names the bean id (`skills/release/SKILL.md` Step 2)
 - `beans archive` runs only when the user asks; a completed bean stays visible until then
+- Narrow exception for backlog beans.
+- Preconditions (all required):
+  1. Each bean's status is `draft` or `todo`
+  2. The commit holds no code any of those beans describes
+- Every other bean is committed with its code
 - Concurrent updates use etags: `ETAG=$(beans show <id> --etag-only)` then `beans update <id> --if-match "$ETAG" ...`; a conflict is resolved by re-reading, never by force
 
 ## Relationship to Other Rules

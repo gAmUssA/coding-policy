@@ -17,6 +17,17 @@ alwaysApply: true
 - A `schema_version` field on every record
 - A **writer / reader contract** — which components write, which read, what each promises about field presence, defaults, and format
 
+- Narrow exception for state files a third-party tool owns.
+- Preconditions (all required):
+  1. The tool defines the file format
+  2. Only the tool changes that format
+  3. The repo writes those files only through the tool
+  4. A committed document names the tool as owner
+  5. That document links the tool's format documentation
+- Such files skip Required Attributes, Migration Policy and Rename / Removal
+- The tool's own versioning, migration and rename behavior governs them
+- Every other artifact follows those sections
+
 ## Hints, Not Authority
 
 - Artifacts are last-seen snapshots, not ground truth — before acting on a recalled value, verify against the live source (API, DB, filesystem)
