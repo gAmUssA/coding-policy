@@ -7,3 +7,5 @@ pyrightconfig.json
 changelog.d/
 target/
 skills/rex-teamlead/rexlead/tests/
+.beans/
+.beans.yml
