@@ -12,8 +12,7 @@
   "skills": [
     "skills/release",
     "skills/onboard-repo",
-    "skills/rex-teamlead",
-    "skills/rex-board"
+    "skills/rex-teamlead"
   ],
   "rules": [
     "rules/commit-conventions.md",

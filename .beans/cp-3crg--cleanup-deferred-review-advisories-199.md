@@ -16,6 +16,6 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/199 — the issue hol
 - [x] Fix the advisories that still apply and are small: the `code-comments` rule's two wording points, the "ported from" clauses, the `.gitattributes` note
 - [ ] Replace the remaining `team.py` provenance comments (about 450 sites in `rexlead/src` and `tests`) with the behavior each comment states
 - [ ] #177: upgrade notes for `tessl update --yes` skipping breaking updates, ADR 0015 and 0045 status lines, the `review-severity` carve-out wording, the stale `prune-worktrees.sh` comment in `hooks/tests/test_stop_handoff_hygiene.sh`, eval scenario 9 wording, README hook-list grammar
-- [ ] #183: the three comments over two lines in `skills/rex-teamlead/tests/test_board_view.sh`, the `rex-board` SKILL.md Step 1 bullet, duplicate keys in the owner record reader
+- [ ] #183: duplicate keys in the owner record reader (the board view comments went with the retired `rex-board` skill, ADR 0058)
 - [ ] #192: the four-line note in `skills/rex-teamlead/build-rexlead.sh`
 - [ ] #195: the module-wide `#![allow(dead_code)]` in `tests/support`, `tests/fake_rex` and `tests/gate_support`, as per-item allows with a reason
