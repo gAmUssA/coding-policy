@@ -386,3 +386,46 @@ fn a_process_event_stream_is_read_and_its_process_terminated_and_reaped() {
         .to_string();
     assert!(!alive(&pid), "the event stream {pid} was left running");
 }
+
+/// The wait budget under test; a silent status read is still cut to at least a second.
+const WAIT_BUDGET_SEC: f64 = 0.5;
+/// The upper bound on the wait: 4x the budget and the one-second read floor, plus fixed slack, well under the 30 s call budget.
+const WAIT_ELAPSED_BOUND: Duration = Duration::from_millis(4 * (500 + 1_000) + 8_000);
+
+#[test]
+fn a_wait_whose_status_reads_go_unanswered_ends_at_its_own_budget_as_a_timeout() {
+    let scratch = Scratch::new("proc-silent");
+    // Rex accepts the stream and every status read, and answers none of them.
+    let rex = script(&scratch.0, "rex", "exec sleep 30");
+    let client = Rex::new(rex.into_os_string(), Rc::new(ProcessTransport::default()));
+    let started = Instant::now();
+    let outcome = client.wait_status(&t(SESSION), &t(LEAD), &mut |_| false, WAIT_BUDGET_SEC);
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(outcome, Err(RexError::Timeout(_))),
+        "after {elapsed:?}: {:?}",
+        outcome.err()
+    );
+    assert!(elapsed < WAIT_ELAPSED_BOUND, "{elapsed:?}");
+}
+
+#[test]
+fn a_wait_with_no_budget_left_still_gives_its_status_read_the_floor() {
+    let scratch = Scratch::new("proc-floor");
+    let records =
+        json::dumps(&rexlead::object! { "records" => vec![status("done", fake_rex::AFTER)] });
+    // A status read that answers after a tenth of a second: inside the one-second floor, past a zero budget.
+    let rex = script(
+        &scratch.0,
+        "rex",
+        &format!(
+            "if [ \"$1\" = events ]; then exec sleep 30; fi\nsleep 0.1\nprintf '%s' '{records}'"
+        ),
+    );
+    let client = Rex::new(rex.into_os_string(), Rc::new(ProcessTransport::default()));
+    let record = client
+        .wait_status(&t(SESSION), &t(LEAD), &mut state_is("done"), 0.0)
+        .expect("the last look answers")
+        .unwrap_or_default();
+    assert_eq!(record.get("state").and_then(Value::as_str), Some("done"));
+}

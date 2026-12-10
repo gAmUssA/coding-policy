@@ -28,6 +28,8 @@ pub const READY: [&str; 2] = ["idle", "done"];
 pub const FINISHED: [&str; 2] = ["done", "error"];
 /// How long an event stream may stay quiet before the status is read again.
 const QUIET_SEC: f64 = 1.0;
+/// The least a status read inside a wait is given, however little of the wait is left.
+const STATUS_READ_FLOOR: Duration = Duration::from_secs(1);
 /// How long a terminated `rex events` gets to exit before it is killed.
 const TERMINATE_GRACE: Duration = Duration::from_secs(1);
 const REAP_POLL: Duration = Duration::from_millis(5);
@@ -61,6 +63,10 @@ pub trait EventStream {
 /// How `rex` is run: real processes in production, a fake in tests.
 pub trait Transport {
     fn run(&self, argv: &[OsString]) -> Result<Done, CallError>;
+    /// [`Transport::run`] answered within `budget` when that is shorter than the call budget.
+    fn run_within(&self, argv: &[OsString], _budget: Duration) -> Result<Done, CallError> {
+        self.run(argv)
+    }
     fn events(&self, argv: &[OsString]) -> io::Result<Box<dyn EventStream>>;
 }
 
@@ -178,13 +184,22 @@ impl Rex {
 
     /// One call: stdout as text, or why there is none.
     pub fn run(&self, args: &[OsString]) -> Result<String, RexError> {
+        self.run_within(args, None)
+    }
+
+    /// [`Rex::run`] cut short at `budget`, when one is given and shorter than the call budget.
+    fn run_within(&self, args: &[OsString], budget: Option<Duration>) -> Result<String, RexError> {
         let mut argv = vec![self.binary.clone()];
         argv.extend_from_slice(args);
         let verb = args
             .first()
             .map(|a| a.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let done = match self.transport.run(&argv) {
+        let ran = match budget {
+            Some(budget) => self.transport.run_within(&argv, budget),
+            None => self.transport.run(&argv),
+        };
+        let done = match ran {
             Ok(done) => done,
             Err(CallError::NotFound) => {
                 return Err(RexError::failed(format!(
@@ -215,7 +230,11 @@ impl Rex {
 
     /// One call whose stdout is JSON.
     pub fn json(&self, args: &[OsString]) -> Result<Value, RexError> {
-        let out = self.run(args)?;
+        self.json_within(args, None)
+    }
+
+    fn json_within(&self, args: &[OsString], budget: Option<Duration>) -> Result<Value, RexError> {
+        let out = self.run_within(args, budget)?;
         match json::loads(&out, json::Options::default()) {
             Ok(value) => Ok(value),
             Err(err) if err.is_value_error() => Err(RexError::failed(format!(
@@ -372,17 +391,29 @@ impl Rex {
 
     /// The block's root program status record, or None.
     pub fn status(&self, session: &Text, block: &Text) -> Result<Option<Object>, RexError> {
+        self.status_within(session, block, None)
+    }
+
+    fn status_within(
+        &self,
+        session: &Text,
+        block: &Text,
+        budget: Option<Duration>,
+    ) -> Result<Option<Object>, RexError> {
         let script = format!(
             "return rex.block.call('{TERMINAL}', 'program_status', {{block_id = {}}})",
             lua_json(block)
         );
-        let value = self.json(&[
-            OsString::from("do"),
-            OsString::from("-s"),
-            os_arg(session)?,
-            OsString::from("-e"),
-            OsString::from(script),
-        ])?;
+        let value = self.json_within(
+            &[
+                OsString::from("do"),
+                OsString::from("-s"),
+                os_arg(session)?,
+                OsString::from("-e"),
+                OsString::from(script),
+            ],
+            budget,
+        )?;
         let records = value
             .as_object()
             .and_then(|v| v.get("records"))
@@ -482,12 +513,29 @@ impl Rex {
         accept: &mut dyn FnMut(Option<&Object>) -> bool,
         timeout_sec: f64,
     ) -> Result<Option<Object>, RexError> {
-        let record = self.status(session, block)?;
+        // A budget past what the clock can hold never runs out, as Python's float deadline does not.
+        let deadline = Instant::now().checked_add(duration(timeout_sec));
+        let expired = || {
+            RexError::Timeout(format!(
+                "block {} did not reach the awaited state within {}s",
+                block.to_lossy(),
+                pytext::float_repr(timeout_sec)
+            ))
+        };
+        // Each read gets what is left of the wait, never less than the floor: a silent Rex ends the wait on time.
+        let read = || {
+            let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+            match self.status_within(session, block, left.map(|l| l.max(STATUS_READ_FLOOR))) {
+                Err(RexError::Failed {
+                    timed_out: true, ..
+                }) if deadline.is_some_and(|d| Instant::now() >= d) => Err(expired()),
+                other => other,
+            }
+        };
+        let record = read()?;
         if accept(record.as_ref()) {
             return Ok(record);
         }
-        // A budget past what the clock can hold never runs out, as Python's float deadline does not.
-        let deadline = Instant::now().checked_add(duration(timeout_sec));
         let mut pending: Vec<u8> = Vec::new();
         loop {
             while let Some(end) = pending.iter().position(|&b| b == b'\n') {
@@ -503,14 +551,10 @@ impl Rex {
                 deadline.saturating_duration_since(Instant::now())
             });
             if left.is_zero() {
-                return Err(RexError::Timeout(format!(
-                    "block {} did not reach the awaited state within {}s",
-                    block.to_lossy(),
-                    pytext::float_repr(timeout_sec)
-                )));
+                return Err(expired());
             }
             if !readable(fd, left.min(duration(QUIET_SEC)))? {
-                let record = self.status(session, block)?;
+                let record = read()?;
                 if record.is_some() && accept(record.as_ref()) {
                     return Ok(record);
                 }
@@ -611,12 +655,16 @@ impl Transport for ProcessTransport {
     /// The call budget bounds reading the output too: a descendant that keeps
     /// stdout open past `rex`'s exit runs the call into [`CallError::TimedOut`].
     fn run(&self, argv: &[OsString]) -> Result<Done, CallError> {
+        self.run_within(argv, self.call_timeout)
+    }
+
+    fn run_within(&self, argv: &[OsString], budget: Duration) -> Result<Done, CallError> {
         let Some((program, rest)) = argv.split_first() else {
             return Err(CallError::NotFound);
         };
         let timed = process::run_with(
             Command::new(program).args(rest),
-            self.call_timeout,
+            self.call_timeout.min(budget),
             process::Stderr::Discard,
         );
         match timed {
