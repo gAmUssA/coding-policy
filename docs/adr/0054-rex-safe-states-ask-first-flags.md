@@ -43,5 +43,6 @@ Everything else [ADR 0040](0040-rex-seats-agy.md) decided still holds: agy on th
 
 - A bypass config on disk loses for claude, grok and codex: `launch` carries the ask-first flags.
 - agy, pi and copilot cannot be seated with `--safe`.
-- A reconnected worker's `launch` is rebuilt from the recorded `allow_all`. The live check uses a fresh spawn.
+- A reconnected `launch` follows the recorded `launch_mode`: `ask-first` and `allow-all` report those flags, and `legacy` reports the agent argv with no permission flags. `--safe` on a `legacy` worker is `tier_mismatch`.
+- The live check uses a fresh spawn.
 - Codex edits inside the workspace do not ask. An action outside the sandbox asks. `--sandbox workspace-write` also overrides a stricter operator `sandbox_mode` of `read-only`.

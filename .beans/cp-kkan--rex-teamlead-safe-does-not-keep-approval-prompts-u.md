@@ -7,7 +7,7 @@ priority: high
 tags:
     - gh-203
 created_at: 2026-12-09T00:52:13Z
-updated_at: 2026-12-10T00:39:33Z
+updated_at: 2026-12-10T02:07:09Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/203 — the issue holds the detail and discussion.
@@ -16,6 +16,7 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/203 — the issue hol
 - [x] Test that `launch` carries those flags
 - [x] Refuse `--safe` for agy, pi and copilot on a fresh spawn and on a held worker
 - [x] Record ADR 0054; supersede the `--safe` sentences of ADR 0037, 0039 and 0040
+- [x] Bump the task record to schema_version 13 and record launch_mode
 - [ ] Check live that a bypass default does not win for claude, grok or codex
 
 The live check stays open. This round did not start an agent session. The procedure is a fresh spawn in `skills/rex-teamlead/references/safe-spawn.md`.

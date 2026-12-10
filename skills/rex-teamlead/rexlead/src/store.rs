@@ -363,6 +363,11 @@ impl From<LoadError> for Failure {
 /// The owner's migration of a validated older record to the current version:
 /// each field a later version added, at its default, in `team.py`'s order.
 pub fn migrate(record: &mut Object) {
+    let prior = record
+        .get("schema_version")
+        .and_then(Value::as_int)
+        .and_then(json::Int::as_i64)
+        .unwrap_or(0);
     record.insert("schema_version", Value::int(SCHEMA_VERSION));
     if let Some(Value::Object(workers)) = record.get_mut("workers") {
         for (_, worker) in workers.iter_mut() {
@@ -370,6 +375,15 @@ pub fn migrate(record: &mut Object) {
                 worker.setdefault("check", Value::Null);
                 // A worker started before version 9 ran with its agent's prompts.
                 worker.setdefault("allow_all", Value::Bool(false));
+                // Below 13 a false allow_all bit does not mean ask-first flags were passed.
+                if prior < 13 {
+                    let mode = if worker.get("allow_all") == Some(&Value::Bool(true)) {
+                        schema::LAUNCH_ALLOW_ALL
+                    } else {
+                        schema::LAUNCH_LEGACY
+                    };
+                    worker.insert("launch_mode", Value::str(mode));
+                }
             }
         }
     }

@@ -100,7 +100,7 @@ impl Round {
         round.fake_rex(false);
         round.fake_gh("*) printf 'unexpected gh call: %s' \"$*\" >&2; exit 99;;\n");
         let record = j(&format!(
-            r#"{{"schema_version": 12, "task": "t1", "repo": {}, "base": "{}", "session": "{SESSION}", "workers": {{}},
+            r#"{{"schema_version": 13, "task": "t1", "repo": {}, "base": "{}", "session": "{SESSION}", "workers": {{}},
                 "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": null, "retros": []}}"#,
             json::string(&round.repo.display().to_string()),
             round.base
@@ -288,7 +288,7 @@ impl Round {
 
     fn seat(&self, role: &str, agent: &str, path: &Path, branch: Option<&str>, commit: &str) {
         let worker = j(&format!(
-            r#"{{"agent": "{agent}", "model": null, "effort": null, "allow_all": true, "window": "window:{role}",
+            r#"{{"agent": "{agent}", "model": null, "effort": null, "allow_all": true, "launch_mode": "allow-all", "window": "window:{role}",
                 "block": "block:{role}", "worktree": {}, "branch": {}, "commit": "{commit}", "dispatches": [], "check": null}}"#,
             json::string(&path.display().to_string()),
             branch.map_or_else(|| "null".to_string(), json::string)

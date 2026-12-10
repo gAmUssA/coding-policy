@@ -556,7 +556,7 @@ fn test_a_record_of_a_version_this_plugin_does_not_read_keeps_the_marker() {
     up(&f, &fake, "t2");
     let other = record_of(&f, "t2");
     let mut record = read(&other);
-    set(&mut record, &["schema_version"], Value::int(13));
+    set(&mut record, &["schema_version"], Value::int(14));
     std::fs::write(&other, json::dumps(&record)).expect("write");
     down_task(&f, &fake, "t1");
     assert!(marker.exists());
@@ -884,6 +884,7 @@ fn older_round_with_a_live_worker(f: &Fixture, fake: &Rc<FakeRex>) -> PathBuf {
     set(&mut record, &["schema_version"], Value::int(7));
     support::del(&mut record, &["retros"]);
     support::del(&mut record, &["workers", "dev", "allow_all"]);
+    support::del(&mut record, &["workers", "dev", "launch_mode"]);
     std::fs::write(&other, json::dumps(&record)).expect("write");
     other
 }
@@ -912,7 +913,7 @@ fn test_an_older_record_is_migrated_by_the_owner_before_it_decides_the_marker() 
             at(&migrated, &["schema_version"]),
             at(&migrated, &["retros"])
         ),
-        (&Value::int(12), &j("[]"))
+        (&Value::int(13), &j("[]"))
     );
     assert!(marker.exists(), "its live worker still holds the terminal");
 }
@@ -924,7 +925,7 @@ fn test_a_migrated_record_whose_workers_are_gone_releases_the_marker() {
     let other = older_round_with_a_live_worker(&f, &fake);
     drop_t2_workers(&fake, &other);
     down_task(&f, &fake, "t1");
-    assert_eq!(at(&read(&other), &["schema_version"]), &Value::int(12));
+    assert_eq!(at(&read(&other), &["schema_version"]), &Value::int(13));
     assert!(!marker.exists());
 }
 
@@ -1030,7 +1031,7 @@ fn test_a_record_of_a_version_before_leads_existed_never_keeps_the_marker() {
     assert!(!marker.exists());
     assert_eq!(
         at(&read(&other), &["schema_version"]),
-        &Value::int(12),
+        &Value::int(13),
         "the owner migrated it on reading"
     );
 }

@@ -56,7 +56,7 @@ fn test_record_versions_and_shapes() {
     let mut no_base = good.clone();
     del(&mut no_base, &["base"]);
     let cases = [
-        (with(&["schema_version"], Value::int(13)), "state_newer"),
+        (with(&["schema_version"], Value::int(14)), "state_newer"),
         (with(&["schema_version"], Value::str("1")), "state_corrupt"),
         (
             with(&["schema_version"], Value::Bool(true)),
@@ -120,7 +120,7 @@ fn test_a_version_1_record_is_migrated_and_rewritten_by_the_owner() {
             at(&state, &["schema_version"]),
             at(&state, &["workers", "dev", "check"])
         ),
-        (&Value::int(12), &Value::Null)
+        (&Value::int(13), &Value::Null)
     );
     assert_eq!(
         at(&state, &["workers", "dev", "allow_all"]),
@@ -150,7 +150,7 @@ fn test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head() {
             at(&state, &["schema_version"]),
             dispatch.contains_key("head")
         ),
-        (&Value::int(12), false)
+        (&Value::int(13), false)
     );
 }
 
@@ -183,7 +183,7 @@ fn test_a_version_3_record_is_migrated_with_no_diagnoses() {
         (at(&state, &["diagnoses"]), at(&state, &["ledger"])),
         (&j("[]"), &j("[]"))
     );
-    assert_eq!(at(&state, &["schema_version"]), &Value::int(12));
+    assert_eq!(at(&state, &["schema_version"]), &Value::int(13));
 }
 
 /// test_team.py StateTest.test_diagnoses_on_a_version_3_record_are_corrupt
@@ -211,7 +211,7 @@ fn test_a_version_4_record_is_migrated_with_an_empty_ledger() {
             at(&state, &["attention"]),
             at(&state, &["stows"])
         ),
-        (&Value::int(12), &j("[]"), &j("[]"), &j("[]"))
+        (&Value::int(13), &j("[]"), &j("[]"), &j("[]"))
     );
 }
 
@@ -297,7 +297,7 @@ fn test_a_version_5_record_is_migrated_with_no_attention_or_stows() {
             at(&state, &["attention"]),
             at(&state, &["stows"])
         ),
-        (&Value::int(12), &j("[]"), &j("[]"))
+        (&Value::int(13), &j("[]"), &j("[]"))
     );
 }
 
@@ -404,7 +404,7 @@ fn test_a_version_7_record_is_migrated_with_no_retrospectives() {
     );
     assert_eq!(
         (at(&state, &["schema_version"]), at(&state, &["retros"])),
-        (&Value::int(12), &j("[]"))
+        (&Value::int(13), &j("[]"))
     );
 }
 
@@ -542,6 +542,9 @@ fn test_check_records_are_validated() {
         let mut r = spawned("t1", &scratch.0);
         set(&mut r, &["schema_version"], Value::int(version));
         set(&mut r, &["workers", "dev", "check"], value);
+        if version < 13 {
+            del(&mut r, &["workers", "dev", "launch_mode"]);
+        }
         r
     };
     let edit = |key: &str, value: Option<Value>| {
@@ -617,21 +620,21 @@ fn test_a_version_6_record_is_migrated_with_no_lead_bound() {
             at(&state, &["schema_version"]),
             at(&state, &["lead_session"])
         ),
-        (&Value::int(12), &Value::Null)
+        (&Value::int(13), &Value::Null)
     );
 }
 
-/// Every version from 1 to 11 migrates to a record version 12 validates, keeping every other field.
+/// Every version from 1 to 12 migrates to a record version 13 validates, keeping every other field.
 #[test]
 fn every_older_version_migrates_to_a_valid_current_record() {
     let scratch = Scratch::new("ladder");
-    for version in 1..12 {
+    for version in 1..13 {
         let mut old = support::as_version(&spawned("t1", &scratch.0), version);
         set(&mut old, &["x-unknown"], j(r#"{"kept": [1, 2.5, "é"]}"#));
         let state = migrated(&scratch, &old);
         let object = state.as_object().expect("record");
         assert_eq!(
-            rexlead::schema::invalid(object, 12),
+            rexlead::schema::invalid(object, 13),
             None,
             "version {version}"
         );
@@ -648,6 +651,56 @@ fn every_older_version_migrates_to_a_valid_current_record() {
             "a current record is never rewritten"
         );
     }
+}
+
+/// A version-12 `allow_all` bit is not an ask-first launch. True becomes `allow-all`; anything else is `legacy`.
+#[test]
+fn a_version_12_worker_migrates_by_its_allow_all_bit() {
+    let scratch = Scratch::new("v12mode");
+    for (allow_all, mode) in [(false, "legacy"), (true, "allow-all")] {
+        let mut old = support::as_version(&spawned("t1", &scratch.0), 12);
+        set(
+            &mut old,
+            &["workers", "dev", "allow_all"],
+            Value::Bool(allow_all),
+        );
+        let state = migrated(&scratch, &old);
+        assert_eq!(
+            at(&state, &["schema_version"]),
+            &Value::int(13),
+            "{allow_all}"
+        );
+        assert_eq!(
+            at(&state, &["workers", "dev", "launch_mode"]).as_str(),
+            Some(mode),
+            "{allow_all}"
+        );
+        assert_eq!(
+            at(&state, &["workers", "dev", "allow_all"]),
+            &Value::Bool(allow_all),
+            "{allow_all}"
+        );
+    }
+}
+
+/// `launch_mode` on a version-12 record was written by no plugin of that version.
+#[test]
+fn a_version_12_record_carrying_launch_mode_is_refused() {
+    let scratch = Scratch::new("v12modefield");
+    let mut old = support::as_version(&spawned("t1", &scratch.0), 12);
+    set(
+        &mut old,
+        &["workers", "dev", "launch_mode"],
+        Value::str("legacy"),
+    );
+    scratch.put("t1", &old);
+    let (exit, _, err, _) = scratch.cli(&["ledger", "--task", "t1"]);
+    assert_eq!((exit, code(&err)), (1, "state_corrupt"));
+    assert!(
+        message(&err).contains("launch_mode"),
+        "{}",
+        json::dumps(&err)
+    );
 }
 
 /// test_team.py LedgerTest.test_a_new_round_has_an_empty_ledger
@@ -1071,7 +1124,7 @@ fn test_migrating_an_old_record_takes_the_lock_and_a_current_record_never_does()
     assert_eq!(ledger_code(&scratch).0, 0);
     assert_eq!(
         (at(&scratch.state("t1"), &["schema_version"]), locks()),
-        (&Value::int(12), vec!["t1.lock".to_string()])
+        (&Value::int(13), vec!["t1.lock".to_string()])
     );
 }
 

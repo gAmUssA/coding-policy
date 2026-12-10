@@ -145,15 +145,15 @@ pub fn j(text: &str) -> Value {
 /// The worker `team spawn --role dev --agent claude --model haiku` records.
 pub fn dev_worker() -> Value {
     j(
-        r#"{"agent": "claude", "model": "haiku", "effort": null, "allow_all": true, "window": "window:dev", "block": "block:dev",
+        r#"{"agent": "claude", "model": "haiku", "effort": null, "allow_all": true, "launch_mode": "allow-all", "window": "window:dev", "block": "block:dev",
           "worktree": "/w/t1-dev", "branch": "team/t1-dev", "commit": "c0ffee", "dispatches": [], "check": null}"#,
     )
 }
 
-/// The record `team up --task t1` and one `spawn` write, schema 12.
+/// The record `team up --task t1` and one `spawn` write, schema 13.
 pub fn spawned(task: &str, repo: &Path) -> Value {
     let mut record = j(&format!(
-        r#"{{"schema_version": 12, "task": "{task}", "repo": {}, "base": "b45e", "session": "{SESSION}", "workers": {{}},
+        r#"{{"schema_version": 13, "task": "{task}", "repo": {}, "base": "b45e", "session": "{SESSION}", "workers": {{}},
             "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": null, "retros": []}}"#,
         json::string(&repo.display().to_string())
     ));
@@ -218,6 +218,9 @@ pub fn as_version(record: &Value, version: i64) -> Value {
     for role in roles {
         if version < 9 {
             del(&mut old, &["workers", &role, "allow_all"]);
+        }
+        if version < 13 {
+            del(&mut old, &["workers", &role, "launch_mode"]);
         }
         if version < 2 {
             del(&mut old, &["workers", &role, "check"]);

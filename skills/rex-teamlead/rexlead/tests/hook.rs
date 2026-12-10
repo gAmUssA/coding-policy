@@ -241,13 +241,13 @@ fn test_every_version_from_the_first_the_gate_reads_up_to_the_current_one_is_gat
 #[test]
 fn test_a_record_of_another_version_is_no_usable_state() {
     let g = Gate::new("g8");
-    for version in [3, 6, 13] {
+    for version in [3, 6, 14] {
         let mut rec = bound(vec![dispatch(&g.undelivered(), EARLY)]);
         support::set(&mut rec, &["schema_version"], Value::int(version));
         g.write(&rec);
         let (out, err) = g.run(Some(LEAD), b"{}", &[]);
         assert_eq!(out, Value::Null, "{version}");
-        assert_eq!(err.contains("newer plugin"), version == 13, "{version}");
+        assert_eq!(err.contains("newer plugin"), version == 14, "{version}");
     }
 }
 

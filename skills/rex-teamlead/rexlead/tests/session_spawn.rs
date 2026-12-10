@@ -67,7 +67,18 @@ fn spawn(
 }
 
 fn set_version(f: &Fixture, version: i64) {
-    f.edit_state(|r| set(r, &["schema_version"], Value::int(version)));
+    f.edit_state(|r| {
+        set(r, &["schema_version"], Value::int(version));
+        if version < 13 {
+            let roles: Vec<String> = at(r, &["workers"])
+                .as_object()
+                .map(|w| w.keys().map(|k| k.to_lossy()).collect())
+                .unwrap_or_default();
+            for role in roles {
+                support::del(r, &["workers", &role, "launch_mode"]);
+            }
+        }
+    });
 }
 
 // ---- UpTest
@@ -173,7 +184,7 @@ fn test_a_version_6_record_is_migrated_with_no_lead_bound_through_status() {
         support::del(r, &["lead_session"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(12));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
     assert_eq!(at(&f.state(), &["lead_session"]), &Value::Null);
 }
 
@@ -187,7 +198,7 @@ fn test_up_opens_one_session_and_records_the_base() {
     );
     assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
     let record = f.state();
-    assert_eq!(at(&record, &["schema_version"]), &Value::int(12));
+    assert_eq!(at(&record, &["schema_version"]), &Value::int(13));
     assert_eq!(s(&record, &["base"]), s(&ran.out, &["base"]));
     assert_eq!(s(&record, &["base"]), head(&f.repo));
 }
@@ -452,6 +463,11 @@ fn test_every_agent_starts_allow_all_and_safe_states_its_ask_first_flags() {
                 &Value::from(!safe),
                 "{agent}"
             );
+            assert_eq!(
+                s(&f.state(), &["workers", "w", "launch_mode"]),
+                if safe { "ask-first" } else { "allow-all" },
+                "{agent}"
+            );
         }
     }
 }
@@ -479,6 +495,75 @@ fn test_a_safe_worker_reconnects_with_its_ask_first_flags() {
     assert_eq!(
         at(&f.state(), &["workers", "w", "allow_all"]),
         &Value::from(false)
+    );
+    assert_eq!(s(&f.state(), &["workers", "w", "launch_mode"]), "ask-first");
+}
+
+#[test]
+fn test_a_safe_claude_spawn_records_ask_first_and_reconnect_reports_the_flags() {
+    let f = Fixture::new("sp-safe-claude");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let ran = spawn(&f, &fake, "w", "claude", &["--safe"]);
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(
+        strs(ran.out(&["launch"])),
+        ["claude", "--permission-mode", "default"]
+    );
+    assert_eq!(s(&f.state(), &["workers", "w", "launch_mode"]), "ask-first");
+    assert_eq!(
+        at(&f.state(), &["workers", "w", "allow_all"]),
+        &Value::from(false)
+    );
+    let again = spawn(&f, &fake, "w", "claude", &["--safe"]);
+    assert_eq!(
+        (again.code, again.out(&["reused"])),
+        (0, &Value::from(true))
+    );
+    assert_eq!(
+        strs(again.out(&["launch"])),
+        ["claude", "--permission-mode", "default"]
+    );
+}
+
+/// A version-12 worker with `allow_all: false` did not receive ask-first flags.
+fn legacy_claude(f: &Fixture, fake: &Rc<FakeRex>) {
+    up(f, fake);
+    assert_eq!(spawn(f, fake, "w", "claude", &[]).code, 0);
+    f.edit_state(|r| {
+        set(r, &["schema_version"], Value::int(12));
+        set(r, &["workers", "w", "allow_all"], Value::from(false));
+        support::del(r, &["workers", "w", "launch_mode"]);
+    });
+}
+
+#[test]
+fn test_a_version_12_prompted_worker_reconnects_with_no_permission_flags() {
+    let f = Fixture::new("sp-legacy-reconnect");
+    let fake = FakeRex::new();
+    legacy_claude(&f, &fake);
+    let ran = spawn(&f, &fake, "w", "claude", &[]);
+    assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
+    assert_eq!(strs(ran.out(&["launch"])), ["claude"]);
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
+    assert_eq!(s(&f.state(), &["workers", "w", "launch_mode"]), "legacy");
+    assert_eq!(
+        at(&f.state(), &["workers", "w", "allow_all"]),
+        &Value::from(false)
+    );
+}
+
+#[test]
+fn test_safe_cannot_reconnect_to_a_legacy_worker() {
+    let f = Fixture::new("sp-legacy-safe");
+    let fake = FakeRex::new();
+    legacy_claude(&f, &fake);
+    let ran = spawn(&f, &fake, "w", "claude", &["--safe"]);
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+    assert!(
+        ran.message().contains("earlier plugin version") && ran.message().contains("--safe"),
+        "{}",
+        ran.message()
     );
 }
 
@@ -705,13 +790,15 @@ fn test_a_version_8_record_migrates_its_workers_to_prompted() {
     f.edit_state(|r| {
         set(r, &["schema_version"], Value::int(8));
         support::del(r, &["workers", "dev", "allow_all"]);
+        support::del(r, &["workers", "dev", "launch_mode"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(12));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
     assert_eq!(
         at(&f.state(), &["workers", "dev", "allow_all"]),
         &Value::from(false)
     );
+    assert_eq!(s(&f.state(), &["workers", "dev", "launch_mode"]), "legacy");
 }
 
 #[test]
@@ -731,6 +818,7 @@ fn test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9() {
         f.edit_state(|r| {
             set(r, &["schema_version"], Value::int(version));
             set(r, &["workers", "dev", "allow_all"], value.clone());
+            support::del(r, &["workers", "dev", "launch_mode"]);
         });
         let ran = f.cli(&fake, &["status", "--task", "t1"]);
         if ok {
@@ -1034,7 +1122,7 @@ fn test_a_failed_pi_check_never_removes_a_worker_that_replaced_it() {
         set(
             &mut record,
             &["workers", "dev"],
-            j(r#"{"agent": "pi", "model": "rec/flint", "effort": null, "allow_all": true, "window": "window:x", "block": "block:other",
+            j(r#"{"agent": "pi", "model": "rec/flint", "effort": null, "allow_all": true, "launch_mode": "allow-all", "window": "window:x", "block": "block:other",
                   "worktree": "/w", "branch": "team/t1-dev", "commit": "c", "dispatches": [], "check": null}"#),
         );
         std::fs::write(&path, json::dumps(&record)).expect("write");

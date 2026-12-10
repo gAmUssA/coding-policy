@@ -6,7 +6,7 @@ use crate::isotime::Stamp;
 use crate::json::{Object, Text, Value};
 use crate::pytext;
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 /// Fix rounds after the first developer dispatch before `assign` refuses another.
 pub const FIX_ALLOWANCE: i64 = 5;
 pub const CHECK_VERDICTS: [&str; 3] = ["pass", "fail", "invalid"];
@@ -32,6 +32,11 @@ pub const RETRO_INTERVAL_SEC: i64 = 86400;
 pub const RETRO_COVERS: [&str; 5] = ["ledger", "diagnoses", "attention", "stows", "workers"];
 /// The schema_version that first admits an agent kind; the original three are absent.
 pub const AGENT_SINCE: [(&str, i64); 3] = [("pi", 10), ("copilot", 11), ("agy", 12)];
+/// Worker `launch_mode` at schema 13. `legacy` is a mode this plugin did not record.
+pub const LAUNCH_ALLOW_ALL: &str = "allow-all";
+pub const LAUNCH_ASK_FIRST: &str = "ask-first";
+pub const LAUNCH_LEGACY: &str = "legacy";
+pub const LAUNCH_MODES: [&str; 3] = [LAUNCH_ALLOW_ALL, LAUNCH_ASK_FIRST, LAUNCH_LEGACY];
 
 /// The type a ledger field holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -513,6 +518,21 @@ fn worker_problem(role: &str, worker: &Value, version: i64) -> Option<String> {
     if version >= 9 && !matches!(w.get("allow_all"), Some(Value::Bool(_))) {
         return Some(format!(
             "worker {role} field allow_all is missing or not a boolean"
+        ));
+    }
+    if w.contains_key("launch_mode") && version < 13 {
+        return Some(format!(
+            "worker {role} field launch_mode predates schema_version 13"
+        ));
+    }
+    if version >= 13
+        && !w
+            .get("launch_mode")
+            .and_then(Value::as_str)
+            .is_some_and(|mode| LAUNCH_MODES.contains(&mode))
+    {
+        return Some(format!(
+            "worker {role} field launch_mode is missing or not allow-all, ask-first or legacy"
         ));
     }
     for dispatch in dispatches {

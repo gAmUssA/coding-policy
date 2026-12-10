@@ -1,6 +1,6 @@
 # Safe Spawn
 
-The live check of `--safe` uses a fresh spawn. A repeated `spawn` that reconnects reports `launch` rebuilt from the recorded `allow_all`, not from the argv the live process received.
+The live check of `--safe` uses a fresh spawn.
 
 Supported `--safe` kinds are claude, grok and codex. The operator, never an agent, sets and later restores the bypass value in their own config; an agent edits no config file. The operator then runs `spawn --safe` for a new worker and reads `launch`.
 
