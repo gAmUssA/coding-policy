@@ -274,3 +274,22 @@ fn uncovered_names_workers_whose_latest_assignment_no_intact_retrospective_follo
         "a retrospective at the same instant covers it"
     );
 }
+
+#[test]
+fn a_symlink_at_the_marker_path_is_replaced_and_its_target_left_alone() {
+    let scratch = Scratch::new("mark-symlink");
+    let ctx = lead_ctx(&scratch, LEAD);
+    let target = scratch.0.join("elsewhere.txt");
+    fs::write(&target, "keep me\n").expect("target");
+    fs::create_dir_all(scratch.home().join("leads")).expect("leads");
+    std::os::unix::fs::symlink(&target, marker(&scratch, LEAD)).expect("symlink");
+    rexlead::markers::mark_lead(&ctx);
+    assert_eq!(fs::read_to_string(&target).expect("target"), "keep me\n");
+    let meta = fs::symlink_metadata(marker(&scratch, LEAD)).expect("marker");
+    assert!(meta.file_type().is_file(), "the marker is a plain file now");
+    assert_eq!(
+        fs::read_to_string(marker(&scratch, LEAD)).expect("marker"),
+        "schema_version: 1\n"
+    );
+    assert!(ctx.warnings().is_empty(), "{:?}", ctx.warnings());
+}

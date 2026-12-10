@@ -466,6 +466,12 @@ mod named_file_tests {
         dir
     }
 
+    fn remove(dir: &std::path::Path) {
+        if let Err(error) = std::fs::remove_dir_all(dir) {
+            panic!("cannot remove {}: {error}", dir.display());
+        }
+    }
+
     fn text(path: &std::path::Path) -> Text {
         Text::from(path.to_str().expect("utf-8 scratch path"))
     }
@@ -509,5 +515,6 @@ mod named_file_tests {
         dispatch.insert("nonce", Value::Str(Text::from("n")));
         let result = delivery(&dispatch);
         assert!(result.is_err(), "{result:?}");
+        remove(&dir);
     }
 }

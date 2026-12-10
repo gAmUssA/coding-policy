@@ -56,9 +56,8 @@ pub fn mark_lead(ctx: &Ctx) {
     })();
     if let Err(err) = written {
         ctx.warn(format!(
-            "team: could not write the lead marker {} ({}) — the Stop gate will not hold this terminal if it fails",
-            path.display(),
-            os_error_class(&err)
+            "team: could not write the lead marker {} ({err}) — check the permissions of its directory and run the command again; until then the Stop gate will not hold this terminal",
+            path.display()
         ));
     }
 }
