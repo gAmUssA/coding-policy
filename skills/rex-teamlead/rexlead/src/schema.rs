@@ -135,11 +135,6 @@ pub fn valid_name(text: &str) -> bool {
 /// The prefix of the lead-marker lock names: a task id starting with it would share their `<name>.lock`.
 pub const LEAD_LOCK_PREFIX: &str = "lead-";
 
-/// A task id the commands accept: a NAME outside the lead-marker lock namespace.
-pub fn valid_task(text: &str) -> bool {
-    valid_name(text) && !text.starts_with(LEAD_LOCK_PREFIX)
-}
-
 /// `<letter>[0-9]+`, the whole text: ATTENTION_ID, STOW_ID and RETRO_ID.
 pub fn numbered_id(text: &Text, letter: char) -> bool {
     text.as_str().is_some_and(|s| {

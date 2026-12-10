@@ -1000,11 +1000,11 @@ pub fn collect(home: &OsStr, now: Stamp, project: Option<&OsStr>) -> Result<Valu
     let mut resolved: Vec<(Text, Option<Text>)> = Vec::new();
     let mut groups: Vec<(Option<Text>, Vec<Object>)> = Vec::new();
     for (task, path) in list_records(home)? {
-        let (record, problem) = if schema::valid_task(&task) {
+        let (record, problem) = if schema::valid_name(&task) {
             read_record(&path, &task)
         } else {
             let message = format!(
-                "{} is not named <task>.json with a task id [a-z][a-z0-9-]{{0,30}} outside `lead-`",
+                "{} is not named <task>.json with a task id [a-z][a-z0-9-]{{0,30}}",
                 path.display()
             );
             (None, Some(unknown("name_invalid", message)))

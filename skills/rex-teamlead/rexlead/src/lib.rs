@@ -109,10 +109,11 @@ fn run_in(argv: &[OsString], env: &Env, make: impl FnOnce(OsString) -> Ctx) -> O
                 &[],
             );
         }
-        if !cli::valid_task(task) {
+        // Only `up` creates a record: an existing `lead-*` record keeps working for every other command.
+        if invocation.command.name == "up" && !cli::valid_new_task(task) {
             return failed(
                 &Failure::Usage(format!(
-                    "task must not start with `{}`: the lead-marker locks use `lead-<session>.lock` in REX_TEAM_HOME; pick another task id, and inspect or remove a record already named lead-*.json by hand",
+                    "a new task must not start with `{}`: the lead-marker locks use `lead-<session>.lock` in REX_TEAM_HOME; pick another task id",
                     schema::LEAD_LOCK_PREFIX
                 )),
                 &[],
