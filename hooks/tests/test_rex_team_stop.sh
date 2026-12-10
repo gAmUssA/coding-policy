@@ -259,6 +259,12 @@ FAKE
   expect_silent "14 task-only worker with a session"
   [[ ! -s "$log" ]] || fail "14: the gate ran for a task-only worker"
 
+  echo "== 14. an empty REX_TEAM_TASK still marks a worker =="
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=block REX_TEAM_TASK=
+  expect_silent "14 empty task marker"
+  [[ ! -s "$log" ]] || fail "14: the gate ran for a worker with an empty REX_TEAM_TASK"
+
   echo "== 14. no lead marker anywhere: rex is never asked =="
   printf '#!/usr/bin/env bash\nset -euo pipefail\ntouch "%s/rex-was-called"\nprintf "{}"\n' "$TMP" > "$TMP/rex-spy" || die "cannot write the spy rex"
   chmod +x "$TMP/rex-spy" || die "cannot chmod the spy rex"

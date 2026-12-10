@@ -40,7 +40,7 @@ set -uo pipefail
 SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 # A Rex terminal exports these; every case that needs one sets it explicitly.
-unset REX_BLOCK REX_SESSION REX_TEAM_ROLE
+unset REX_BLOCK REX_SESSION REX_TEAM_ROLE REX_TEAM_TASK
 
 die() { echo "fatal: $*" >&2; exit 2; }
 
@@ -199,6 +199,10 @@ FAKE
   out="$(env -u REX_SESSION REX_BLOCK=block:b1 REX_TEAM_TASK=t1 REX_TEAM_REX_BIN="$TMP/rex-whoami" bash "$lay/skills/rex-teamlead/rex-team.sh" status 2>"$TMP/err11c")"; rc=$?
   if [[ $rc -eq 0 && "$out" == '{"ok": true}' && "$(cat "$FAKE_LOG.env")" == "REX_SESSION=unset" && ! -s "$TMP/err11c" ]]; then
     pass; else fail "task-only worker: expected no resolution and no warning (rc=$rc env=$(cat "$FAKE_LOG.env") err=$(cat "$TMP/err11c"))"; fi
+
+  out="$(env -u REX_SESSION REX_BLOCK=block:b1 REX_TEAM_TASK= REX_TEAM_REX_BIN="$TMP/rex-whoami" bash "$lay/skills/rex-teamlead/rex-team.sh" status 2>"$TMP/err11d")"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"ok": true}' && "$(cat "$FAKE_LOG.env")" == "REX_SESSION=unset" && ! -s "$TMP/err11d" ]]; then
+    pass; else fail "empty REX_TEAM_TASK worker: expected no resolution and no warning (rc=$rc env=$(cat "$FAKE_LOG.env") err=$(cat "$TMP/err11d"))"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))

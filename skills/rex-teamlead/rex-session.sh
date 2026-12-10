@@ -24,7 +24,7 @@ fail() { # <code> <message>
 
 main() {
   local session="${REX_SESSION:-}" here out rc=0
-  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK:-}" ]]; then
+  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK+x}" ]]; then
     fail "worker" "a Rex team worker never resolves a lead session — call this from the lead terminal, or unset REX_TEAM_ROLE and REX_TEAM_TASK if they are set by mistake"
     return 1
   fi

@@ -61,9 +61,9 @@ any_lead_marker() {
 main() {
   local plugin_root input located stop out rc=0
   # Only a Rex terminal that is not a worker can be a lead (rexlead/src/hook.rs evaluate).
-  # A resumed terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session.
-  # Only a terminal that `team up` marked as a lead, or any lead marker at all, makes the lookup worth its cost.
-  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK:-}" ]]; then
+  # A resumed terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session,
+  # but only when some lead marker exists.
+  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK+x}" ]]; then
     return 0
   fi
   local bare="${REX_SESSION:-}" resolved here
