@@ -358,12 +358,14 @@ fn test_every_agent_starts_allow_all_and_safe_states_its_ask_first_flags() {
         agent: &'static str,
         allow: &'static [&'static str],
         safe_mode: Option<&'static [&'static str]>,
+        refusal: Option<&'static str>,
     }
     let cases = [
         Mode {
             agent: "claude",
             allow: &["--permission-mode", "bypassPermissions"],
             safe_mode: Some(&["--permission-mode", "default"]),
+            refusal: None,
         },
         Mode {
             agent: "codex",
@@ -374,27 +376,36 @@ fn test_every_agent_starts_allow_all_and_safe_states_its_ask_first_flags() {
                 "--sandbox",
                 "workspace-write",
             ]),
+            refusal: None,
         },
         Mode {
             agent: "grok",
             allow: &["--always-approve"],
             safe_mode: Some(&["--permission-mode", "default"]),
+            refusal: None,
         },
         Mode {
             agent: "copilot",
             allow: &["--allow-all-tools", "--allow-all-paths", "--no-ask-user"],
-            safe_mode: Some(&[]),
+            safe_mode: None,
+            refusal: Some(
+                "copilot cannot take --safe: copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts. Spawn copilot without --safe, or use claude, codex or grok",
+            ),
         },
         Mode {
             agent: "agy",
             allow: &["--dangerously-skip-permissions"],
             safe_mode: None,
+            refusal: Some(
+                "agy cannot take --safe: agy --help lists --dangerously-skip-permissions and --mode accept-edits, auto, plan, and no ask-first mode. Spawn agy without --safe, or use claude, codex or grok",
+            ),
         },
     ];
     for Mode {
         agent,
         allow,
         safe_mode,
+        refusal,
     } in cases
     {
         for safe in [false, true] {
@@ -404,10 +415,7 @@ fn test_every_agent_starts_allow_all_and_safe_states_its_ask_first_flags() {
             let ran = spawn(&f, &fake, "w", agent, if safe { &["--safe"] } else { &[] });
             if safe && safe_mode.is_none() {
                 assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{agent}");
-                assert_eq!(
-                    ran.message(),
-                    "agy cannot take --safe: agy --help lists --dangerously-skip-permissions and --mode accept-edits, auto, plan, and no ask-first mode. Spawn agy without --safe, or use claude, codex, grok or copilot"
-                );
+                assert_eq!(ran.message(), refusal.unwrap(), "{agent}");
                 assert!(fake.launched().is_empty(), "{agent}");
                 assert!(
                     !keys(at(&f.state(), &["workers"])).contains(&"w".to_string()),
@@ -598,8 +606,8 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
     }
     for agent in ["agy", "claude", "codex", "copilot", "grok", "pi"] {
         for safe in [false, true] {
-            // agy and pi refuse `--safe` before a worker exists, so there is no launch to inspect.
-            if safe && (agent == "agy" || agent == "pi") {
+            // agy, pi and copilot refuse `--safe` before a worker exists.
+            if safe && (agent == "agy" || agent == "pi" || agent == "copilot") {
                 continue;
             }
             let f = Fixture::new("sp-keys");
@@ -804,7 +812,7 @@ fn test_pi_launches_with_its_model_thinking_level_and_trust_flag() {
 
 #[test]
 fn test_pi_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
-    let message = "pi cannot take --safe: pi --help lists --approve and --no-approve for project-local files and no ask-first mode. Spawn pi without --safe, or use claude, codex, grok or copilot";
+    let message = "pi cannot take --safe: pi --help lists --approve and --no-approve for project-local files and no ask-first mode. Spawn pi without --safe, or use claude, codex or grok";
     let f = Fixture::new("sp-pi-safe");
     let fake = FakeRex::new();
     footer(&fake, "Flint (rec) │ t1-dev");
@@ -820,6 +828,37 @@ fn test_pi_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
         ["pi", "--model", "rec/flint", "--approve"]
     );
     let again = spawn(&f, &fake, "dev", "pi", &["--model", "rec/flint", "--safe"]);
+    assert_eq!((again.code, again.code()), (2, "usage_error"));
+    assert_eq!(again.message(), message);
+    assert_eq!(
+        at(&f.state(), &["workers", "dev", "allow_all"]),
+        &Value::from(true)
+    );
+}
+
+#[test]
+fn test_copilot_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
+    let message = "copilot cannot take --safe: copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts. Spawn copilot without --safe, or use claude, codex or grok";
+    let f = Fixture::new("sp-copilot-safe");
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake).code, 0);
+    let ran = spawn(&f, &fake, "dev", "copilot", &["--safe"]);
+    assert_eq!((ran.code, ran.code()), (2, "usage_error"));
+    assert_eq!(ran.message(), message);
+    assert!(fake.launched().is_empty());
+    assert!(keys(at(&f.state(), &["workers"])).is_empty());
+    let seated = spawn(&f, &fake, "dev", "copilot", &[]);
+    assert_eq!(seated.code, 0, "{:?}", seated.err);
+    assert_eq!(
+        strs(seated.out(&["launch"])),
+        [
+            "copilot",
+            "--allow-all-tools",
+            "--allow-all-paths",
+            "--no-ask-user"
+        ]
+    );
+    let again = spawn(&f, &fake, "dev", "copilot", &["--safe"]);
     assert_eq!((again.code, again.code()), (2, "usage_error"));
     assert_eq!(again.message(), message);
     assert_eq!(

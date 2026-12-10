@@ -190,11 +190,10 @@ fn allow_all_flags(agent: &str) -> &'static [&'static str] {
     }
 }
 
-/// Ask-first flags for `--safe`. Empty means the CLI asks unless its allow-all
-/// flags are set. `None` means `--help` documents no ask-first mode.
+/// Ask-first flags for `--safe`. `None` means `--help` documents no ask-first mode.
 fn safe_flags(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
-        // claude 2.1.340 accepts `default` (`manual` is its alias). grok lists it.
+        // `manual` is the documented value. `default` is accepted, and grok lists it.
         "claude" | "grok" => Some(&["--permission-mode", "default"]),
         // on-request asks; workspace-write keeps the sandbox the bypass flag drops.
         "codex" => Some(&[
@@ -203,7 +202,6 @@ fn safe_flags(agent: &str) -> Option<&'static [&'static str]> {
             "--sandbox",
             "workspace-write",
         ]),
-        "copilot" => Some(&[]),
         _ => None,
     }
 }
@@ -216,10 +214,13 @@ fn safe_refusal(agent: &str) -> Failure {
         "pi" => {
             "pi --help lists --approve and --no-approve for project-local files and no ask-first mode"
         }
+        "copilot" => {
+            "copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts"
+        }
         _ => "its --help lists no ask-first mode",
     };
     Failure::Usage(format!(
-        "{agent} cannot take --safe: {why}. Spawn {agent} without --safe, or use claude, codex, grok or copilot"
+        "{agent} cannot take --safe: {why}. Spawn {agent} without --safe, or use claude, codex or grok"
     ))
 }
 

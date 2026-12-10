@@ -136,7 +136,7 @@ Worker:
 | --- | --- | --- |
 | `agent` | string | `claude`, `codex` or `grok`; `pi` from `schema_version` 10; `copilot` from `schema_version` 11; `agy` from `schema_version` 12 |
 | `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default. A `pi` worker requires `model` as `<provider>/<id>` |
-| `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. `false` when the worker ran with prompts: `spawn --safe` passed that kind's ask-first flags, or the worker was migrated from before version 9. agy and pi have no ask-first mode and `spawn --safe` is a usage error. Added in `schema_version` 9 |
+| `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. `false` when the worker was started with prompts, including `spawn --safe` on claude, grok or codex, or was migrated from before version 9. A reconnected `launch` is rebuilt from this field, not from the argv the live process received. The live check uses a fresh spawn. agy, pi and copilot have no ask-first mode and `spawn --safe` is a usage error. Added in `schema_version` 9 |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
 | `block` | string | The worker's Rex block id (`block:<uuid>`) |
 | `worktree` | string | Absolute worktree path |
@@ -212,7 +212,7 @@ whose profile may export API keys, so `spawn` removes them inside the argv itsel
 - A pi worker also starts without the cloud credentials pi's bundled AWS and Google SDKs read (`PI_UNSET_ENV`: the `AWS_*` key, session, profile, role, container and file variables, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_ACCESS_TOKEN`, `CLOUDSDK_CONFIG`). Other kinds keep those for the work itself; the Bedrock and Vertex switches they read are removed.
 - Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`) and base URLs.
 - The removal applies to every agent kind in allow-all and `--safe` mode alike; no flag keeps a variable.
-- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started by an earlier plugin version keeps the environment and model it started with until `down` and a fresh `spawn`.
+- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing. The reported `launch` is rebuilt from the recorded `allow_all`. A worker started by an earlier plugin version keeps the environment and model it started with until `down` and a fresh `spawn`. The live check of `--safe` uses a fresh spawn.
 - The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
 
 ## Lead Markers

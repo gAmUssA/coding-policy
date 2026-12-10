@@ -1,0 +1,47 @@
+# Rex --safe States Ask-First Flags
+
+## Status
+
+accepted
+
+## Date
+
+2026-12-10
+
+## Context
+
+`spawn --safe` omitted each kind's allow-all flags (ADR 0037, ADR 0039, ADR 0040). A bypass value in the operator's own config stayed in force: claude and grok permission mode, codex approval and sandbox, copilot `defaultPermissionMode` set to `allow-all`, and an inherited `COPILOT_ALLOW_ALL` (issue #203).
+
+Options considered:
+
+- Keep omitting the flags. The operator's config still decides.
+- Unset `COPILOT_ALLOW_ALL` for a copilot worker. A `defaultPermissionMode` of `allow-all` in config still bypasses prompts.
+- Pass each kind's documented ask-first flags, and refuse `--safe` for a kind whose `--help` lists none.
+
+## Decision
+
+- `--safe` passes the kind's ask-first flags. claude and grok take `--permission-mode default`. `manual` is the value claude's `--help` documents; `default` is accepted there and is the value grok lists, so both kinds take `default`. Codex takes `--ask-for-approval on-request` and `--sandbox workspace-write`.
+- agy, pi and copilot refuse `--safe` with exit 2 `usage_error` before a worker is loaded. The message names the kind. No worker environment is changed to clear an inherited bypass.
+- `--safe` on a live allow-all worker of claude, grok or codex stays exit 1 `tier_mismatch`. A refused kind exits 2 before that check.
+- This supersedes the `--safe` sentences of [ADR 0037](0037-rex-workers-start-allow-all.md), [ADR 0039](0039-rex-seats-copilot.md) and [ADR 0040](0040-rex-seats-agy.md).
+
+## Carried Forward from ADR 0037
+
+Everything else [ADR 0037](0037-rex-workers-start-allow-all.md) decided still holds: allow-all by default, the allow-all flags, the `allow_all` boolean at `schema_version` 9, migration of older workers to `false`, and `tier_mismatch` when `--safe` meets a live allow-all worker. Read that record for each decision.
+
+## Carried Forward from ADR 0039
+
+Everything else [ADR 0039](0039-rex-seats-copilot.md) decided still holds: copilot on the launch table, allow-all as `COPILOT_ALLOW_ALL=true` plus `--allow-all-tools --allow-all-paths --no-ask-user`, the Enter retry, and `schema_version` 11. Read that record for each decision.
+
+## Carried Forward from ADR 0040
+
+Everything else [ADR 0040](0040-rex-seats-agy.md) decided still holds: agy on the launch table, allow-all as `--dangerously-skip-permissions`, the trust dialog as `not_ready`, and `schema_version` 12. Read that record for each decision.
+
+[ADR 0038](0038-rex-seats-pi-as-developer-only.md) is unchanged. Pi's `--approve` stays allow-all.
+
+## Consequences
+
+- A bypass config on disk loses for claude, grok and codex: `launch` carries the ask-first flags.
+- agy, pi and copilot cannot be seated with `--safe`.
+- A reconnected worker's `launch` is rebuilt from the recorded `allow_all`. The live check uses a fresh spawn.
+- Codex edits inside the workspace do not ask. An action outside the sandbox asks. `--sandbox workspace-write` also overrides a stricter operator `sandbox_mode` of `read-only`.
