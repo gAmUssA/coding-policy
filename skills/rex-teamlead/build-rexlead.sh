@@ -26,6 +26,7 @@
 #   stdout: {"binary":"<absolute path>","stop":"<absolute path>","built":<bool>}
 #           on success: `binary` is rexlead, `stop` is rexlead-stop, the
 #           Stop gate; built is false when cached binaries answered.
+#           With --unpack: {"unpacked":"<dir>","files":<n>} instead.
 #   fd 3  : with --locate --path, on success only: the rexlead path and a
 #           newline, unescaped, so a shell caller without a JSON parser
 #           takes it whole from `$(... 3>&1 1>/dev/null)`.
@@ -41,8 +42,9 @@
 #   output: cargo's stdout and stderr go to /dev/null. No file, cache entry
 #           or envelope ever holds them, so a credential cargo prints is
 #           never persisted.
-#   exit  : 0 the binaries are ready; 1 setup_error or not_built;
-#           2 usage_error.
+#   exit  : 0 the binaries are ready, or with --unpack the source is in
+#           <dir>; 1 setup_error or not_built; 2 usage_error. A failed or
+#           interrupted --unpack leaves <dir> empty, so a rerun starts over.
 #   cache : ~/Library/Caches/coding-policy/rexlead (mode 0700). The
 #           binaries live at <arch>-<key>/rexlead and rexlead-stop, keyed by
 #           the SHA-256 of Cargo.toml, Cargo.lock, src/ and BUILD_RECIPE, or
@@ -144,8 +146,13 @@ unsafe() { # <path>
 # Staging paths this run removes on exit.
 STAGE=""
 STAGED=""
+# An empty --unpack directory being filled: emptied again unless the unpack finished.
+UNPACKING=""
 # Under `set -e` a failing rm here would end the trap with rm's status.
 cleanup() {
+  if [[ -n "$UNPACKING" ]] && ! rm -rf "$UNPACKING/Cargo.toml" "$UNPACKING/Cargo.lock" "$UNPACKING/src" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not empty the half-written ${UNPACKING} — empty it by hand or pass a new directory, then rerun"
+  fi
   if [[ -n "$STAGED" ]] && ! rm -f "$STAGED" 2>/dev/null; then
     warn cleanup_failed "build-rexlead: could not remove the staged binary ${STAGED} — remove it by hand (\`rm -f ${STAGED}\`)"
   fi
@@ -345,12 +352,14 @@ main() {
       return 2
     fi
     if [[ -z "$entries" ]]; then
+      UNPACKING="$unpack_to"
       while IFS= read -r f; do
         if ! mkdir -p "$unpack_to/$(dirname "$f")" 2>/dev/null || ! cp "$tree/$f" "$unpack_to/$f" 2>/dev/null; then
           fail setup_error "build-rexlead: cannot write ${f#./} into ${unpack_to} — check free space and permissions, then rerun"
           return 1
         fi
       done <<< "$unpacked"
+      UNPACKING=""
     elif [[ -n "$links" ]] || ! diff -r -q "$tree" "$unpack_to" >/dev/null 2>&1; then
       # Holding exactly this source already is a finished unpack; anything else is refused unread.
       fail usage_error "build-rexlead: --unpack needs an empty directory or one holding exactly this source, and ${unpack_to} is neither — pass a new one (\`mktemp -d\`), then rerun"

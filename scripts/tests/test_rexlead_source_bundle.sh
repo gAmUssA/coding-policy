@@ -36,6 +36,8 @@
 #  15. Unpack repeat   -> a second --unpack into the same directory succeeds
 #                         with the same answer; an edited file there is
 #                         usage_error and stays as edited.
+#  16. Unpack partial  -> a copy that fails part-way is setup_error and
+#                         leaves the directory empty; a rerun succeeds.
 #  11. By-hand command -> a failed build step in bundle mode names a command
 #                         that unpacks the source first.
 #
@@ -242,6 +244,20 @@ main() {
   run "$TMP/p1" "$TMP/h15" "$base_path" --unpack "$TMP/again"
   if [[ $repeat_ok -eq 0 && $RC -eq 2 && -z "$OUT" && "$(cat "$TMP/again/Cargo.toml")" == edited ]] && error_names usage_error "exactly this source"; then
     pass; else fail "unpack repeat: expected a second success, then usage_error leaving the edit, got repeat_ok=$repeat_ok rc=$RC out=$OUT err=$ERR"; fi
+
+  # 16. An --unpack that fails part-way leaves the directory empty, and a rerun succeeds.
+  local slow="$TMP/slow-bin"
+  mkdir -p "$slow" "$TMP/partial" || die "could not create the partial-unpack fixture"
+  # shellcheck disable=SC2016 # the fake's own variables, expanded when it runs
+  printf '%s\n' '#!/bin/sh' 'case "$2" in "$UNPACK_DEST"/./src/*) exit 1 ;; esac' 'exec /bin/cp "$@"' > "$slow/cp" || die "could not write the fake cp"
+  chmod +x "$slow/cp" || die "could not chmod the fake cp"
+  OUT="$(env HOME="$TMP/h16" UNPACK_DEST="$TMP/partial" PATH="$slow:$base_path" bash "$TMP/p1/build-rexlead.sh" --unpack "$TMP/partial" 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  local partial_ok=0
+  { [[ $RC -eq 1 && -z "$OUT" && -z "$(ls -A "$TMP/partial")" ]] && error_names setup_error "cannot write"; } || partial_ok=1
+  run "$TMP/p1" "$TMP/h16" "$base_path" --unpack "$TMP/partial"
+  if [[ $partial_ok -eq 0 && $RC -eq 0 && -f "$TMP/partial/src/lib.rs" ]]; then
+    pass; else fail "unpack partial: expected a setup_error leaving the directory empty, then a clean rerun, got partial_ok=$partial_ok rc=$RC out=$OUT err=$ERR"; fi
 
   # 10. --unpack to a missing directory.
   plugin="$TMP/p1"
