@@ -6,8 +6,10 @@
 # skills/rex-teamlead/rexlead/src/hook.rs. This hook only locates the binary
 # (`build-rexlead.sh --locate`): it never builds, fetches or waits on a lock.
 #
-# A terminal with no REX_SESSION (rex-session.sh resolves it from `rex whoami --json` when only
-# REX_BLOCK is set), or a worker's (REX_TEAM_ROLE set), is never a lead and is allowed at once. When the gate cannot run (no ready binary, or it
+# A worker (REX_TEAM_ROLE non-empty, or REX_TEAM_TASK set at all) is never a lead and is allowed at once.
+# Any other terminal first resolves its session: REX_SESSION, else, when REX_BLOCK is set and some lead
+# marker exists, the session_id of `rex whoami --json` (skills/rex-teamlead/rex-session.sh). With no
+# session it is allowed at once. When the gate cannot run (no ready binary, or it
 # exits non-zero) it cannot tell whether this terminal is bound, so a terminal
 # that `team up` marked as a lead (leads/<session id> beside the task records;
 # REX_SESSION alone marks nothing) and that is not a worker is held once with a
