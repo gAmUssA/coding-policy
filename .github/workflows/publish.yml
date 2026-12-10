@@ -64,7 +64,7 @@ jobs:
       - name: Pin the source the checks run on
         id: pin
         run: |
-          sha="$(git rev-parse HEAD)"
+          sha="$(git rev-parse HEAD)" || { echo "::error::git rev-parse HEAD failed — re-run the workflow"; exit 1; }
           if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::git rev-parse HEAD did not name a commit ('${sha}') — re-run the workflow"
             exit 1

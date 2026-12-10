@@ -30,8 +30,15 @@ main() {
     || { echo "error: could not fetch ${remote}/${branch} — check the network and the remote, then re-run ALL jobs" >&2; return 2; }
   tip="$(git rev-parse FETCH_HEAD)" \
     || { echo "error: could not read the fetched ${remote}/${branch} tip — re-run ALL jobs; if it repeats, check that the runner checkout is intact" >&2; return 2; }
-  git merge-base --is-ancestor "$gated" "$tip" \
-    || { echo "error: ${gated} is not an ancestor of ${remote}/${branch} (${tip}) — the branch was rewritten; re-run ALL jobs" >&2; return 2; }
+  local mrc=0
+  git merge-base --is-ancestor "$gated" "$tip" || mrc=$?
+  if (( mrc == 1 )); then
+    echo "error: ${gated} is not an ancestor of ${remote}/${branch} (${tip}) — the branch was rewritten; re-run ALL jobs" >&2
+    return 2
+  elif (( mrc != 0 )); then
+    echo "error: git merge-base failed (exit ${mrc}) — fetch the full history (fetch-depth 0) and re-run ALL jobs" >&2
+    return 2
+  fi
   local subjects grc=0
   subjects="$(git log --format=%s "${gated}..${tip}")" \
     || { echo "error: could not list the commits after ${gated} — fetch the full history (fetch-depth 0) and re-run ALL jobs" >&2; return 2; }
