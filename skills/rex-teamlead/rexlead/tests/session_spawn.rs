@@ -1,6 +1,4 @@
-//! `up` and `spawn`, ported from `test_team.py` UpTest, SpawnTest,
-//! AdvisoryRoleTest, the spawn half of DiagnoseTest and two StateTest cases.
-//! Rex is the argv-level fake; git runs for real in a scratch repository.
+//! `up` and `spawn`. Rex is the argv-level fake; git runs for real in a scratch repository.
 
 mod fake_rex;
 mod support;
@@ -284,7 +282,7 @@ fn up_of_a_task_on_another_repository_is_refused() {
 
 #[test]
 fn test_up_reports_what_an_earlier_lead_kept_even_after_a_rex_restart() {
-    // Ported from AttentionTest with the obligation and the stow written into the record.
+    // The obligation and the stow are written into the record.
     let f = Fixture::new("up-kept");
     let fake = FakeRex::new();
     up(&f, &fake);

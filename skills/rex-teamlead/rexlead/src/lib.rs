@@ -1,8 +1,7 @@
 //! rexlead: the Rex team lead's `team` command (docs/adr/0047-rexlead-in-rust.md,
 //! docs/adr/0049-rexlead-cutover-to-rust.md), run through
 //! skills/rex-teamlead/rex-team.sh. It replaced the Python `rexlead` package
-//! with the same commands, JSON, exit codes and task records; comments that
-//! cite `team.py` name the Python code each piece was ported from.
+//! with the same commands, JSON, exit codes and task records.
 //!
 //! Contract of [`run`], the CLI behind the `rexlead` binary:
 //!   stdout: one JSON object per successful command; help text for `-h/--help`.

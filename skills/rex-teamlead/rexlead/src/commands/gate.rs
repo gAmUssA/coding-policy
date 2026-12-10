@@ -1,5 +1,5 @@
 //! Gate commands: `candidate`, `check`, `verdict`, `package`, `authority`,
-//! `diagnose`, `resolve`, `stow` and `retro`, ported from `team.py`.
+//! `diagnose`, `resolve`, `stow` and `retro`.
 //! Git calls go through [`crate::git`] and the tab label through the session
 //! commands' [`crate::commands::session::Team::label`].
 

@@ -1,5 +1,4 @@
-//! The lead's Stop gate (`rexlead::hook`), ported from
-//! test_supervision_hook.py `Gate`. Records are built in a temporary
+//! The lead's Stop gate (`rexlead::hook`). Records are built in a temporary
 //! REX_TEAM_HOME; no Rex, no agent and no clock are involved.
 
 mod support;

@@ -1,4 +1,4 @@
-//! Record-level helpers every command shares, ported from `team.py` `Team`:
+//! Record-level helpers every command shares:
 //! a worker's report delivery, fix allowance, ledger facts, obligations and
 //! the retrospective cadence. Each reads or edits a validated record; the
 //! `*_saved` forms take the task's lock, read the record fresh and save it.

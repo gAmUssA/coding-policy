@@ -1,6 +1,5 @@
 //! `team check`: real `bash -c` commands in the developer's real worktree.
-//! Ported from test_team.py CheckTest and the `check` cases of
-//! EntryPointTest; signals go to a separate `rexlead` process, never to the
+//! Signals go to a separate `rexlead` process, never to the
 //! test process.
 
 mod gate_support;
