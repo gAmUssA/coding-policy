@@ -47,15 +47,14 @@ main() {
     echo "error: nothing staged — run scripts/assemble-release.sh first; push-release.sh runs only after an assembly" >&2
     return 2
   fi
-  # Author and committer both, through the environment: it outranks any
-  # ambient git config, and the rebase below rewrites the commit as committer.
+  # Author and committer both, through the environment: it outranks any ambient git config.
   export GIT_AUTHOR_NAME="${RELEASE_GIT_NAME:-$BOT_NAME}" GIT_AUTHOR_EMAIL="${RELEASE_GIT_EMAIL:-$BOT_EMAIL}"
   export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
   git commit -q -m "chore(release): ${version}" \
     || { echo "error: git commit failed" >&2; return 2; }
 
   if ! git push -q "$remote" "HEAD:${branch}"; then
-    echo "error: push to ${remote}/${branch} rejected — a merge landed after the gated checkout, and a rebase would publish source the gate never saw; nothing was pushed or published, and the queued or re-run publish workflow assembles from the new tip" >&2
+    echo "error: push to ${remote}/${branch} rejected — a merge landed after the gated checkout, and a rebase would publish source the gate never saw; nothing was pushed or published, and re-running ALL jobs, or the queued run, assembles from the new tip" >&2
     return 1
   fi
 

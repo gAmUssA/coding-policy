@@ -12,6 +12,9 @@ name: Publish Plugin
 #      Rust checks on that tip on a macOS Apple Silicon runner and passes the
 #      tip's SHA on; the `publish` job checks out exactly that SHA, so what the
 #      registry receives is what the checks ran on (docs/adr/0057).
+#      scripts/check-gated-tip.sh fails the job when main has moved past that SHA
+#      (a merge, or a release commit an earlier attempt pushed): re-run ALL jobs
+#      or dispatch the workflow, never only the failed ones.
 #   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
 #   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
@@ -71,6 +74,11 @@ jobs:
         with:
           ref: ${{ needs.rust.outputs.sha }}
           fetch-depth: 0
+
+      - name: Main must still be the checked source
+        env:
+          GATED_SHA: ${{ needs.rust.outputs.sha }}
+        run: bash scripts/check-gated-tip.sh "$GATED_SHA"
 
       - uses: tesslio/setup-tessl@v2
         with:

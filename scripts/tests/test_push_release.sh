@@ -106,7 +106,7 @@ main() {
   local before; before=$(git -C "$TMP/3/origin.git" rev-parse main)
   run "$TMP/3" 0.8.6
   if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/3/origin.git" rev-parse main)" == "$before" && ! -d "$TMP/3/work/.git/rebase-merge" && ! -d "$TMP/3/work/.git/rebase-apply" ]] \
-    && grep -q 'queued or re-run publish workflow' <<<"$ERR"; then pass
+    && grep -q 're-running ALL jobs' <<<"$ERR"; then pass
   else fail "conflict: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   # 4. nothing staged -> exit 2
