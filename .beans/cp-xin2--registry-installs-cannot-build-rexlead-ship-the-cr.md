@@ -13,6 +13,6 @@ The Tessl registry serves an installed plugin without .rs, .toml and .lock files
 - [x] scripts/bundle-rexlead.sh writer; the publish workflow runs it before publishing; the bundle is never committed
 - [x] build-rexlead.sh builds from the bundle when rexlead/ is absent; --unpack
 - [x] Tests: bundle consumer harness, generator drift gate
-- [x] ADR 0055, changelog fragment
+- [x] ADR 0058, changelog fragment
 - [ ] PR merged, published
 - [ ] Registry install of the published version carries the bundle and builds

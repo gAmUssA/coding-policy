@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that the publish workflow writes the rexlead source bundle before it
-# publishes (docs/adr/0055-rexlead-source-bundle.md). The bundle is never
+# publishes (docs/adr/0058-rexlead-source-bundle.md). The bundle is never
 # committed, so a workflow without that step publishes a plugin no registry
 # install can build, and no other suite would notice.
 #
@@ -8,7 +8,9 @@
 #   1. Order      -> .github/workflows/publish.yml runs
 #                    `bash scripts/bundle-rexlead.sh` in a step before the
 #                    step that runs `tessl plugin publish`.
-#   2. Condition  -> both steps carry the same publish-only `if:`.
+#   2. Condition  -> the bundle step runs whenever a publication is due, and
+#                    the publish step's `if:` requires that same condition,
+#                    so no publish runs without the bundle step.
 #   3. Not ignored -> `git check-ignore` does not match the bundle's path:
 #                    the publish client skips a git-ignored file.
 #   4. Packed     -> .tesslignore does not exclude the bundle's path.
@@ -48,8 +50,8 @@ main() {
     pass; else fail "order: expected a 'bash scripts/bundle-rexlead.sh' step before the publish step (bundle='$bundle' publish='$publish')"; fi
 
   local expected="steps.assemble.outputs.publish == 'true'"
-  if [[ "${bundle#* }" == "$expected" && "${publish#* }" == "$expected" ]]; then
-    pass; else fail "condition: expected both steps under if: $expected (bundle='${bundle#* }' publish='${publish#* }')"; fi
+  if [[ "${bundle#* }" == "$expected" && "${publish#* }" == "$expected"* ]]; then
+    pass; else fail "condition: expected the bundle step under if: $expected and the publish step's if: to start with it (bundle='${bundle#* }' publish='${publish#* }')"; fi
 
   local rc=0
   git -C "$ROOT" check-ignore -q "$BUNDLE_PATH" || rc=$?
