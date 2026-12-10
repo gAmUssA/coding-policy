@@ -60,7 +60,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          # refs/heads/main on a push; a dispatch from a branch pins that branch's tip, which lets a
+          # change to this workflow run end to end before it merges.
+          ref: ${{ github.ref }}
       - name: Pin the source the checks run on
         id: pin
         run: |
