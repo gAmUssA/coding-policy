@@ -47,7 +47,20 @@ set -uo pipefail
 SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 
-die() { echo "fatal: $*" >&2; exit 2; }
+die() { echo "fatal: $* — check TMPDIR (${TMPDIR:-/tmp}), free space and permissions, then rerun" >&2; exit 2; }
+# True when find prints nothing; a find that fails aborts the harness, never reads as "nothing".
+none_found() { # <find args...>
+  local found
+  found="$(find "$@")" || die "find failed: find $*"
+  [[ -z "$found" ]]
+}
+# True only when the two files differ; a comparison that fails aborts the harness.
+differs() { # <a> <b>
+  local rc=0
+  cmp -s "$1" "$2" || rc=$?
+  (( rc <= 1 )) || die "cmp exited $rc on $1 and $2"
+  (( rc == 1 ))
+}
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 
@@ -126,7 +139,7 @@ published() { # <home>
 }
 
 main() {
-  command -v jq >/dev/null 2>&1 || die "jq is required — install it ('brew install jq' or 'apt install jq')"
+  command -v jq >/dev/null 2>&1 || { echo "fatal: jq is required — install it ('brew install jq' or 'apt install jq')" >&2; exit 2; }
   TMP="$(mktemp -d -t rexlead-bundle-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
   PASS=0; FAIL=0
@@ -146,7 +159,7 @@ main() {
   run "$plugin" "$TMP/h1" "$base_path" --unpack "$dest"
   while IFS= read -r f; do
     n=$((n+1))
-    cmp -s "$SKILL/rexlead/$f" "$dest/$f" || bad=1
+    differs "$SKILL/rexlead/$f" "$dest/$f" && bad=1
   done < <(cd "$SKILL/rexlead" && { printf '%s\n' Cargo.toml Cargo.lock; find src -type f; })
   if [[ $RC -eq 0 && $bad -eq 0 && $n -gt 2 && ! -e "$TMP/h1" ]] \
     && printf '%s' "$OUT" | jq -e --argjson n "$n" --arg d "$dest" '.unpacked == $d and .files == $n' >/dev/null 2>&1 \
@@ -162,7 +175,7 @@ main() {
   if [[ $RC -eq 0 && -z "$ERR" && -x "$binary" && -x "$stop" && "$("$binary")" == fake-rexlead ]] \
     && printf '%s' "$OUT" | jq -e '.built == true' >/dev/null 2>&1 \
     && grep -q manifest-present "$fake/cargo.log" && ! grep -q manifest-missing "$fake/cargo.log" \
-    && [[ -z "$(find "$TMP/h2" -name '.stage.*')" ]]; then
+    && none_found "$TMP/h2" -name '.stage.*'; then
     pass; else fail "bundle build: expected both binaries from a bundle-only plugin, got rc=$RC out=$OUT err=$ERR"; fi
   run "$plugin" "$TMP/h2" "$base_path" --locate
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e --arg b "$binary" '.built == false and .binary == $b' >/dev/null 2>&1; then
@@ -230,7 +243,7 @@ main() {
   mkdir -p "$TMP/full" "$TMP/outside" || die "could not create the non-empty fixture"
   ln -s "$TMP/outside" "$TMP/full/src" || die "could not link the fixture"
   run "$TMP/p1" "$TMP/h13" "$base_path" --unpack "$TMP/full"
-  if [[ $RC -eq 2 && -z "$OUT" && -z "$(ls -A "$TMP/outside")" && ! -e "$TMP/full/Cargo.toml" ]] && error_names usage_error "exactly this source"; then
+  if [[ $RC -eq 2 && -z "$OUT" && ! -e "$TMP/full/Cargo.toml" ]] && none_found "$TMP/outside" -mindepth 1 && error_names usage_error "exactly this source"; then
     pass; else fail "unpack non-empty: expected usage_error and nothing written, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 15. A repeated --unpack succeeds and changes nothing; a changed file is refused, not overwritten.
@@ -254,7 +267,7 @@ main() {
   OUT="$(env HOME="$TMP/h16" UNPACK_DEST="$TMP/partial" PATH="$slow:$base_path" bash "$TMP/p1/build-rexlead.sh" --unpack "$TMP/partial" 2>"$TMP/err")"; RC=$?
   ERR="$(cat "$TMP/err")"
   local partial_ok=0
-  { [[ $RC -eq 1 && -z "$OUT" && -z "$(ls -A "$TMP/partial")" ]] && error_names setup_error "cannot write"; } || partial_ok=1
+  { [[ $RC -eq 1 && -z "$OUT" ]] && none_found "$TMP/partial" -mindepth 1 && error_names setup_error "cannot write"; } || partial_ok=1
   run "$TMP/p1" "$TMP/h16" "$base_path" --unpack "$TMP/partial"
   if [[ $partial_ok -eq 0 && $RC -eq 0 && -f "$TMP/partial/src/lib.rs" ]]; then
     pass; else fail "unpack partial: expected a setup_error leaving the directory empty, then a clean rerun, got partial_ok=$partial_ok rc=$RC out=$OUT err=$ERR"; fi

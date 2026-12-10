@@ -42,7 +42,11 @@ main() {
     fail setup_error "publish-plugin: the rexlead source bundle was not written (bundle-rexlead.sh exited ${rc}), so nothing was published — fix the error above, then rerun"
     return 1
   fi
-  (cd "$root" && tessl plugin publish) >&2 || rc=$?
+  if ! cd "$root" 2>/dev/null; then
+    fail setup_error "publish-plugin: cannot enter the repository root, so nothing was published — check its permissions, then rerun"
+    return 1
+  fi
+  tessl plugin publish >&2 || rc=$?
   if (( rc != 0 )); then
     fail publish_failed "publish-plugin: tessl plugin publish exited ${rc}, so the version is not confirmed published — read its output above, then rerun the publish"
     return 1

@@ -360,10 +360,20 @@ main() {
         fi
       done <<< "$unpacked"
       UNPACKING=""
-    elif [[ -n "$links" ]] || ! diff -r -q "$tree" "$unpack_to" >/dev/null 2>&1; then
+    else
       # Holding exactly this source already is a finished unpack; anything else is refused unread.
-      fail usage_error "build-rexlead: --unpack needs an empty directory or one holding exactly this source, and ${unpack_to} is neither — pass a new one (\`mktemp -d\`), then rerun"
-      return 2
+      local same=0
+      if [[ -z "$links" ]]; then
+        diff -r -q "$tree" "$unpack_to" >/dev/null 2>&1 || same=$?
+      fi
+      if (( same > 1 )); then
+        fail setup_error "build-rexlead: cannot compare ${unpack_to} with the source (\`diff\` exited ${same}) — check its permissions or pass a new directory (\`mktemp -d\`), then rerun"
+        return 1
+      fi
+      if [[ -n "$links" ]] || (( same == 1 )); then
+        fail usage_error "build-rexlead: --unpack needs an empty directory or one holding exactly this source, and ${unpack_to} is neither — pass a new one (\`mktemp -d\`), then rerun"
+        return 2
+      fi
     fi
     printf '{"unpacked":"%s","files":%s}\n' "$(json_escape "$unpack_to")" "$(( count ))"
     return 0

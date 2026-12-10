@@ -39,7 +39,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "fatal: can
 SCRIPT="$ROOT/scripts/bundle-rexlead.sh"
 [[ -f "$SCRIPT" && -r "$SCRIPT" ]] || { echo "fatal: script not readable at $SCRIPT" >&2; exit 2; }
 
-die() { echo "fatal: $*" >&2; exit 2; }
+die() { echo "fatal: $* — check TMPDIR (${TMPDIR:-/tmp}), free space and permissions, then rerun" >&2; exit 2; }
+# True when find prints nothing; a find that fails aborts the harness, never reads as "nothing".
+none_found() { # <find args...>
+  local found
+  found="$(find "$@")" || die "find failed: find $*"
+  [[ -z "$found" ]]
+}
+# True only when the two files differ; a comparison that fails aborts the harness.
+differs() { # <a> <b>
+  local rc=0
+  cmp -s "$1" "$2" || rc=$?
+  (( rc <= 1 )) || die "cmp exited $rc on $1 and $2"
+  (( rc == 1 ))
+}
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 cleanup() {
@@ -63,7 +76,7 @@ one_error() { # <code> <text>
 }
 
 main() {
-  command -v jq >/dev/null 2>&1 || die "jq is required — install it ('brew install jq' or 'apt install jq')"
+  command -v jq >/dev/null 2>&1 || { echo "fatal: jq is required — install it ('brew install jq' or 'apt install jq')" >&2; exit 2; }
   TMP="$(mktemp -d -t bundle-rexlead-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
   PASS=0; FAIL=0
@@ -91,7 +104,7 @@ main() {
 
   # 2. Deterministic.
   run "$ROOT" --output "$TMP/b2.txt"
-  if [[ $RC -eq 0 ]] && cmp -s "$b1" "$TMP/b2.txt"; then
+  if [[ $RC -eq 0 ]] && ! differs "$b1" "$TMP/b2.txt"; then
     pass; else fail "deterministic: two runs differ (rc=$RC)"; fi
 
   # A copy of the script and the crate for the cases that change them.
@@ -104,8 +117,8 @@ main() {
   # 3. Follows the source; the default target is beside the skill.
   printf '\n// edited by the test\n' >> "$repo/skills/rex-teamlead/rexlead/src/lib.rs" || die "could not edit a source file"
   run "$repo"
-  if [[ $RC -eq 0 && -f "$repo/skills/rex-teamlead/rexlead-source.txt" ]] && ! cmp -s "$b1" "$repo/skills/rex-teamlead/rexlead-source.txt" \
-    && [[ -z "$(find "$repo/skills/rex-teamlead" -name 'rexlead-source.txt.*')" ]]; then
+  if [[ $RC -eq 0 && -f "$repo/skills/rex-teamlead/rexlead-source.txt" ]] && differs "$b1" "$repo/skills/rex-teamlead/rexlead-source.txt" \
+    && none_found "$repo/skills/rex-teamlead" -name 'rexlead-source.txt.*'; then
     pass; else fail "follows source: expected a different bundle at the default path and no temp file, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 4. Unwritable target.
@@ -119,7 +132,7 @@ main() {
     run "$repo" --output "$TMP/b5.txt"
     chmod 644 "$repo/skills/rex-teamlead/rexlead/src/lib.rs" || die "could not restore the source file"
     if [[ $RC -eq 1 && -z "$OUT" && ! -e "$TMP/b5.txt" ]] && one_error setup_error "src/lib.rs" \
-      && [[ -z "$(find "$TMP" -maxdepth 1 -name 'b5.txt.*')" ]]; then
+      && none_found "$TMP" -maxdepth 1 -name 'b5.txt.*'; then
       pass; else fail "unreadable file: expected one setup_error naming it and no bundle, got rc=$RC out=$OUT err=$ERR"; fi
   else
     echo "note: skipped the unreadable-file case; it cannot fail for root" >&2
@@ -168,7 +181,7 @@ main() {
   # 10. A directory is not a bundle path.
   mkdir -p "$TMP/outdir" || die "could not create the output directory"
   run "$repo" --output "$TMP/outdir"
-  if [[ $RC -eq 1 && -z "$OUT" && -z "$(ls -A "$TMP/outdir")" ]] && one_error setup_error "is a directory"; then
+  if [[ $RC -eq 1 && -z "$OUT" ]] && none_found "$TMP/outdir" -mindepth 1 && one_error setup_error "is a directory"; then
     pass; else fail "directory target: expected one setup_error and an empty directory, got rc=$RC out=$OUT err=$ERR"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"

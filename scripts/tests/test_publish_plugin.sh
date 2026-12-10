@@ -30,7 +30,7 @@ unset TEST_SUMMARY_TOKEN
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "fatal: cannot resolve the repository root" >&2; exit 2; }
 [[ -r "$ROOT/scripts/publish-plugin.sh" ]] || { echo "fatal: script not readable at $ROOT/scripts/publish-plugin.sh" >&2; exit 2; }
 
-die() { echo "fatal: $*" >&2; exit 2; }
+die() { echo "fatal: $* — check TMPDIR (${TMPDIR:-/tmp}), free space and permissions, then rerun" >&2; exit 2; }
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 cleanup() {
@@ -61,7 +61,7 @@ last_error() { # <code> <text>
 }
 
 main() {
-  command -v jq >/dev/null 2>&1 || die "jq is required — install it ('brew install jq' or 'apt install jq')"
+  command -v jq >/dev/null 2>&1 || { echo "fatal: jq is required — install it ('brew install jq' or 'apt install jq')" >&2; exit 2; }
   TMP="$(mktemp -d -t publish-plugin-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
   PASS=0; FAIL=0

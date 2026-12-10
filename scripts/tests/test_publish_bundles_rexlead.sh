@@ -22,7 +22,7 @@ unset TEST_SUMMARY_TOKEN
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "fatal: cannot resolve the repository root" >&2; exit 2; }
 BUNDLE_PATH="skills/rex-teamlead/rexlead-source.txt"
 
-die() { echo "fatal: $*" >&2; exit 2; }
+die() { echo "fatal: $* — check TMPDIR (${TMPDIR:-/tmp}), free space and permissions, then rerun" >&2; exit 2; }
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 
