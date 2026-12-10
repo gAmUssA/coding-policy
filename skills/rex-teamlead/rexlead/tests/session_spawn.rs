@@ -2477,6 +2477,28 @@ fn test_a_repeated_spawn_cannot_move_a_worker_to_another_commit_or_kind() {
         "{}",
         ran.message()
     );
+    // A branch ref is resolved to the commit it names now: after the branch moves, the reviewer is refused.
+    git(&f.repo, &["branch", "cand", &tip]);
+    let ran = spawn(
+        &f,
+        &fake,
+        "review",
+        "codex",
+        &["--ref", "cand", "--read-only"],
+    );
+    assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
+    std::fs::write(f.repo.join("later.txt"), "later\n").expect("write");
+    git(&f.repo, &["add", "later.txt"]);
+    git(&f.repo, &["commit", "-q", "-m", "later"]);
+    git(&f.repo, &["branch", "-f", "cand", "HEAD"]);
+    let ran = spawn(
+        &f,
+        &fake,
+        "review",
+        "codex",
+        &["--ref", "cand", "--read-only"],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
     // A read-only request does not adopt a writer, and a writer request does not adopt a reviewer.
     let ran = spawn(
         &f,

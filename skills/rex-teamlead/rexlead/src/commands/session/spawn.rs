@@ -709,22 +709,22 @@ fn reconnect(
                 ),
             ));
         }
-        if let Some(asked) = reference.map(|r| r.to_lossy())
-            && asked.len() >= 7
-            && asked.bytes().all(|b| b.is_ascii_hexdigit())
-            && let Some(had) = held.get("commit").and_then(Value::as_text)
-            && !had
-                .to_lossy()
-                .to_ascii_lowercase()
-                .starts_with(&asked.to_ascii_lowercase())
-        {
-            return Err(Failure::team(
-                "tier_mismatch",
-                format!(
-                    "{role} is checked out at {}, not {asked} — `team down --task {task} --role {role}`, then spawn again at the new commit",
-                    had.to_lossy()
-                ),
-            ));
+        if let Some(asked) = reference.filter(|r| !r.is_empty()) {
+            // Resolve the ref as a fresh spawn does, so a branch or tag is compared by the commit it names now.
+            let repo = path_of(&text_field(record, "repo")?)?;
+            let rev: [OsString; 2] = ["rev-parse".into(), os_arg(asked)?];
+            let now = git::git(&repo, &rev)?;
+            let had = held.get("commit").and_then(Value::as_text);
+            if had.map(|h| h.to_lossy()).as_deref() != Some(now.as_str()) {
+                return Err(Failure::team(
+                    "tier_mismatch",
+                    format!(
+                        "{role} is checked out at {}, not {} — `team down --task {task} --role {role}`, then spawn again at the new commit",
+                        had.map(Text::to_lossy).unwrap_or_default(),
+                        now
+                    ),
+                ));
+            }
         }
         let Some(mode) = launch_mode_of(held) else {
             return Err(Failure::team(
