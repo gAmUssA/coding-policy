@@ -6,18 +6,19 @@
 # changelog.d/ deletions — so nothing else in the checkout can ride along.
 # Commits as `chore(release): <version>` under the github-actions[bot]
 # identity (RELEASE_GIT_NAME / RELEASE_GIT_EMAIL override it). A rejected push
-# (a merge landed after the checkout the publish workflow gated) fails without
-# rebasing: a rebase would move the working tree off the validated source the
-# registry is about to receive. The queued or re-run publish re-assembles from
-# the new tip, where the unconsumed fragments still sit.
+# (a merge landed after the checkout the publish workflow gated) is handled in a
+# throwaway worktree on the new tip: the release commit is cherry-picked there
+# and pushed, and the runner checkout is never moved. The tree the registry then
+# receives is the tree the checks ran on; only main's history gains the merge
+# beneath the release commit. A cherry-pick conflict fails with nothing pushed.
 #
 # Usage: push-release.sh <version> [remote] [branch]
 #   remote default origin; branch default main
 # Out:   one JSON object on stdout:
-#          {"pushed": true, "version": "x.y.z", "commit": "<sha>"}
-# Exit:  0 pushed; 1 push rejected because the branch moved (nothing pushed,
-#        actionable stderr); 2 on usage error, git missing, or nothing staged
-#        to commit.
+#          {"pushed": true, "version": "x.y.z", "commit": "<sha>", "landed_on_new_tip": bool}
+# Exit:  0 pushed; 1 the release commit conflicts with the new tip, or the push
+#        was rejected again (nothing pushed, actionable stderr); 2 on usage
+#        error, git missing, or nothing staged to commit.
 
 set -euo pipefail
 
@@ -53,13 +54,43 @@ main() {
   git commit -q -m "chore(release): ${version}" \
     || { echo "error: git commit failed" >&2; return 2; }
 
+  local commit landed=false
+  commit="$(git rev-parse HEAD)"
   if ! git push -q "$remote" "HEAD:${branch}"; then
-    echo "error: push to ${remote}/${branch} rejected — a merge landed after the gated checkout, and a rebase would publish source the gate never saw; nothing was pushed or published, and re-running ALL jobs, or the queued run, assembles from the new tip" >&2
-    return 1
+    landed=true
+    commit="$(land_on_new_tip "$remote" "$branch" "$commit")" || return 1
   fi
 
-  jq -n --arg v "$version" --arg c "$(git rev-parse HEAD)" \
-    '{pushed: true, version: $v, commit: $c}'
+  jq -n --arg v "$version" --arg c "$commit" --argjson l "$landed" \
+    '{pushed: true, version: $v, commit: $c, landed_on_new_tip: $l}'
+}
+
+# land_on_new_tip <remote> <branch> <release commit>: cherry-pick the release commit onto the remote tip in a
+# detached throwaway worktree and push it. Prints the pushed commit; the caller's checkout is untouched.
+land_on_new_tip() {
+  local remote="$1" branch="$2" release="$3" wt tip new rc=0
+  echo "push to ${remote}/${branch} rejected — landing the release commit on the new tip from a throwaway worktree; this checkout stays on the gated source" >&2
+  git fetch -q "$remote" "$branch" >&2 \
+    || { echo "error: could not fetch ${remote}/${branch} — check the network, then re-run ALL jobs" >&2; return 1; }
+  tip="$(git rev-parse FETCH_HEAD)"
+  wt="$(mktemp -d)" || { echo "error: could not create a temporary directory — free disk space, then re-run ALL jobs" >&2; return 1; }
+  git worktree add -q --detach "$wt" "$tip" >&2 \
+    || { echo "error: could not create the throwaway worktree — re-run ALL jobs" >&2; rm -rf "$wt"; return 1; }
+  git -C "$wt" cherry-pick "$release" >&2 || rc=$?
+  if (( rc != 0 )); then
+    git -C "$wt" cherry-pick --abort >&2 || echo "warning: git cherry-pick --abort failed — the runner checkout is disposable" >&2
+    git worktree remove --force "$wt" >&2 || true
+    echo "error: the release commit conflicts with ${remote}/${branch} (a merge touched a release file) — nothing was pushed or published; re-run ALL jobs so the checks and the assembly run on the new tip" >&2
+    return 1
+  fi
+  new="$(git -C "$wt" rev-parse HEAD)"
+  if ! git -C "$wt" push -q "$remote" "HEAD:${branch}" >&2; then
+    git worktree remove --force "$wt" >&2 || true
+    echo "error: push to ${remote}/${branch} rejected again — nothing was pushed or published; re-run ALL jobs" >&2
+    return 1
+  fi
+  git worktree remove --force "$wt" >&2 || echo "warning: could not remove ${wt} — the runner checkout is disposable" >&2
+  printf '%s\n' "$new"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

@@ -22,13 +22,14 @@ Options considered:
 
 - `publish.yml` gains a `rust` job on `macos-15` that checks out the tip of `main`, records its SHA and runs `.github/actions/rust-checks`.
 - The `publish` job needs `rust` and checks out that SHA, so the tree that is assembled and published is the tree the checks ran on.
-- `scripts/check-gated-tip.sh` fails the `publish` job before it assembles when the remote tip is not the pinned SHA, so a merge, or a release commit an earlier attempt pushed, never meets a stale pin.
-- `scripts/push-release.sh` no longer rebases. A rejected push fails the run with nothing pushed or published. Recovery is re-running ALL jobs, or dispatching the workflow, so the checks run on the new tip; re-running only the failed jobs reuses the old pin and fails again.
+- `scripts/check-gated-tip.sh` fails the `publish` job before it assembles when a `chore(release):` commit already sits between the pinned SHA and the remote tip, as after a re-run of only the failed jobs. Recovery is re-running ALL jobs, or dispatching the workflow, so the checks run on the new tip.
+- `scripts/push-release.sh` no longer rebases the runner checkout. A rejected push cherry-picks the release commit onto the new tip in a throwaway worktree and pushes from there, so the working tree the registry receives stays the gated source and `main` still records the release. A conflict fails with nothing pushed.
 - This supersedes the clause of [ADR 0003](0003-version-on-merge.md) that rebases once when a merge lands meanwhile. Everything else it decided still holds.
 
 ## Consequences
 
 - Every published version has its Rust checks run on the same tree in the same workflow run.
-- A merge during a run fails that run, not the release: its queued successor publishes both fragments. `skills/release/SKILL.md` Step 7 resolves the run by the merge's own SHA and reports that failed run as a failed release, so the operator confirms the release through the successor run's registry evidence until the skill learns it (tracked in a bean).
+- A merge during a run no longer fails it: the release commit lands above the merge, and the merge's fragment is assembled into the next version by the queued run.
 - Each publish costs one macOS runner job, about seven minutes, before the Ubuntu job starts.
 - `rust` and `publish` run on different machines; only the SHA connects them.
+- A merge that edits a release file (a manifest or `CHANGELOG.md`) conflicts with the release commit: the run fails with nothing published and a full re-run recovers.

@@ -2,10 +2,10 @@
 # Outcome-based tests for check-gated-tip.sh, against a bare "origin" in a fresh temp dir (no network).
 #
 # Covers:
-#   1. tip is the gated commit -> exit 0, {"ok": true, "sha": <sha>}
-#   2. a merge landed after the pin -> exit 1, names the new tip and "re-run ALL jobs"
-#   3. the release commit is already on the tip (a failed-jobs re-run) -> exit 1 the same way
-#   4. malformed SHA, no such branch, no such remote -> exit 2
+#   1. tip is the gated commit -> exit 0, {"ok": true, "sha": <sha>, "tip": <sha>}
+#   2. a merge landed after the pin -> exit 0, the tip named in the JSON
+#   3. a release commit is on the tip after the pin (a failed-jobs re-run) -> exit 1, "re-run ALL jobs"
+#   4. malformed SHA, no such branch or remote, a rewritten branch -> exit 2
 #
 # Run: bash scripts/tests/test_check_gated_tip.sh
 set -uo pipefail
@@ -14,11 +14,11 @@ SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check-gated-tip.sh"
-[[ -f "$SCRIPT" && -r "$SCRIPT" ]] || { echo "fatal: script not readable at $SCRIPT" >&2; exit 2; }
-command -v jq >/dev/null 2>&1 || { echo "fatal: jq required" >&2; exit 2; }
-command -v git >/dev/null 2>&1 || { echo "fatal: git required" >&2; exit 2; }
+[[ -f "$SCRIPT" && -r "$SCRIPT" ]] || { echo "fatal: script not readable at $SCRIPT — restore scripts/check-gated-tip.sh and re-run" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "fatal: jq required — install it ('brew install jq' or 'apt install jq') and re-run" >&2; exit 2; }
+command -v git >/dev/null 2>&1 || { echo "fatal: git required — install git and re-run" >&2; exit 2; }
 
-die() { echo "fatal: $*" >&2; exit 2; }
+die() { echo "fatal: $* — check the temporary directory and git setup, then re-run" >&2; exit 2; }
 PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
@@ -57,12 +57,12 @@ main() {
 
   setup "$TMP/1"; sha=$(git -C "$TMP/1/work" rev-parse HEAD)
   run "$TMP/1" "$sha"
-  if [[ $RC -eq 0 ]] && jq -e --arg s "$sha" '.ok == true and .sha == $s' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "tip is gated: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  if [[ $RC -eq 0 ]] && jq -e --arg s "$sha" '.ok == true and .sha == $s and .tip == $s' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "tip is gated: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   setup "$TMP/2"; sha=$(git -C "$TMP/2/work" rev-parse HEAD)
   land "$TMP/2" b two
   run "$TMP/2" "$sha"
-  if [[ $RC -eq 1 && -z "$OUT" ]] && grep -q "re-run ALL jobs" <<<"$ERR" && grep -q "$(git -C "$TMP/2/work" rev-parse HEAD)" <<<"$ERR"; then pass; else fail "merge after the pin: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  if [[ $RC -eq 0 ]] && jq -e --arg s "$sha" --arg t "$(git -C "$TMP/2/work" rev-parse HEAD)" '.ok == true and .sha == $s and .tip == $t' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "merge after the pin: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   setup "$TMP/3"; sha=$(git -C "$TMP/3/work" rev-parse HEAD)
   land "$TMP/3" r "chore(release): 1.0.0"
@@ -74,9 +74,17 @@ main() {
   if [[ $RC -eq 2 ]] && grep -q "not a full commit SHA" <<<"$ERR"; then pass; else fail "malformed SHA: RC=$RC ERR=$ERR"; fi
   sha=$(git -C "$TMP/4/work" rev-parse HEAD)
   run "$TMP/4" "$sha" origin nobranch
-  if [[ $RC -eq 2 ]] && grep -q "no branch nobranch" <<<"$ERR"; then pass; else fail "no such branch: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 2 ]] && grep -q "could not fetch" <<<"$ERR"; then pass; else fail "no such branch: RC=$RC ERR=$ERR"; fi
   run "$TMP/4" "$sha" "$TMP/4/missing.git"
-  if [[ $RC -eq 2 ]] && grep -q "could not read" <<<"$ERR"; then pass; else fail "no such remote: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 2 ]] && grep -q "could not fetch" <<<"$ERR"; then pass; else fail "no such remote: RC=$RC ERR=$ERR"; fi
+
+  # the gated commit is no ancestor of the tip (history rewritten) -> exit 2
+  setup "$TMP/5"; sha=$(git -C "$TMP/5/work" rev-parse HEAD)
+  git -C "$TMP/5/work" reset -q --hard HEAD~0 || die "reset failed"
+  git -C "$TMP/5/work" commit -q --allow-empty --amend -m rewritten || die "amend failed"
+  git -C "$TMP/5/work" push -q -f origin HEAD:main || die "force push failed"
+  run "$TMP/5" "$sha"
+  if [[ $RC -eq 2 ]] && grep -q "not an ancestor" <<<"$ERR"; then pass; else fail "rewritten branch: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))

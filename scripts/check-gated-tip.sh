@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Confirm the branch tip is still the commit the Rust checks ran on.
+# Confirm no release commit landed on the branch since the commit the Rust checks ran on.
 #
 # .github/workflows/publish.yml pins the tip of main in its `rust` job and checks that commit out in
-# its `publish` job; a merge that lands in between, or a re-run of failed jobs that reuses the pin,
-# would publish a tree whose newer source nobody checked, or skip a release commit already pushed.
+# its `publish` job. A merge that lands meanwhile is fine: push-release.sh lands the release commit
+# on the new tip without moving the checkout. A release commit pushed since the pin is not: a re-run
+# of failed jobs reuses the pin, would assemble the fragments a release commit already consumed,
+# and could never push.
 #
 # Usage: check-gated-tip.sh <gated-sha> [remote] [branch]
 #   remote default origin; branch default main
-# Out:   one JSON object on stdout: {"ok": true, "sha": "<sha>"} when the remote tip is the gated commit.
-# Exit:  0 the tip is the gated commit; 1 the branch moved (actionable stderr: re-run ALL jobs or
-#        dispatch the workflow, so the checks run on the new tip); 2 usage error, git or jq missing,
-#        or the remote tip could not be read.
+# Out:   one JSON object on stdout: {"ok": true, "sha": "<gated>", "tip": "<remote tip>"}.
+# Exit:  0 no `chore(release):` commit sits between the gated commit and the remote tip; 1 one does
+#        (actionable stderr: re-run ALL jobs or dispatch the workflow); 2 usage error, git or jq
+#        missing, or the remote tip could not be read or is not a descendant of the gated commit.
 set -euo pipefail
 
 main() {
@@ -24,15 +26,16 @@ main() {
   command -v git >/dev/null 2>&1 || { echo "error: git is not installed or not on PATH" >&2; return 2; }
   command -v jq >/dev/null 2>&1 \
     || { echo "error: jq is not installed; install with 'brew install jq' (macOS) or 'apt install jq' (Debian/Ubuntu) and re-run" >&2; return 2; }
-  tip="$(git ls-remote "$remote" "refs/heads/${branch}" | cut -f1)" \
-    || { echo "error: could not read ${remote}/${branch} — check the network and the remote, then re-run" >&2; return 2; }
-  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] \
-    || { echo "error: ${remote} has no branch ${branch} — check the branch name" >&2; return 2; }
-  if [[ "$tip" != "$gated" ]]; then
-    echo "error: ${remote}/${branch} is at ${tip}, not the gated ${gated} — a merge landed or a release commit was pushed since the Rust checks ran; re-run ALL jobs (or dispatch the workflow) so they run on the new tip" >&2
+  git fetch -q "$remote" "$branch" \
+    || { echo "error: could not fetch ${remote}/${branch} — check the network and the remote, then re-run ALL jobs" >&2; return 2; }
+  tip="$(git rev-parse FETCH_HEAD)"
+  git merge-base --is-ancestor "$gated" "$tip" \
+    || { echo "error: ${gated} is not an ancestor of ${remote}/${branch} (${tip}) — the branch was rewritten; re-run ALL jobs" >&2; return 2; }
+  if git log --format=%s "${gated}..${tip}" | grep -q '^chore(release): '; then
+    echo "error: a release commit landed on ${remote}/${branch} after the gated ${gated} — an earlier attempt already pushed it; re-run ALL jobs (or dispatch the workflow) so the checks and the assembly run on the new tip" >&2
     return 1
   fi
-  jq -n --arg s "$tip" '{ok: true, sha: $s}'
+  jq -n --arg s "$gated" --arg t "$tip" '{ok: true, sha: $s, tip: $t}'
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

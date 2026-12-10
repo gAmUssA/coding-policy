@@ -9,9 +9,12 @@
 #   1. clean push              -> exit 0, origin/main is the release commit,
 #                                 message `chore(release): <v>`, only the
 #                                 release paths in it (a stray file stays out)
-#   2. non-fast-forward        -> exit 1, nothing pushed, the checkout's HEAD
-#                                 untouched, origin keeps only the other merge
-#   3. conflicting merge       -> exit 1 the same way, origin unchanged
+#   2. non-fast-forward        -> exit 0, the release commit lands on the new tip
+#                                 (both commits on origin/main, landed_on_new_tip
+#                                 true) while the checkout stays at the gated
+#                                 source: HEAD and the working tree untouched
+#   3. conflicting merge       -> exit 1, nothing pushed, origin unchanged, no
+#                                 cherry-pick left half-done
 #   4. nothing staged          -> exit 2
 #   5. malformed version       -> exit 2
 #
@@ -80,7 +83,7 @@ main() {
   files=$(git -C "$TMP/1/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')
   if [[ $RC -eq 0 && "$(git -C "$TMP/1/origin.git" log -1 --format='%s|%an' main)" == "chore(release): 0.8.6|github-actions[bot]" \
     && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " ]] \
-    && jq -e --arg c "$(git -C "$TMP/1/origin.git" rev-parse main)" '.pushed and (has("retried") | not) and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
+    && jq -e --arg c "$(git -C "$TMP/1/origin.git" rev-parse main)" '.pushed and .landed_on_new_tip == false and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
   else fail "clean push: RC=$RC OUT=$OUT ERR=$ERR files=$files"; fi
 
   # 1b. a stray path staged before the run stays out of the release commit
@@ -91,22 +94,22 @@ main() {
   if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " && -f "$TMP/1b/work/STRAY.md" ]]; then pass
   else fail "pre-staged stray: RC=$RC files=$files ERR=$ERR"; fi
 
-  # 2. non-fast-forward -> refused, no rebase: the checkout stays the gated source
+  # 2. non-fast-forward -> the release commit lands on the new tip; the checkout is never moved
   setup "$TMP/2"; other_merge "$TMP/2" changelog.d/b.md $'---\nbump: minor\n---\n### Added\n\n- b\n'; assemble "$TMP/2/work"
-  local before2 head2; before2=$(git -C "$TMP/2/origin.git" rev-parse main)
+  local base2 tree2; base2=$(git -C "$TMP/2/work" rev-parse HEAD)
   run "$TMP/2" 0.8.6
-  head2=$(git -C "$TMP/2/work" log -1 --format=%s)
-  if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/2/origin.git" rev-parse main)" == "$before2" && "$head2" == "chore(release): 0.8.6" ]] \
-    && [[ "$(git -C "$TMP/2/work" log --format=%s | grep -c 'merge other')" == 0 ]] \
-    && grep -q 'nothing was pushed or published' <<<"$ERR"; then pass
-  else fail "non-ff: RC=$RC OUT=$OUT head=$head2 ERR=$ERR"; fi
+  tree2=$(git -C "$TMP/2/work" status --short | tr '\n' ' ')
+  if [[ $RC -eq 0 && "$(git -C "$TMP/2/origin.git" log -2 --format=%s main | tr '\n' '|')" == "chore(release): 0.8.6|merge other|" ]] \
+    && jq -e --arg c "$(git -C "$TMP/2/origin.git" rev-parse main)" '.landed_on_new_tip == true and .commit == $c' <<<"$OUT" >/dev/null 2>&1 \
+    && [[ "$(git -C "$TMP/2/work" log -1 --format=%s)" == "chore(release): 0.8.6" && "$(git -C "$TMP/2/work" rev-parse HEAD~1)" == "$base2" && ! -e "$TMP/2/work/changelog.d/b.md" ]]; then pass
+  else fail "non-ff: RC=$RC OUT=$OUT tree=$tree2 ERR=$ERR"; fi
 
-  # 3. a merge that touches the same file -> refused the same way, origin unchanged
+  # 3. a merge that touches a release file -> refused, nothing pushed, origin unchanged
   setup "$TMP/3"; other_merge "$TMP/3" CHANGELOG.md $'# Changelog\n\n## 0.9.0 — 2026-10-15\n'; assemble "$TMP/3/work"
   local before; before=$(git -C "$TMP/3/origin.git" rev-parse main)
   run "$TMP/3" 0.8.6
-  if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/3/origin.git" rev-parse main)" == "$before" && ! -d "$TMP/3/work/.git/rebase-merge" && ! -d "$TMP/3/work/.git/rebase-apply" ]] \
-    && grep -q 're-running ALL jobs' <<<"$ERR"; then pass
+  if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/3/origin.git" rev-parse main)" == "$before" && ! -d "$TMP/3/work/.git/CHERRY_PICK_HEAD" ]] \
+    && grep -q 're-run ALL jobs' <<<"$ERR"; then pass
   else fail "conflict: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   # 4. nothing staged -> exit 2

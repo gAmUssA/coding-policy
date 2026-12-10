@@ -12,17 +12,19 @@ name: Publish Plugin
 #      Rust checks on that tip on a macOS Apple Silicon runner and passes the
 #      tip's SHA on; the `publish` job checks out exactly that SHA, so what the
 #      registry receives is what the checks ran on (docs/adr/0057).
-#      scripts/check-gated-tip.sh fails the job when main has moved past that SHA
-#      (a merge, or a release commit an earlier attempt pushed): re-run ALL jobs
-#      or dispatch the workflow, never only the failed ones.
+#      scripts/check-gated-tip.sh fails the job when a release commit already sits
+#      after that SHA (an earlier attempt pushed it): re-run ALL jobs or dispatch
+#      the workflow, never only the failed ones. A merge that lands meanwhile is
+#      fine: push-release.sh lands the release commit on the new tip from a
+#      throwaway worktree, leaving the published checkout on the gated source.
 #   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
 #   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
 #      deletes the fragments; with none it changes nothing.
 #   4. scripts/push-release.sh (only after an assembly): commits
-#      `chore(release): <version>` as github-actions[bot] and pushes to main;
-#      a merge that landed meanwhile rejects the push and fails the run, whose
-#      queued successor assembles from the new tip. A push made with the
+#      `chore(release): <version>` as github-actions[bot] and pushes to main,
+#      landing it on a later tip from a throwaway worktree if a merge landed
+#      meanwhile. A push made with the
 #      workflow's GITHUB_TOKEN does not trigger new workflow runs, so the
 #      release commit cannot loop back into this workflow.
 #   5. `tessl plugin publish` only when the manifest version is strictly ahead
@@ -75,7 +77,7 @@ jobs:
           ref: ${{ needs.rust.outputs.sha }}
           fetch-depth: 0
 
-      - name: Main must still be the checked source
+      - name: No release commit since the checked source
         env:
           GATED_SHA: ${{ needs.rust.outputs.sha }}
         run: bash scripts/check-gated-tip.sh "$GATED_SHA"
