@@ -6,16 +6,20 @@ name: Publish Plugin
 # gated pre-merge by tests.yml's changelog-fragment job.
 #
 # Steps, in order:
-#   1. Check out the CURRENT tip of main, not the triggering SHA: a run queued
-#      behind another publish must see the release commit that run pushed, or
-#      it would re-assemble fragments already consumed.
+#   1. The `rust` job checks out the CURRENT tip of main, not the triggering SHA:
+#      a run queued behind another publish must see the release commit that run
+#      pushed, or it would re-assemble fragments already consumed. It runs the
+#      Rust checks on that tip on a macOS Apple Silicon runner and passes the
+#      tip's SHA on; the `publish` job checks out exactly that SHA, so what the
+#      registry receives is what the checks ran on (docs/adr/0057).
 #   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
 #   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
 #      deletes the fragments; with none it changes nothing.
 #   4. scripts/push-release.sh (only after an assembly): commits
-#      `chore(release): <version>` as github-actions[bot] and pushes to main,
-#      rebasing once if a merge landed meanwhile. A push made with the
+#      `chore(release): <version>` as github-actions[bot] and pushes to main;
+#      a merge that landed meanwhile rejects the push and fails the run, whose
+#      queued successor assembles from the new tip. A push made with the
 #      workflow's GITHUB_TOKEN does not trigger new workflow runs, so the
 #      release commit cannot loop back into this workflow.
 #   5. `tessl plugin publish` only when the manifest version is strictly ahead
@@ -41,14 +45,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  rust:
+    # macos-15 is an arm64 image, the one platform rexlead builds on
+    # (docs/adr/0047-rexlead-in-rust.md). GitHub retires runner labels with
+    # notice; move this to the next arm64 macOS label then.
+    runs-on: macos-15
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Pin the source the checks run on
+        id: pin
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/rust-checks
+
   publish:
+    needs: rust
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ needs.rust.outputs.sha }}
           fetch-depth: 0
 
       - uses: tesslio/setup-tessl@v2

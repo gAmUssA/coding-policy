@@ -9,9 +9,9 @@
 #   1. clean push              -> exit 0, origin/main is the release commit,
 #                                 message `chore(release): <v>`, only the
 #                                 release paths in it (a stray file stays out)
-#   2. non-fast-forward        -> one rebase, exit 0, retried true, both
-#                                 commits on origin/main
-#   3. conflicting rebase      -> exit 1, rebase aborted, origin unchanged
+#   2. non-fast-forward        -> exit 1, nothing pushed, the checkout's HEAD
+#                                 untouched, origin keeps only the other merge
+#   3. conflicting merge       -> exit 1 the same way, origin unchanged
 #   4. nothing staged          -> exit 2
 #   5. malformed version       -> exit 2
 #
@@ -80,7 +80,7 @@ main() {
   files=$(git -C "$TMP/1/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')
   if [[ $RC -eq 0 && "$(git -C "$TMP/1/origin.git" log -1 --format='%s|%an' main)" == "chore(release): 0.8.6|github-actions[bot]" \
     && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " ]] \
-    && jq -e --arg c "$(git -C "$TMP/1/origin.git" rev-parse main)" '.pushed and .retried == false and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
+    && jq -e --arg c "$(git -C "$TMP/1/origin.git" rev-parse main)" '.pushed and (has("retried") | not) and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
   else fail "clean push: RC=$RC OUT=$OUT ERR=$ERR files=$files"; fi
 
   # 1b. a stray path staged before the run stays out of the release commit
@@ -91,19 +91,22 @@ main() {
   if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " && -f "$TMP/1b/work/STRAY.md" ]]; then pass
   else fail "pre-staged stray: RC=$RC files=$files ERR=$ERR"; fi
 
-  # 2. non-fast-forward -> rebase once, push
+  # 2. non-fast-forward -> refused, no rebase: the checkout stays the gated source
   setup "$TMP/2"; other_merge "$TMP/2" changelog.d/b.md $'---\nbump: minor\n---\n### Added\n\n- b\n'; assemble "$TMP/2/work"
+  local before2 head2; before2=$(git -C "$TMP/2/origin.git" rev-parse main)
   run "$TMP/2" 0.8.6
-  if [[ $RC -eq 0 && "$(git -C "$TMP/2/origin.git" log -2 --format=%s main | tr '\n' '|')" == "chore(release): 0.8.6|merge other|" ]] \
-    && jq -e '.retried == true' <<<"$OUT" >/dev/null 2>&1; then pass
-  else fail "non-ff: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  head2=$(git -C "$TMP/2/work" log -1 --format=%s)
+  if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/2/origin.git" rev-parse main)" == "$before2" && "$head2" == "chore(release): 0.8.6" ]] \
+    && [[ "$(git -C "$TMP/2/work" log --format=%s | grep -c 'merge other')" == 0 ]] \
+    && grep -q 'nothing was pushed or published' <<<"$ERR"; then pass
+  else fail "non-ff: RC=$RC OUT=$OUT head=$head2 ERR=$ERR"; fi
 
-  # 3. conflicting rebase -> exit 1, aborted, origin unchanged
+  # 3. a merge that touches the same file -> refused the same way, origin unchanged
   setup "$TMP/3"; other_merge "$TMP/3" CHANGELOG.md $'# Changelog\n\n## 0.9.0 — 2026-10-15\n'; assemble "$TMP/3/work"
   local before; before=$(git -C "$TMP/3/origin.git" rev-parse main)
   run "$TMP/3" 0.8.6
   if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/3/origin.git" rev-parse main)" == "$before" && ! -d "$TMP/3/work/.git/rebase-merge" && ! -d "$TMP/3/work/.git/rebase-apply" ]] \
-    && grep -q 're-run the publish workflow' <<<"$ERR"; then pass
+    && grep -q 'queued or re-run publish workflow' <<<"$ERR"; then pass
   else fail "conflict: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   # 4. nothing staged -> exit 2
