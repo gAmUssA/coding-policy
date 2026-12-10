@@ -114,7 +114,7 @@ impl View {
         fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).expect("chmod");
         fs::create_dir_all(scratch.home()).expect("home");
         let mut record = j(&format!(
-            r#"{{"schema_version": 12, "task": "t", "repo": {}, "base": "abc", "session": "session:s-t", "workers": {{}},
+            r#"{{"schema_version": 13, "task": "t", "repo": {}, "base": "abc", "session": "session:s-t", "workers": {{}},
                 "retros": [], "lead_session": null, "attention": [], "stows": [], "ledger": [], "diagnoses": []}}"#,
             json::string(&repo)
         ));
@@ -123,7 +123,7 @@ impl View {
             &["workers", "dev"],
             j(
                 r#"{"agent": "claude", "window": "window:1", "block": "block:1", "worktree": "/tmp/w", "commit": "abc", "branch": "b",
-                  "dispatches": [{"nonce": "n1", "report": "/tmp/r1.md", "sent_at": "2026-12-07T12:01:00+00:00"}], "allow_all": true}"#,
+                  "dispatches": [{"nonce": "n1", "report": "/tmp/r1.md", "sent_at": "2026-12-07T12:01:00+00:00"}], "allow_all": true, "launch_mode": "allow-all"}"#,
             ),
         );
         fs::write(scratch.home().join("t.json"), json::dumps(&record)).expect("record");

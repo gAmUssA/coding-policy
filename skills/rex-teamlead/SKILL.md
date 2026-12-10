@@ -30,7 +30,7 @@ skills/rex-teamlead/state-schema.md
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate; in a Rex terminal it writes the lead marker `$REX_TEAM_HOME/leads/<session id>` (the line `schema_version: 1`) once it has succeeded, and only warns if the marker cannot be written |
-| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag unless `--safe`, which keeps its approval prompts), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, or `--safe` on a live allow-all worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
+| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag, with `--safe` claude's ask-first flags, or for a `legacy` worker the agent argv with no permission flags), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, `--safe` on a live allow-all claude worker, or `--safe` on a `legacy` claude worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 2 for `--safe` on `grok`, `codex`, `agy`, `pi` or `copilot`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
@@ -197,7 +197,29 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn 
 Allow-all mode (`rules/agent-team-operation.md` Workers):
 
 - `spawn` starts each worker in its agent's allow-all mode
-- `--safe` keeps the agent's prompts; the operator answers them in the tab
+- `--safe` passes claude's ask-first flags: `--permission-mode default`
+- The operator answers the prompts in the tab
+- grok, codex, agy, pi and copilot: `--safe` is exit 2 `usage_error`
+- The message names the kind
+- grok and codex name the flag `--help` lists and point at `skills/rex-teamlead/references/safe-spawn.md`
+- A live check has not shown that flag beats a bypass config
+- A reconnected worker's `launch` is rebuilt from the recorded `launch_mode`
+- `ask-first` reports claude's ask-first flags
+- `allow-all` reports the allow-all flags
+- `legacy` reports the agent argv with no permission flags
+- At schema 13, `launch_mode` `allow-all` requires `allow_all` true
+- `ask-first` and `legacy` require `allow_all` false
+- `ask-first` is claude only
+- A mismatch is `state_corrupt` naming `launch_mode`
+- A repeated `spawn --safe` against a `legacy` claude worker is exit 1 `tier_mismatch`
+- `down` that worker, then spawn again with `--safe`
+- A repeated `spawn` without `--safe` against a `legacy` worker reconnects
+- A follow-up live check uses a fresh spawn
+
+```text
+skills/rex-teamlead/references/safe-spawn.md
+```
+
 - Every worker starts with the API-key and cloud-billing variables removed (`skills/rex-teamlead/state-schema.md` Worker Environment)
 - pi runs only on a local provider (`skills/rex-teamlead/state-schema.md` Worker Environment)
 - No flag keeps a removed variable or seats pi on a hosted provider
@@ -208,7 +230,7 @@ a repeated `spawn` reconnects to the same worker and reports its `state`.
 `agent_failed` means the agent itself errored at startup; relay its tab to the
 operator, and once they fix the agent, run `down --task <task> --role dev` and
 this step again.
-Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. Without it (`--safe`) the dialog surfaces as `not_ready`. `assign` to a copilot worker presses Enter again until its status moves, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/src/commands/session/dispatch.rs`; a worker that never reacts, or whose status cannot be read, is `delivery_unconfirmed`.
+Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. `assign` to a copilot worker presses Enter again until its status moves, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/src/commands/session/dispatch.rs`; a worker that never reacts, or whose status cannot be read, is `delivery_unconfirmed`.
 Agy's trust dialog is not skipped by allow-all; it surfaces as `not_ready` once per worktree and the operator answers it in the tab.
 Pi seats a developer only and needs `--model <provider>/<id>` on a local provider (`PI_LOCAL_PROVIDERS`; any other is a usage error); `--effort` is its
 thinking level. `model_mismatch` means pi's footer did not name that model

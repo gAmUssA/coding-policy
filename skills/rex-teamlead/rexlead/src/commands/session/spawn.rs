@@ -14,7 +14,7 @@ use crate::markers;
 use crate::object;
 use crate::pytext;
 use crate::records;
-use crate::schema::{effort_levels, model_ok};
+use crate::schema::{self, effort_levels, model_ok};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -190,18 +190,75 @@ fn allow_all_flags(agent: &str) -> &'static [&'static str] {
     }
 }
 
-/// `team.py` `launch_argv`: the agent's argv, then its allow-all flags unless started safe.
+/// Ask-first flags for `--safe`. `None` refuses the kind.
+/// A kind returns flags only after a live check shows them beating a bypass config.
+pub(crate) fn safe_flags(agent: &str) -> Option<&'static [&'static str]> {
+    match agent {
+        // Live check 2026-12-10: this flag beats a bypass `defaultMode`.
+        // `default` parses but is not in claude `--help` choices; `manual` is.
+        "claude" => Some(&["--permission-mode", "default"]),
+        _ => None,
+    }
+}
+
+fn safe_refusal(agent: &str) -> Failure {
+    let why = match agent {
+        "grok" => {
+            "grok --help lists --permission-mode default, but a live check has not shown it beats a bypass config (skills/rex-teamlead/references/safe-spawn.md)"
+        }
+        "codex" => {
+            "codex --help lists --ask-for-approval and --sandbox workspace-write, but a live check has not shown they beat a bypass config (skills/rex-teamlead/references/safe-spawn.md)"
+        }
+        "agy" => {
+            "agy --help lists --dangerously-skip-permissions and --mode accept-edits, auto, plan, and no ask-first mode"
+        }
+        "pi" => {
+            "pi --help lists --approve and --no-approve for project-local files and no ask-first mode"
+        }
+        "copilot" => {
+            "copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts"
+        }
+        _ => "its --help lists no ask-first mode",
+    };
+    Failure::Usage(format!(
+        "{agent} cannot take --safe: {why}. Spawn {agent} without --safe, or use claude"
+    ))
+}
+
+/// Which permission flags `launch` reports.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LaunchMode {
+    AllowAll,
+    AskFirst,
+    /// A worker recorded before schema 13 whose mode was not allow-all.
+    Legacy,
+}
+
+/// The agent's argv, then its permission flags for `mode`.
+/// `Legacy` adds none: that is what a plugin before version 13 launched.
 pub fn launch_argv(
     agent: &str,
     model: Option<&Text>,
     effort: Option<&Text>,
-    allow_all: bool,
+    mode: LaunchMode,
 ) -> Vec<Text> {
     let mut argv = agent_argv(agent, model, effort);
-    if allow_all {
-        argv.extend(allow_all_flags(agent).iter().map(|f| Text::from(*f)));
-    }
+    let flags: &[&str] = match mode {
+        LaunchMode::AllowAll => allow_all_flags(agent),
+        LaunchMode::AskFirst => safe_flags(agent).unwrap_or(&[]),
+        LaunchMode::Legacy => &[],
+    };
+    argv.extend(flags.iter().map(|f| Text::from(*f)));
     argv
+}
+
+fn launch_mode_of(held: &Object) -> Option<LaunchMode> {
+    match held.get("launch_mode").and_then(Value::as_str) {
+        Some(schema::LAUNCH_ALLOW_ALL) => Some(LaunchMode::AllowAll),
+        Some(schema::LAUNCH_ASK_FIRST) => Some(LaunchMode::AskFirst),
+        Some(schema::LAUNCH_LEGACY) => Some(LaunchMode::Legacy),
+        _ => None,
+    }
 }
 
 /// `team.py` `worker_env` and `launch_env`: `env`, the billing variables
@@ -264,6 +321,10 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let reference = option_text(invocation, "--ref");
     let read_only = flag(invocation, "--read-only");
     let safe = flag(invocation, "--safe");
+    // Before the held-worker check: a kind `safe_flags` refuses cannot reconnect under `--safe`.
+    if safe && safe_flags(agent).is_none() {
+        return Err(safe_refusal(agent));
+    }
     let timeout = int_option(invocation, "--timeout");
     let given = |t: &Option<Text>| t.as_ref().filter(|t| !t.is_empty()).cloned();
     if MODEL_REQUIRED_AGENTS.contains(&agent) && !given(&model).is_some_and(|m| model_ok(agent, &m))
@@ -372,13 +433,19 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     }
     let label = format!("{task}-{role}");
     let allow_all = !safe;
+    // `--safe` reaches here only for claude.
+    let mode = if allow_all {
+        LaunchMode::AllowAll
+    } else {
+        LaunchMode::AskFirst
+    };
+    let launch_mode = if allow_all {
+        schema::LAUNCH_ALLOW_ALL
+    } else {
+        schema::LAUNCH_ASK_FIRST
+    };
     let mut argv = worker_env(&task, &role, agent, allow_all);
-    argv.extend(launch_argv(
-        agent,
-        model.as_ref(),
-        effort.as_ref(),
-        allow_all,
-    ));
+    argv.extend(launch_argv(agent, model.as_ref(), effort.as_ref(), mode));
     let argv: Vec<OsString> = argv.iter().map(os_arg).collect::<Result<_, _>>()?;
     let cwd = path.clone().into_os_string();
     let (window, block) = match team.rex.launch(&session, &label, &cwd, &argv) {
@@ -401,6 +468,7 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         "model" => model.clone(),
         "effort" => effort.clone(),
         "allow_all" => allow_all,
+        "launch_mode" => launch_mode,
         "window" => window,
         "block" => block.clone(),
         "worktree" => path_text(&path),
@@ -485,7 +553,7 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         "commit" => commit,
         "state" => state,
         "reused" => false,
-        "launch" => texts(launch_argv(agent, model.as_ref(), effort.as_ref(), allow_all)),
+        "launch" => texts(launch_argv(agent, model.as_ref(), effort.as_ref(), mode)),
     };
     extend(&mut out, tab);
     Ok(out)
@@ -624,12 +692,27 @@ fn reconnect(
                 ));
             }
         }
-        let allow_all = held.get("allow_all").is_some_and(Value::truthy);
-        if safe && allow_all {
+        let Some(mode) = launch_mode_of(held) else {
+            return Err(Failure::team(
+                "state_corrupt",
+                format!(
+                    "worker {role} field launch_mode is missing or not allow-all, ask-first or legacy — restore the task record, or `team down --task {task} --role {role}` and spawn again"
+                ),
+            ));
+        };
+        if safe && matches!(mode, LaunchMode::AllowAll) {
             return Err(Failure::team(
                 "tier_mismatch",
                 format!(
                     "{role} was started in allow-all mode — `team down --task {task} --role {role}`, then spawn again with `--safe`"
+                ),
+            ));
+        }
+        if safe && matches!(mode, LaunchMode::Legacy) {
+            return Err(Failure::team(
+                "tier_mismatch",
+                format!(
+                    "{role} was started by an earlier plugin version with unknown prompts — `team down --task {task} --role {role}`, then spawn again with `--safe`"
                 ),
             ));
         }
@@ -657,7 +740,7 @@ fn reconnect(
             "commit" => held.get("commit").cloned().unwrap_or(Value::Null),
             "state" => state,
             "reused" => true,
-            "launch" => texts(launch_argv(agent, held_text("model").as_ref(), held_text("effort").as_ref(), allow_all)),
+            "launch" => texts(launch_argv(agent, held_text("model").as_ref(), held_text("effort").as_ref(), mode)),
         });
     }
     Err(Failure::team(

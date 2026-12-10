@@ -29,6 +29,8 @@ description: Standalone work and Rex team rounds — the mode switch, worker ess
 
 - A worker follows its brief; the brief carries the role, authority, paths and limits
 - A Rex worker starts in its agent's allow-all mode unless the lead spawned it with `--safe`
+- `--safe` passes claude's ask-first flags (`skills/rex-teamlead/SKILL.md` Step 4)
+- grok, codex, agy, pi and copilot refuse `--safe` with a usage error
 - Allow-all skips the agent's approval prompts
 - A brief's role, paths and no-subagent rule bind under allow-all
 - Codex allow-all also disables codex's sandbox

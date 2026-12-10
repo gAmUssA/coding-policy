@@ -28,14 +28,14 @@ the Python owner wrote (`schema_version` 1 to 12), and writes the same bytes for
 record whose text and file names are UTF-8. Where a command writes under
 `$REX_TEAM_HOME/<task>/`, a symlink or another user's entry is refused (`unsafe_path`).
 
-## Record, `schema_version` 12
+## Record, `schema_version` 13
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `12` |
+| `schema_version` | integer | `13` |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
@@ -136,7 +136,8 @@ Worker:
 | --- | --- | --- |
 | `agent` | string | `claude`, `codex` or `grok`; `pi` from `schema_version` 10; `copilot` from `schema_version` 11; `agy` from `schema_version` 12 |
 | `model`, `effort` | string or null, optional | Launch flags given to `spawn`; absent or null means the agent's default. A `pi` worker requires `model` as `<provider>/<id>` |
-| `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. Added in `schema_version` 9 |
+| `allow_all` | boolean | Required at `schema_version` 9. `true` when `spawn` added the agent's allow-all flag. `false` means the worker was started without the allow-all flag. `launch_mode` says what that means. Added in `schema_version` 9 |
+| `launch_mode` | string | Required at `schema_version` 13. One of `allow-all`, `ask-first`, `legacy`. `spawn` records `allow-all`, or `ask-first` for a `--safe` spawn of claude. A worker of a record below 13 migrates to `allow-all` when `allow_all` is true, otherwise `legacy` (the launch mode is unknown). A reconnected `launch` is rebuilt from this field: `ask-first` reports claude's ask-first flags, `allow-all` the allow-all flags, `legacy` the agent argv with no permission flags. A repeated `spawn --safe` against a `legacy` claude worker is `tier_mismatch`. A repeated `spawn` without `--safe` against a `legacy` worker reconnects. At 13 the pair is invariant: `launch_mode` `allow-all` if and only if `allow_all` is true; `ask-first` and `legacy` require `allow_all` false; `ask-first` is admitted by `ASK_FIRST_SINCE` at the record's version (`claude` at 13). Every mismatch is `state_corrupt` naming `launch_mode`. Added in `schema_version` 13 |
 | `window` | string | The worker's Rex window (tab) id (`window:<uuid>`) |
 | `block` | string | The worker's Rex block id (`block:<uuid>`) |
 | `worktree` | string | Absolute worktree path |
@@ -187,9 +188,10 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `12`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it ran with its agent's prompts), and a dispatch made before version 3 keeps no `head` or `fix`.
-- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`, `12` the worker agent `agy`; each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12) was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `13`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it was started without the allow-all flag; `launch_mode` says what that means), each worker of a record below 13 gets `launch_mode` `allow-all` when `allow_all` is true, otherwise `legacy`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`, `12` the worker agent `agy`, `13` the worker `launch_mode` string and `ask-first` for `claude` (`ASK_FIRST_SINCE`); each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12, worker `launch_mode` below 13) was written by no plugin and is refused with `state_corrupt`.
+- Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and this Contract lists it. The probe procedure is `skills/rex-teamlead/references/safe-spawn.md`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.
@@ -212,7 +214,7 @@ whose profile may export API keys, so `spawn` removes them inside the argv itsel
 - A pi worker also starts without the cloud credentials pi's bundled AWS and Google SDKs read (`PI_UNSET_ENV`: the `AWS_*` key, session, profile, role, container and file variables, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_ACCESS_TOKEN`, `CLOUDSDK_CONFIG`). Other kinds keep those for the work itself; the Bedrock and Vertex switches they read are removed.
 - Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`) and base URLs.
 - The removal applies to every agent kind in allow-all and `--safe` mode alike; no flag keeps a variable.
-- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing: a worker started by an earlier plugin version keeps the environment and model it started with until `down` and a fresh `spawn`.
+- A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing. The reported `launch` is rebuilt from the recorded `launch_mode`: `ask-first` reports claude's ask-first flags, `allow-all` the allow-all flags, `legacy` the agent argv with no permission flags. A repeated `spawn --safe` against a `legacy` claude worker is `tier_mismatch`. A repeated `spawn` without `--safe` against a `legacy` worker reconnects. A worker started by an earlier plugin version keeps the environment and model it started with until `down` and a fresh `spawn`. A follow-up live check uses a fresh spawn.
 - The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
 
 ## Lead Markers

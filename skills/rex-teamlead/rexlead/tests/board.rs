@@ -30,7 +30,7 @@ fn dispatch(m: u32) -> Value {
 
 fn worker(dispatches: &[u32], branch: Option<&str>, check: Option<Value>) -> Value {
     let mut w = j(
-        r#"{"agent": "claude", "window": "window:1", "block": "block:1", "worktree": "/tmp/w", "commit": "abc", "dispatches": [], "allow_all": true}"#,
+        r#"{"agent": "claude", "window": "window:1", "block": "block:1", "worktree": "/tmp/w", "commit": "abc", "dispatches": [], "allow_all": true, "launch_mode": "allow-all"}"#,
     );
     support::set(
         &mut w,
@@ -67,7 +67,7 @@ struct Rec {
 impl Default for Rec {
     fn default() -> Rec {
         Rec {
-            version: 12,
+            version: 13,
             workers: j("{}"),
             attention: vec![],
             ledger: vec![],
@@ -83,12 +83,15 @@ fn record(task: &str, repo: &str, spec: Rec) -> Value {
         json::string(repo)
     ));
     let mut w = spec.workers;
-    if spec.version < 9
-        && let Some(o) = w.as_object_mut()
-    {
+    if let Some(o) = w.as_object_mut() {
         for (_, worker) in o.iter_mut() {
             if let Some(worker) = worker.as_object_mut() {
-                worker.remove("allow_all");
+                if spec.version < 9 {
+                    worker.remove("allow_all");
+                }
+                if spec.version < 13 {
+                    worker.remove("launch_mode");
+                }
             }
         }
     }
@@ -475,12 +478,12 @@ fn dev(dispatches: &[u32]) -> Rec {
 fn test_only_the_current_version_reads() {
     let b = Board::new("b7");
     b.put(&record("current", &b.main_repo, dev(&[1])));
-    assert_eq!(rexlead::schema::SCHEMA_VERSION, 12);
+    assert_eq!(rexlead::schema::SCHEMA_VERSION, 13);
     let row = b.row(&b.board(&[]), "current");
     assert_eq!(at(&row, &["error"]), &Value::Null);
     assert_eq!(
         (at(&row, &["stage"]), at(&row, &["record_schema_version"])),
-        (&s("develop"), &Value::int(12))
+        (&s("develop"), &Value::int(13))
     );
 }
 
@@ -488,7 +491,7 @@ fn test_only_the_current_version_reads() {
 #[test]
 fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
     let b = Board::new("b8");
-    for version in 1..12 {
+    for version in 1..13 {
         b.put(&record(
             &format!("v{version}"),
             &b.main_repo,
@@ -499,7 +502,7 @@ fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
         ));
     }
     let rows = b.tasks(&b.board(&[]));
-    assert_eq!(rows.len(), 11);
+    assert_eq!(rows.len(), 12);
     for (task, row) in rows {
         assert_eq!(
             (at(&row, &["stage"]), error_code(&row)),
@@ -512,7 +515,7 @@ fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
         );
         assert_eq!(at(&row, &["session"]), &Value::Null);
         let expected = format!(
-            "older than the current 12 — run `team status --task {task}` once so its owner migrates it"
+            "older than the current 13 — run `team status --task {task}` once so its owner migrates it"
         );
         assert!(
             at(&row, &["error", "message"])
@@ -544,7 +547,7 @@ fn test_an_older_record_reads_once_its_owner_has_migrated_it() {
     assert_eq!(at(&row, &["error"]), &Value::Null);
     assert_eq!(
         (at(&row, &["stage"]), at(&row, &["record_schema_version"])),
-        (&s("develop"), &Value::int(12))
+        (&s("develop"), &Value::int(13))
     );
 }
 
@@ -595,7 +598,7 @@ fn test_bad_records_become_unknown_beside_valid_ones() {
         "newer",
         &b.main_repo,
         Rec {
-            version: 13,
+            version: 14,
             ..Rec::default()
         },
     ));
@@ -648,7 +651,7 @@ fn test_bad_records_become_unknown_beside_valid_ones() {
         );
     }
     let newer = b.row(&result, "newer");
-    assert_eq!(at(&newer, &["record_schema_version"]), &Value::int(13));
+    assert_eq!(at(&newer, &["record_schema_version"]), &Value::int(14));
     assert!(
         at(&newer, &["error", "message"])
             .as_str()
