@@ -5,19 +5,20 @@
 # Stages only the assembler's outputs — both manifests, CHANGELOG.md and the
 # changelog.d/ deletions — so nothing else in the checkout can ride along.
 # Commits as `chore(release): <version>` under the github-actions[bot]
-# identity (RELEASE_GIT_NAME / RELEASE_GIT_EMAIL override it). On a rejected
-# push (a merge landed after checkout), it rebases once onto the remote branch
-# and pushes again. A rebase conflict aborts the rebase and fails: re-running
-# the publish workflow re-assembles from the new tip, where the unconsumed
-# fragments still sit.
+# identity (RELEASE_GIT_NAME / RELEASE_GIT_EMAIL override it). A rejected push
+# (a merge landed after the checkout the publish workflow gated) is handled in a
+# throwaway worktree on the new tip: the release commit is cherry-picked there
+# and pushed, and the runner checkout is never moved. The tree the registry then
+# receives is the tree the checks ran on; only main's history gains the merge
+# beneath the release commit. A cherry-pick conflict fails with nothing pushed.
 #
 # Usage: push-release.sh <version> [remote] [branch]
 #   remote default origin; branch default main
 # Out:   one JSON object on stdout:
-#          {"pushed": true, "version": "x.y.z", "commit": "<sha>", "retried": bool}
-# Exit:  0 pushed; 1 push rejected after the one retry, or the rebase
-#        conflicted (rebase aborted, actionable stderr); 2 on usage error,
-#        git missing, or nothing staged to commit.
+#          {"pushed": true, "version": "x.y.z", "commit": "<sha>", "landed_on_new_tip": bool}
+# Exit:  0 pushed; 1 the release commit conflicts with the new tip, or the push
+#        was rejected again (nothing pushed, actionable stderr); 2 on usage
+#        error, git missing, or nothing staged to commit.
 
 set -euo pipefail
 
@@ -47,35 +48,61 @@ main() {
     echo "error: nothing staged — run scripts/assemble-release.sh first; push-release.sh runs only after an assembly" >&2
     return 2
   fi
-  # Author and committer both, through the environment: it outranks any
-  # ambient git config, and the rebase below rewrites the commit as committer.
+  # Author and committer both, through the environment: it outranks any ambient git config.
   export GIT_AUTHOR_NAME="${RELEASE_GIT_NAME:-$BOT_NAME}" GIT_AUTHOR_EMAIL="${RELEASE_GIT_EMAIL:-$BOT_EMAIL}"
   export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
   git commit -q -m "chore(release): ${version}" \
     || { echo "error: git commit failed" >&2; return 2; }
 
-  local retried=false
+  local commit landed=false
+  commit="$(git rev-parse HEAD)" \
+    || { echo "error: could not read the release commit — the runner checkout is broken; re-run ALL jobs" >&2; return 2; }
   if ! git push -q "$remote" "HEAD:${branch}"; then
-    retried=true
-    echo "push to ${remote}/${branch} rejected — rebasing once onto the new tip" >&2
-    # --autostash: an unrelated dirty file in the runner checkout must not
-    # block the rebase; it never enters the release commit.
-    # git prints rebase progress on stdout; stdout carries only the JSON.
-    if ! git pull -q --rebase --autostash "$remote" "$branch" >&2; then
-      if ! git rebase --abort >&2; then
-        echo "warning: git rebase --abort failed — the runner checkout is disposable, nothing to clean up by hand" >&2
-      fi
-      echo "error: rebasing the release commit onto ${remote}/${branch} conflicted — re-run the publish workflow; it re-assembles from the new tip" >&2
-      return 1
-    fi
-    if ! git push -q "$remote" "HEAD:${branch}"; then
-      echo "error: push to ${remote}/${branch} rejected again after the rebase — re-run the publish workflow" >&2
-      return 1
-    fi
+    landed=true
+    commit="$(land_on_new_tip "$remote" "$branch" "$commit")" || return 1
   fi
 
-  jq -n --arg v "$version" --arg c "$(git rev-parse HEAD)" --argjson r "$retried" \
-    '{pushed: true, version: $v, commit: $c, retried: $r}'
+  jq -n --arg v "$version" --arg c "$commit" --argjson l "$landed" \
+    '{pushed: true, version: $v, commit: $c, landed_on_new_tip: $l}'
+}
+
+# land_on_new_tip <remote> <branch> <release commit>: cherry-pick the release commit onto the remote tip in a
+# detached throwaway worktree and push it. Prints the pushed commit; the caller's checkout is untouched.
+land_on_new_tip() {
+  local remote="$1" branch="$2" release="$3" wt tip new rc=0
+  echo "push to ${remote}/${branch} rejected — landing the release commit on the new tip from a throwaway worktree; this checkout stays on the gated source" >&2
+  git fetch -q "$remote" "$branch" >&2 \
+    || { echo "error: could not fetch ${remote}/${branch} — check the network, then re-run ALL jobs" >&2; return 1; }
+  tip="$(git rev-parse FETCH_HEAD)" \
+    || { echo "error: could not read the fetched ${remote}/${branch} tip — re-run ALL jobs" >&2; return 1; }
+  wt="$(mktemp -d)" || { echo "error: could not create a temporary directory — free disk space, then re-run ALL jobs" >&2; return 1; }
+  git worktree add -q --detach "$wt" "$tip" >&2 \
+    || { echo "error: could not create the throwaway worktree — re-run ALL jobs" >&2; drop_worktree "$wt"; return 1; }
+  git -C "$wt" cherry-pick "$release" >&2 || rc=$?
+  if (( rc != 0 )); then
+    git -C "$wt" cherry-pick --abort >&2 || echo "warning: git cherry-pick --abort failed — the runner checkout is disposable" >&2
+    drop_worktree "$wt"
+    echo "error: the release commit conflicts with ${remote}/${branch} (a merge touched a release file) — nothing was pushed or published; re-run ALL jobs so the checks and the assembly run on the new tip" >&2
+    return 1
+  fi
+  new="$(git -C "$wt" rev-parse HEAD)" || {
+    drop_worktree "$wt"
+    echo "error: could not read the cherry-picked commit — nothing was pushed or published; re-run ALL jobs" >&2
+    return 1
+  }
+  if ! git -C "$wt" push -q "$remote" "HEAD:${branch}" >&2; then
+    drop_worktree "$wt"
+    echo "error: push to ${remote}/${branch} rejected again — nothing was pushed or published; re-run ALL jobs" >&2
+    return 1
+  fi
+  drop_worktree "$wt"
+  printf '%s\n' "$new"
+}
+
+# drop_worktree <dir>: remove the throwaway worktree; a failure is a warning, the runner checkout is disposable.
+drop_worktree() {
+  git worktree remove --force "$1" >&2 || echo "warning: could not remove the throwaway worktree ${1} — the runner checkout is disposable" >&2
+  return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

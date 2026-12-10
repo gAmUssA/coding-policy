@@ -23,8 +23,8 @@ name: Tests
 #      changelog.d/ fragment, and the PR edits no manifest version and adds no
 #      CHANGELOG version heading; publish.yml assigns the version on merge.
 # publish.yml reruns lint + diagnostics + the suites before release as
-# defense-in-depth. It runs no Rust check: rust-macos on the PR is the Rust
-# gate until #191 binds publication to the Rust-validated source.
+# defense-in-depth, and its own `rust` job runs the same Rust checks on the
+# exact source it publishes (docs/adr/0057).
 on:
   pull_request:
   push:
