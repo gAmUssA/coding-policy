@@ -6,8 +6,8 @@
 # skills/rex-teamlead/rexlead/src/hook.rs. This hook only locates the binary
 # (`build-rexlead.sh --locate`): it never builds, fetches or waits on a lock.
 #
-# A terminal with no REX_SESSION, or a worker's (REX_TEAM_ROLE set), is never a
-# lead and is allowed at once. When the gate cannot run (no ready binary, or it
+# A terminal with no REX_SESSION (rex-session.sh resolves it from `rex whoami --json` when only
+# REX_BLOCK is set), or a worker's (REX_TEAM_ROLE set), is never a lead and is allowed at once. When the gate cannot run (no ready binary, or it
 # exits non-zero) it cannot tell whether this terminal is bound, so a terminal
 # that `team up` marked as a lead (leads/<session id> beside the task records;
 # REX_SESSION alone marks nothing) and that is not a worker is held once with a
@@ -48,7 +48,17 @@ hold_once() {
 main() {
   local plugin_root input located stop out rc=0
   # Only a Rex terminal that is not a worker can be a lead (rexlead/src/hook.rs evaluate).
-  local bare="${REX_SESSION:-}"
+  # A resumed terminal may export REX_BLOCK but no REX_SESSION (#175): rex-session.sh names the session.
+  local bare="${REX_SESSION:-}" resolved
+  if [[ -z "$bare" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]]; then
+    if resolved="$(bash "${BASH_SOURCE[0]%/*}/../skills/rex-teamlead/rex-session.sh" 2>/dev/null)" \
+       && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
+      export REX_SESSION="${BASH_REMATCH[1]}"
+    else
+      echo 'rex-team-stop: REX_SESSION is not exported and rex whoami --json named no session, so lead supervision is off for this stop — export REX_SESSION from its session_id' >&2
+    fi
+  fi
+  bare="${REX_SESSION:-}"
   bare="${bare#session:}"
   if [[ -z "$bare" || -n "${REX_TEAM_ROLE:-}" ]]; then
     return 0

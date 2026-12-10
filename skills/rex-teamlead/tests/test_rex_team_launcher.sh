@@ -31,12 +31,16 @@
 #                         still yields one valid JSON envelope.
 #  10. Unusable path   -> a bootstrap answer whose path holds a quote is a
 #                         setup_error, never run.
+#  11. REX_SESSION unset, REX_BLOCK set -> the binary sees the session `rex whoami --json` names;
+#                         a Rex that names none still runs the binary, with one warning.
 #
 # Run: bash skills/rex-teamlead/tests/test_rex_team_launcher.sh
 set -uo pipefail
 
 SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
+# A Rex terminal exports these; every case that needs one sets it explicitly.
+unset REX_BLOCK REX_SESSION REX_TEAM_ROLE
 
 die() { echo "fatal: $*" >&2; exit 2; }
 
@@ -67,6 +71,7 @@ mk_fake_binary() { # <path>
   cat > "$1" <<'FAKE' || die "could not write the fake binary at $1"
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$FAKE_LOG"
+printf 'REX_SESSION=%s\n' "${REX_SESSION-unset}" > "$FAKE_LOG.env"
 printf '{"ok": true}\n'
 if [[ -n "${FAKE_STDERR:-}" ]]; then printf '%s\n' "$FAKE_STDERR" >&2; fi
 exit "${FAKE_RC:-0}"
@@ -161,6 +166,34 @@ main() {
   out="$(env FAKE_BOOT=quoted bash "$skill/rex-team.sh" status 2>&1)"; rc=$?
   if [[ $rc -eq 1 && ! -e "$FAKE_LOG" ]] && printf '%s' "$out" | jq -e '.error.code == "setup_error" and (.error.message | contains("no usable binary path"))' >/dev/null; then
     pass; else fail "unusable path: expected a setup_error and nothing run, got rc=$rc out=$out"; fi
+
+  # 11. A resumed Rex terminal with no REX_SESSION: the launcher resolves it for the binary (#175).
+  local repo lay="$TMP/lay"
+  repo="$(cd "$(dirname "$script")/../.." && pwd)"
+  mkdir -p "$lay/skills/rex-teamlead" "$lay/hooks" || die "could not create the plugin layout"
+  cp "$script" "$repo/skills/rex-teamlead/rex-session.sh" "$lay/skills/rex-teamlead/" || die "could not copy the launcher scripts"
+  cp "$repo/hooks/bounded-run.sh" "$lay/hooks/" || die "could not copy bounded-run.sh"
+  mk_fake_boot "$lay/skills/rex-teamlead/build-rexlead.sh" "$binary"
+  cat > "$TMP/rex-whoami" <<'FAKE' || die "could not write the fake rex"
+#!/usr/bin/env bash
+set -euo pipefail
+printf '{"session_id": "session:01resolved"}\n'
+FAKE
+  chmod +x "$TMP/rex-whoami" || die "could not chmod the fake rex"
+  rm -f "$FAKE_LOG.env" || die "could not reset the env log"
+  out="$(env -u REX_SESSION REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-whoami" bash "$lay/skills/rex-teamlead/rex-team.sh" status 2>"$TMP/err11")"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"ok": true}' && "$(cat "$FAKE_LOG.env")" == "REX_SESSION=session:01resolved" && ! -s "$TMP/err11" ]]; then
+    pass; else fail "resolved session: expected the binary to see session:01resolved (rc=$rc env=$(cat "$FAKE_LOG.env") err=$(cat "$TMP/err11"))"; fi
+  cat > "$TMP/rex-silent" <<'FAKE' || die "could not write the silent fake rex"
+#!/usr/bin/env bash
+set -euo pipefail
+printf '{}\n'
+FAKE
+  chmod +x "$TMP/rex-silent" || die "could not chmod the silent fake rex"
+  out="$(env -u REX_SESSION REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-silent" bash "$lay/skills/rex-teamlead/rex-team.sh" status 2>"$TMP/err11b")"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"ok": true}' && "$(cat "$FAKE_LOG.env")" == "REX_SESSION=unset" ]] \
+    && jq -e '.warning.code == "lead_session_unknown"' "$TMP/err11b" >/dev/null; then
+    pass; else fail "unresolved session: expected the binary to run with one lead_session_unknown warning (rc=$rc env=$(cat "$FAKE_LOG.env") err=$(cat "$TMP/err11b"))"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))

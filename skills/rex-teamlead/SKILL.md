@@ -79,8 +79,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh stow -
 
 ## Step 1 — Confirm the Round
 
-A round needs a Rex terminal (`REX_SESSION` set), a git repository and an
-explicit request for a team round. Without all three, do the task directly
+A round needs a Rex terminal (`REX_SESSION` or `REX_BLOCK` set), a git repository and an
+explicit request for a team round. A terminal that exports only `REX_BLOCK` gets its session from
+`rex whoami --json` (`skills/rex-teamlead/rex-session.sh`). Without all three, do the task directly
 and finish here. An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 

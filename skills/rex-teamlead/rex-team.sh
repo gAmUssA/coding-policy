@@ -18,7 +18,8 @@
 #           `{"warning":{"code":"cleanup_failed",…}}` lines, which name a
 #           cache path to remove by hand, precede the answer.
 #   exit  : 0 success; 1 Rex-side or setup failure; 2 usage error.
-#   env   : HOME (worktrees go under ~/.worktrees; the build cache under
+#   env   : REX_SESSION (when unset in a Rex terminal, rex-session.sh resolves it from `rex whoami --json`),
+#           HOME (worktrees go under ~/.worktrees; the build cache under
 #           ~/Library/Caches/coding-policy), REX_TEAM_HOME, REX_TEAM_REX_BIN,
 #           REX_TEAM_GH_BIN, and what build-rexlead.sh reads.
 set -euo pipefail
@@ -81,7 +82,15 @@ main() {
     setup_error "rex-team: build-rexlead.sh named no usable binary path (a path holding a quote or backslash is not supported) — run \`bash ${skill_dir}/build-rexlead.sh\` to see its answer"
     return 1
   fi
-  local binary="${BASH_REMATCH[1]}" rc=0 err last
+  local binary="${BASH_REMATCH[1]}" rc=0 err last resolved
+  # A resumed Rex terminal may export REX_BLOCK but no REX_SESSION (#175): rex-session.sh names the session.
+  if [[ -z "${REX_SESSION:-}" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]]; then
+    if resolved="$(bash "${skill_dir}/rex-session.sh" 2>/dev/null)" && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
+      export REX_SESSION="${BASH_REMATCH[1]}"
+    else
+      printf '{"warning":{"code":"lead_session_unknown","message":"REX_SESSION is not exported and rex whoami --json named no session, so this round is not bound to this terminal for the Stop gate — export REX_SESSION from the session_id of rex whoami --json and rerun"}}\n' >&2
+    fi
+  fi
   # stdout passes straight through on fd 3; stderr is captured, never forwarded.
   { err="$("$binary" "$@" 2>&1 1>&3 3>&-)" || rc=$?; } 3>&1
   if (( rc == 0 )); then
