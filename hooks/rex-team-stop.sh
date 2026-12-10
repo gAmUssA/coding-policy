@@ -64,7 +64,7 @@ main() {
   # A resumed terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session.
   # Only a terminal that `team up` marked as a lead, or any lead marker at all, makes the lookup worth its cost.
   local bare="${REX_SESSION:-}" resolved
-  if [[ -z "$bare" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]] && any_lead_marker; then
+  if [[ -z "$bare" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" && -z "${REX_TEAM_TASK:-}" ]] && any_lead_marker; then
     if resolved="$(bash "${BASH_SOURCE[0]%/*}/../skills/rex-teamlead/rex-session.sh" 2>/dev/null)" \
        && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
       export REX_SESSION="${BASH_REMATCH[1]}"

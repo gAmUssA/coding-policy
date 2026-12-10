@@ -86,7 +86,7 @@ main() {
   fi
   local binary="${BASH_REMATCH[1]}" rc=0 err last resolved
   # A resumed Rex terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session.
-  if [[ -z "${REX_SESSION:-}" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]]; then
+  if [[ -z "${REX_SESSION:-}" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" && -z "${REX_TEAM_TASK:-}" ]]; then
     if resolved="$(bash "${skill_dir}/rex-session.sh" 2>/dev/null)" && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
       export REX_SESSION="${BASH_REMATCH[1]}"
     else

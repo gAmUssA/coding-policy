@@ -195,6 +195,11 @@ FAKE
     && jq -e '.warning.code == "lead_session_unknown"' "$TMP/err11b" >/dev/null; then
     pass; else fail "unresolved session: expected the binary to run with one lead_session_unknown warning (rc=$rc env=$(cat "$FAKE_LOG.env") err=$(cat "$TMP/err11b"))"; fi
 
+  # A worker marked by REX_TEAM_TASK alone never resolves a lead session and gets no warning.
+  out="$(env -u REX_SESSION REX_BLOCK=block:b1 REX_TEAM_TASK=t1 REX_TEAM_REX_BIN="$TMP/rex-whoami" bash "$lay/skills/rex-teamlead/rex-team.sh" status 2>"$TMP/err11c")"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"ok": true}' && "$(cat "$FAKE_LOG.env")" == "REX_SESSION=unset" && ! -s "$TMP/err11c" ]]; then
+    pass; else fail "task-only worker: expected no resolution and no warning (rc=$rc env=$(cat "$FAKE_LOG.env") err=$(cat "$TMP/err11c"))"; fi
+
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))
 }

@@ -245,6 +245,14 @@ FAKE
   expect_silent "14 unresolved"
   [[ "$ERR" == *'named no session'* && ! -s "$log" ]] || fail "14: expected the warning and no gate run (err=$ERR)"
 
+  echo "== 14. a worker marked by REX_TEAM_TASK alone never resolves a session =="
+  rm -f "$TMP/rex-was-called" || die "cannot reset the spy marker"
+  printf '#!/usr/bin/env bash\nset -euo pipefail\ntouch "%s/rex-was-called"\nprintf "{}"\n' "$TMP" > "$TMP/rex-spy" || die "cannot write the spy rex"
+  chmod +x "$TMP/rex-spy" || die "cannot chmod the spy rex"
+  run_hook "$ready" "$TMP/marked" "" "" '{}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_TASK=t1 REX_TEAM_REX_BIN="$TMP/rex-spy"
+  expect_silent "14 task-only worker"
+  [[ ! -e "$TMP/rex-was-called" && -z "$ERR" ]] || fail "14: a task-only worker asked rex or warned (err=$ERR)"
+
   echo "== 14. no lead marker anywhere: rex is never asked =="
   printf '#!/usr/bin/env bash\nset -euo pipefail\ntouch "%s/rex-was-called"\nprintf "{}"\n' "$TMP" > "$TMP/rex-spy" || die "cannot write the spy rex"
   chmod +x "$TMP/rex-spy" || die "cannot chmod the spy rex"
