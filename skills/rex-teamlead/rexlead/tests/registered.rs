@@ -2,7 +2,7 @@
 //! real `hooks/rex-team-stop.sh` at mode 0644 in a copied plugin whose path
 //! holds a space, the real `build-rexlead.sh --locate`, and this build's
 //! `rexlead` and `rexlead-stop` placed in the cache entry the bootstrap's
-//! own key function names ([`support::installed_plugin`]). Ported from test_supervision_hook.py Registered.
+//! own key function names ([`support::installed_plugin`]).
 //! Runs on macOS on Apple Silicon only, the one platform the bootstrap serves.
 
 mod support;

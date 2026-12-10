@@ -1,2 +1,3 @@
 # Generated lock files the build reads (rules/file-hygiene.md Generated Files).
+# merge=ours takes effect only where `git config merge.ours.driver true` is set; linguist-generated applies everywhere.
 skills/rex-teamlead/rexlead/Cargo.lock linguist-generated=true merge=ours

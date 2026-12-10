@@ -1,8 +1,7 @@
 //! The task record: validation of every version, owner migration, atomic
 //! saves, locks, and the record commands (`attention`, `ledger`, `retros`,
-//! `resume`). Ported from test_team.py; where Python triggers a read with
-//! `status`, which needs a live Rex, these tests use `ledger`, which reads
-//! the record the same way.
+//! `resume`). A read that `status` would trigger needs a live Rex, so these
+//! tests use `ledger`, which reads the record the same way.
 
 mod support;
 

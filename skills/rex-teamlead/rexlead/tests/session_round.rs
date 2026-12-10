@@ -1,6 +1,5 @@
 //! `status`, `down` and `suggest`, and the lead marker `up`, `spawn` and
-//! `down` keep, ported from `test_team.py` StatusDownTest,
-//! TransitionCoverageTest, MarkerLifecycleTest and SuggestTest.
+//! `down` keep.
 //! Retrospectives are written into the record as `team retro` saves them:
 //! `retro` belongs to the gate port.
 

@@ -1,7 +1,6 @@
 //! The judge's ruling as the fix loop meets it: `diagnose` together with
 //! `assign --fix`, `wait`, `down` and `status`, through a real developer,
-//! investigator and judge. Ported from the `test_team.py` DiagnoseTest cases
-//! that drive both the session and the gate commands.
+//! investigator and judge, driving both the session and the gate commands.
 
 mod fake_rex;
 mod support;

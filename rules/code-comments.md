@@ -8,7 +8,7 @@ alwaysApply: true
 
 - Apply to code comments an agent adds or edits
 - Comment cleanup leaves executable code, identifiers, formatting, and logic unchanged
-- Tool directives in comments count as code
+- Tool directives and comments a configured linter requires count as code
 
 ## Preserve
 
@@ -32,7 +32,7 @@ alwaysApply: true
 
 ## Wording
 
-- Use one line per note, two for a second fact
+- Use one line per note, two at most when the second carries a new fact
 - Omit fix history, version history, and reasoning chains
 - Each TODO names a specific task, optionally with its tracking issue
 

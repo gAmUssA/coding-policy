@@ -1,6 +1,6 @@
 //! `team authority`: namespace ownership of the repository the round pushes
 //! to. `gh` is a fake script at the process boundary answering from a table
-//! of argument strings. Ported from test_team.py AuthorityTest.
+//! of argument strings.
 
 mod gate_support;
 mod support;

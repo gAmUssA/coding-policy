@@ -1,6 +1,5 @@
-//! `assign` and `wait`, ported from `test_team.py` AssignTest, WaitTest,
-//! StallTest, FixAllowanceTest, TabLabelTest and the obligations AttentionTest
-//! opens through them.
+//! `assign` and `wait`, the stall classes, the fix allowance, the tab labels and
+//! the obligations they open.
 
 mod fake_rex;
 mod support;

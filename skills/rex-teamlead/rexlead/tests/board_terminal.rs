@@ -1,7 +1,6 @@
 //! The board's two documented terminal commands (references/board.md), run
 //! as written through the real `board-view.sh` and the built `rexlead`
-//! board, with a real `less` on a pseudo-terminal. Ported from
-//! test_board.py Terminal. The view runs from a scratch skill directory
+//! board, with a real `less` on a pseudo-terminal. The view runs from a scratch skill directory
 //! whose `rex-team.sh` execs the built binary, so no build or cache is
 //! involved; the launcher has its own suite (tests/test_rex_team_launcher.sh).
 

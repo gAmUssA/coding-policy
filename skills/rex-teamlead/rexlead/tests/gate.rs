@@ -1,6 +1,5 @@
 //! The review gates: `candidate`, `verdict` and `package`, and the ledger
-//! facts they record. Ported from test_team.py GateTest, LedgerTest and
-//! AdvisoryRoleTest; the records `spawn` and `assign` write are built by
+//! facts they record. The records `spawn` and `assign` write are built by
 //! the fixture (tests/gate_support).
 
 mod gate_support;

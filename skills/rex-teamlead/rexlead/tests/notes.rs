@@ -1,6 +1,5 @@
-//! The lead's records: `resolve`, `stow` and `retro`. Ported from
-//! test_team.py AttentionTest (resolving), MemoryTest (stowing), RetroTest
-//! and the cross-process ConcurrencyTest; obligations and dispatches that
+//! The lead's records: `resolve`, `stow` and `retro`, including the
+//! cross-process lock; obligations and dispatches that
 //! `wait` and `assign` would write are seeded in the record.
 
 mod gate_support;

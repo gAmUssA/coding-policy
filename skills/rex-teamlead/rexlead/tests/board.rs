@@ -1,4 +1,4 @@
-//! The read-only `board` command, ported from test_board.py. Records,
+//! The read-only `board` command. Records,
 //! settings files and git repositories are real files in temporary
 //! directories; `git` runs for real. The clock is fixed. Nothing starts Rex.
 
