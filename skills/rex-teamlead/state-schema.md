@@ -37,7 +37,7 @@ writer writes every field on every save.
 | --- | --- | --- |
 | `schema_version` | integer | `14` |
 | `title` | string or null | Required at `schema_version` 14. One line of 1 to 80 characters after trimming, with no control characters, or null. `up --title` stores the trimmed text. A repeated `up --title` replaces it. A repeated `up` without `--title` leaves it, and the first `up` with none stores null. When it is a non-empty string, `spawn`, `assign`, `wait` and `check` prefix the worker tab with `<title> · `. Added in `schema_version` 14 |
-| `task` | string | Task id, `[a-z][a-z0-9-]{0,30}`. `up` refuses a new task id starting with `lead-` when no record of that name exists. A record already named `lead-*` stays valid at `schema_version` 14: `up` on it and every other command, the board and the status hint read and operate on it as before. Its `<task>.lock` lies in the namespace of the lead-marker locks `lead-<session id>.lock`, which is why new ones are refused |
+| `task` | string | Task id, `[a-z][a-z0-9-]{0,30}`. `up` refuses a task id starting with `lead-` unless a record of that name exists as a regular file that loads; a missing entry, a symlink, a directory, an unreadable file or a record that does not load is refused before the lock. A record already named `lead-*` stays valid at `schema_version` 14: `up` on it and every other command, the board and the status hint read and operate on it as before. Its `<task>.lock` lies in the namespace of the lead-marker locks `lead-<session id>.lock`, which is why new ones are refused |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
