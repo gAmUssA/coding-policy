@@ -52,7 +52,7 @@ pub fn read_bytes(text: &Text) -> Result<Vec<u8>, ReadError> {
     use crate::regular::{Refusal, read};
     let path = os_path(text).map_err(ReadError::Value)?;
     read(&path, NAMED_FILE_CAP).map_err(|refusal| match refusal {
-        Refusal::Missing => ReadError::Os(io::Error::from(io::ErrorKind::NotFound)),
+        Refusal::Missing => ReadError::Os(io::Error::from_raw_os_error(libc::ENOENT)),
         Refusal::Open(err) | Refusal::Read(err) => ReadError::Os(err),
         Refusal::Symlink => ReadError::Os(io::Error::other("a symbolic link is not read")),
         Refusal::NotRegular => ReadError::Os(io::Error::other("not a regular file")),

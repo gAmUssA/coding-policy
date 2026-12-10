@@ -2453,7 +2453,6 @@ fn test_a_repeated_spawn_cannot_move_a_worker_to_another_commit_or_kind() {
         &["--ref", &tip, "--read-only"],
     );
     assert_eq!(ran.code, 0, "{:?}", ran.err);
-    // The same commit reconnects.
     let ran = spawn(
         &f,
         &fake,
