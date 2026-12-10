@@ -427,7 +427,10 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             Ok(at) => commit = at,
             Err(failure) => {
                 if let Err(undo) = unprovision(&repo, &path, branch.as_deref(), created.0, false) {
-                    return Err(also_failed(failure, &undo.message()));
+                    return Err(with_note(
+                        failure,
+                        &format!("cleanup also failed: {}", undo.message()),
+                    ));
                 }
                 return Err(failure);
             }
@@ -628,16 +631,6 @@ fn with_note(failure: Failure, note: &str) -> Failure {
     }
 }
 
-fn also_failed(failure: Failure, undo: &str) -> Failure {
-    match failure {
-        Failure::Team { code, message } => Failure::Team {
-            code,
-            message: format!("{message} (cleanup also failed: {undo})"),
-        },
-        other => other,
-    }
-}
-
 /// A worker on the wrong model must not stay seated: each undo step runs
 /// whether or not the one before it failed. Returns the failure to report.
 // Each argument is one part of the half-made seat being undone, held by `command` as a separate local.
@@ -693,7 +686,10 @@ fn unseat(
     if failures.is_empty() {
         failure
     } else {
-        also_failed(failure, &failures.join("; "))
+        with_note(
+            failure,
+            &format!("cleanup also failed: {}", failures.join("; ")),
+        )
     }
 }
 

@@ -2657,18 +2657,18 @@ fn test_a_close_that_fails_unreadably_keeps_the_model_cause_and_still_removes_th
 fn unknown_launch(
     name: &str,
     failure: impl FnOnce(&mut fake_rex::State),
-) -> (Fixture, fake_rex::Ran) {
+) -> (Fixture, Rc<FakeRex>, fake_rex::Ran) {
     let f = Fixture::new(name);
     let fake = FakeRex::new();
     up(&f, &fake);
     fake.with(failure);
     let ran = spawn(&f, &fake, "dev", "claude", &[]);
-    (f, ran)
+    (f, fake, ran)
 }
 
 #[test]
 fn test_a_launch_with_no_answer_keeps_the_worktree_and_names_the_tab() {
-    let (f, ran) = unknown_launch("sp-launch-silent", |s| s.run_timeout = true);
+    let (f, fake, ran) = unknown_launch("sp-launch-silent", |s| s.run_timeout = true);
     assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
     assert!(
         ran.message().contains("did not answer within 30s"),
@@ -2683,12 +2683,20 @@ fn test_a_launch_with_no_answer_keeps_the_worktree_and_names_the_tab() {
     assert!(worktree(&f, "dev").exists());
     assert!(git_out(&f.repo, &["branch", "--list", "team/t1-dev"]).contains("team/t1-dev"));
     assert!(keys(at(&f.state(), &["workers"])).is_empty());
+    // Spawning again, as the message says, seats the worker on the kept worktree.
+    fake.with(|s| s.run_timeout = false);
+    let again = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!(again.code, 0, "{:?}", again.err);
+    assert_eq!(
+        s(&again.out, &["worktree"]),
+        worktree(&f, "dev").display().to_string()
+    );
 }
 
 #[test]
 fn test_a_launch_answered_unreadably_keeps_the_worktree_and_names_the_tab() {
     for answer in ["not json", "{}"] {
-        let (f, ran) = unknown_launch("sp-launch-garbled", |s| {
+        let (f, _, ran) = unknown_launch("sp-launch-garbled", |s| {
             s.run_answer = Some(answer.to_string());
         });
         assert_eq!((ran.code, ran.code()), (1, "rex_failed"), "{answer}");
