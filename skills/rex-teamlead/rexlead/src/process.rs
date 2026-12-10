@@ -2,13 +2,15 @@
 //! `subprocess.run(argv, capture_output=True, timeout=…)`. The deadline
 //! bounds the whole call, reading the output included: a descendant that
 //! keeps a pipe open past the child's exit runs the call into its deadline,
-//! as Python's `communicate` does. At the deadline, or on an interrupt while
-//! a `check` holds [`Interrupts`], the child is killed and reaped and its
-//! pipes are never waited for. A read error or a reader that panicked is an
-//! I/O error, never short output.
+//! as Python's `communicate` does. The child leads its own process group: at
+//! the deadline, or on an interrupt while a `check` holds [`Interrupts`], the
+//! whole group is killed, the child is reaped and its pipes are never waited
+//! for. A read error or a reader that panicked is an I/O error, never short
+//! output.
 
-use crate::interrupt::Interrupts;
+use crate::interrupt::{Interrupts, kill_group};
 use std::io::{self, Read};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -120,7 +122,9 @@ fn run_inner(
         Stderr::Capture => command.stderr(Stdio::piped()),
         Stderr::Discard => command.stderr(Stdio::null()),
     };
-    let mut child = command.spawn()?;
+    // Its own group: a deadline ends the helpers it started (`gh`, `git`) with it, as `git::run` does.
+    let mut child = command.process_group(0).spawn()?;
+    let group = i32::try_from(child.id()).unwrap_or(0);
     let mut out = Some(match cap {
         Some(cap) => capped_reader(child.stdout.take(), cap),
         None => reader(child.stdout.take()),
@@ -134,7 +138,7 @@ fn run_inner(
             status = match child.try_wait() {
                 Ok(status) => status,
                 Err(failure) => {
-                    kill_and_reap(&mut child);
+                    end_group(group, &mut child, None);
                     return Err(failure);
                 }
             };
@@ -148,9 +152,7 @@ fn run_inner(
             match collect(finished) {
                 Ok(bytes) => stdout = Some(bytes),
                 Err(failure) => {
-                    if status.is_none() {
-                        kill_and_reap(&mut child);
-                    }
+                    end_group(group, &mut child, status);
                     return Err(failure);
                 }
             }
@@ -166,19 +168,26 @@ fn run_inner(
             });
         }
         if Instant::now() >= deadline {
-            if status.is_none() {
-                kill_and_reap(&mut child);
-            }
+            end_group(group, &mut child, status);
             return Ok(Timed::TimedOut);
         }
         if interrupted() {
             // An interrupted `check` stops waiting on its child; the check then answers `check_interrupted`.
-            if status.is_none() {
-                kill_and_reap(&mut child);
-            }
+            end_group(group, &mut child, status);
             return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
         std::thread::sleep(POLL);
+    }
+}
+
+/// SIGKILL the child's process group, a descendant that outlived the child
+/// included, then reap the child unless `status` says it was reaped already.
+fn end_group(group: i32, child: &mut Child, status: Option<ExitStatus>) {
+    if !kill_group(group) {
+        eprintln!("rexlead: could not kill the process group {group}");
+    }
+    if status.is_none() {
+        kill_and_reap(child);
     }
 }
 
@@ -250,6 +259,57 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("clean");
         assert!(matches!(timed, Timed::TimedOut));
         assert!(elapsed < ELAPSED_BOUND, "{elapsed:?}");
+    }
+
+    /// Whether `pid` is gone or a zombie, polled up to `ELAPSED_BOUND`: an orphan is reaped asynchronously.
+    fn ended(pid: i32) -> bool {
+        let deadline = Instant::now() + ELAPSED_BOUND;
+        loop {
+            // SAFETY: kill with signal 0 only checks that `pid` exists.
+            let gone = unsafe { libc::kill(pid, 0) } != 0;
+            let zombie = Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().starts_with('Z'));
+            if gone || zombie {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_deadline_kills_what_the_child_started_too() {
+        let dir = scratch("group");
+        let pid = dir.join("sleep.pid");
+        // The helper's pipes go elsewhere: only the group kill can end it, never a closed pipe.
+        let timed = run_with(
+            Command::new("sh").args([
+                "-c",
+                &format!(
+                    "sleep 30 >/dev/null 2>&1 </dev/null & echo $! > '{}'; wait",
+                    pid.display()
+                ),
+            ]),
+            DEADLINE,
+            Stderr::Discard,
+        )
+        .expect("sh starts");
+        let helper: i32 = std::fs::read_to_string(&pid)
+            .expect("pid file")
+            .trim()
+            .parse()
+            .expect("a pid");
+        let gone = ended(helper);
+        if !gone {
+            kill_pid_in(&pid);
+        }
+        std::fs::remove_dir_all(&dir).expect("clean");
+        assert!(matches!(timed, Timed::TimedOut));
+        assert!(gone, "the helper {helper} outlived its parent's deadline");
     }
 
     #[test]
