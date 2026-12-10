@@ -19,7 +19,10 @@
 #   3. Failed publish            -> tessl exiting 7 is exit 1 publish_failed
 #                                   and no success JSON.
 #   4. No tessl                  -> setup_error, exit 1, no bundle written.
-#   5. Usage                     -> any argument is usage_error, exit 2.
+#   5. Usage                     -> any other argument is usage_error, exit 2.
+#   6. Dry run                   -> --dry-run calls tessl once as
+#                                   `plugin publish --dry-run` with the bundle
+#                                   present and answers published false.
 #
 # Run: bash scripts/tests/test_publish_plugin.sh
 set -uo pipefail
@@ -108,9 +111,17 @@ main() {
 
   # 5. Usage.
   : > "$TMP/tessl.log" || die "could not reset the log"
-  run "$repo" "$fake:$base_path" --dry-run
+  run "$repo" "$fake:$base_path" --force
   if [[ $RC -eq 2 && -z "$OUT" && ! -s "$TMP/tessl.log" ]] && last_error usage_error "takes no argument"; then
     pass; else fail "usage: expected exit 2 usage_error and no tessl call, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 6. A dry run reaches tessl as a dry run, with the bundle in place.
+  repo="$TMP/r6"; mk_repo "$repo"
+  : > "$TMP/tessl.log" || die "could not reset the log"
+  run "$repo" "$fake:$base_path" --dry-run
+  if [[ $RC -eq 0 && "$(cat "$TMP/tessl.log")" == "plugin publish --dry-run|$real_tmp/r6|present" ]] \
+    && printf '%s' "$OUT" | jq -e '.published == false and .files > 2' >/dev/null 2>&1; then
+    pass; else fail "dry run: expected one 'plugin publish --dry-run' call with the bundle present, got rc=$RC out=$OUT log=$(cat "$TMP/tessl.log") err=$ERR"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))

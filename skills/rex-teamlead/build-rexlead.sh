@@ -43,8 +43,8 @@
 #           or envelope ever holds them, so a credential cargo prints is
 #           never persisted.
 #   exit  : 0 the binaries are ready, or with --unpack the source is in
-#           <dir>; 1 setup_error or not_built; 2 usage_error. A failed or
-#           interrupted --unpack leaves <dir> empty, so a rerun starts over.
+#           <dir>; 1 setup_error or not_built; 2 usage_error. A failed
+#           --unpack leaves <dir> empty, so a rerun starts over.
 #   cache : ~/Library/Caches/coding-policy/rexlead (mode 0700). The
 #           binaries live at <arch>-<key>/rexlead and rexlead-stop, keyed by
 #           the SHA-256 of Cargo.toml, Cargo.lock, src/ and BUILD_RECIPE, or
@@ -359,7 +359,6 @@ main() {
           return 1
         fi
       done <<< "$unpacked"
-      UNPACKING=""
     else
       # Holding exactly this source already is a finished unpack; anything else is refused unread.
       local same=0
@@ -375,7 +374,14 @@ main() {
         return 2
       fi
     fi
-    printf '{"unpacked":"%s","files":%s}\n' "$(json_escape "$unpack_to")" "$(( count ))"
+    # Probed first: a printf that fails leaves its text in bash's buffer, to surface in a later write.
+    local answer_line
+    printf -v answer_line '{"unpacked":"%s","files":%s}' "$(json_escape "$unpack_to")" "$(( count ))"
+    if [[ ! -e /dev/fd/1 ]] || ! printf '%s\n' "$answer_line" 2>/dev/null; then
+      fail setup_error "build-rexlead: cannot write the answer to stdout, so ${unpack_to} was emptied again — rerun with stdout open"
+      return 1
+    fi
+    UNPACKING=""
     return 0
   fi
   base="${HOME}/Library/Caches/coding-policy"

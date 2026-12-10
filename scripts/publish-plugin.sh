@@ -8,11 +8,13 @@
 # publishes without it.
 #
 # Contract:
-#   argv  : none.
-#   stdout: {"published":true,"bundle":"<path>","files":<n>} on success.
+#   argv  : none: publish. --dry-run: write the bundle and run
+#           `tessl plugin publish --dry-run`, which publishes nothing.
+#   stdout: {"published":<bool>,"bundle":"<path>","files":<n>} on success;
+#           published is false for a dry run.
 #   stderr: everything scripts/bundle-rexlead.sh and `tessl plugin publish`
 #           print, then one {"error":{"code","message"}} line on failure.
-#   exit  : 0 published; 1 the bundle was not written (tessl is never run),
+#   exit  : 0 published, or the dry run passed; 1 the bundle was not written (tessl is never run),
 #           tessl is missing, or the publish failed; 2 usage_error.
 #   writes: skills/rex-teamlead/rexlead-source.txt, through
 #           scripts/bundle-rexlead.sh; whatever `tessl plugin publish` sends.
@@ -24,8 +26,13 @@ fail() { # <code> <message>, the message free of quotes, backslashes and control
 }
 
 main() {
-  if (( $# > 0 )); then
-    fail usage_error "publish-plugin: takes no argument — run it as: bash scripts/publish-plugin.sh"
+  local published=true
+  local -a publish_args=(plugin publish)
+  if (( $# == 1 )) && [[ "$1" == --dry-run ]]; then
+    published=false
+    publish_args+=(--dry-run)
+  elif (( $# > 0 )); then
+    fail usage_error "publish-plugin: takes no argument but --dry-run — run it as: bash scripts/publish-plugin.sh [--dry-run]"
     return 2
   fi
   local root out rc=0
@@ -46,12 +53,12 @@ main() {
     fail setup_error "publish-plugin: cannot enter the repository root, so nothing was published — check its permissions, then rerun"
     return 1
   fi
-  tessl plugin publish >&2 || rc=$?
+  tessl "${publish_args[@]}" >&2 || rc=$?
   if (( rc != 0 )); then
-    fail publish_failed "publish-plugin: tessl plugin publish exited ${rc}, so the version is not confirmed published — read its output above, then rerun the publish"
+    fail publish_failed "publish-plugin: tessl ${publish_args[*]} exited ${rc}, so the version is not confirmed published — read its output above, then rerun the publish"
     return 1
   fi
-  printf '{"published":true,%s\n' "${out#\{}"
+  printf '{"published":%s,%s\n' "$published" "${out#\{}"
 }
 
 # Entry-point guard (rules/file-hygiene.md Standalone Scripts).

@@ -38,6 +38,8 @@
 #                         usage_error and stays as edited.
 #  16. Unpack partial  -> a copy that fails part-way is setup_error and
 #                         leaves the directory empty; a rerun succeeds.
+#  17. Unpack no stdout -> an answer that cannot be written is setup_error
+#                         and leaves the directory empty.
 #  11. By-hand command -> a failed build step in bundle mode names a command
 #                         that unpacks the source first.
 #
@@ -271,6 +273,14 @@ main() {
   run "$TMP/p1" "$TMP/h16" "$base_path" --unpack "$TMP/partial"
   if [[ $partial_ok -eq 0 && $RC -eq 0 && -f "$TMP/partial/src/lib.rs" ]]; then
     pass; else fail "unpack partial: expected a setup_error leaving the directory empty, then a clean rerun, got partial_ok=$partial_ok rc=$RC out=$OUT err=$ERR"; fi
+
+  # 17. An --unpack that cannot write its answer fails and leaves the directory empty.
+  mkdir -p "$TMP/mute" || die "could not create the closed-stdout fixture"
+  RC=0
+  env HOME="$TMP/h17" PATH="$base_path" bash "$TMP/p1/build-rexlead.sh" --unpack "$TMP/mute" 2>"$TMP/err" >&- || RC=$?
+  ERR="$(cat "$TMP/err")"
+  if [[ $RC -eq 1 ]] && none_found "$TMP/mute" -mindepth 1 && error_names setup_error "stdout"; then
+    pass; else fail "unpack closed stdout: expected setup_error and an empty directory, got rc=$RC err=$ERR"; fi
 
   # 10. --unpack to a missing directory.
   plugin="$TMP/p1"
