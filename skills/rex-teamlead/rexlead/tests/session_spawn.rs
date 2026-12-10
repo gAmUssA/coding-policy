@@ -2625,3 +2625,30 @@ fn test_copilot_assign_whose_retried_enter_fails_unreadably_is_delivery_unconfir
     assert_eq!(kinds, ["delivery_unconfirmed"]);
     assert_eq!(dispatch_count(&f, "dev"), 1);
 }
+
+#[test]
+fn test_a_close_that_fails_unreadably_keeps_the_model_cause_and_still_removes_the_worker() {
+    let f = Fixture::new("sp-pi-close-io");
+    let fake = FakeRex::new();
+    fake.with(|s| s.close_io = true);
+    no_model_wait(&f);
+    let ran = pi_spawn(&f, &fake, "rec/flint", &[]);
+    assert_eq!(
+        (ran.code, ran.code()),
+        (1, "model_mismatch"),
+        "{:?}",
+        ran.err
+    );
+    assert!(
+        ran.message().contains("cleanup also failed"),
+        "{}",
+        ran.message()
+    );
+    assert!(
+        ran.message().contains("Input/output error"),
+        "{}",
+        ran.message()
+    );
+    assert!(keys(at(&f.state(), &["workers"])).is_empty());
+    assert!(!worktree(&f, "dev").exists());
+}

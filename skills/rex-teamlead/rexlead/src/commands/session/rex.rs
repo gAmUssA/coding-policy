@@ -89,6 +89,15 @@ impl RexError {
         }
     }
 
+    /// What went wrong, for a message naming it: a non-Rex failure as its `strerror` or exception class.
+    pub fn cause(&self) -> String {
+        match self {
+            RexError::Other(Failure::Io { strerror, .. }) => strerror.clone(),
+            RexError::Other(Failure::Internal { class }) => class.clone(),
+            other => other.message(),
+        }
+    }
+
     /// The message a `RexError` carries; a non-Rex failure has its envelope message.
     pub fn message(&self) -> String {
         match self {

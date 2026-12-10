@@ -111,21 +111,12 @@ fn unconfirmed(ctx: &Ctx, task: &str, role: &str, what: &str) -> Failure {
     )
 }
 
-/// What a Rex failure says about a write: an `OSError` or a malformed answer leaves its effect unknown.
-pub fn cause(err: &RexError) -> String {
-    match err {
-        RexError::Other(Failure::Io { strerror, .. }) => strerror.clone(),
-        RexError::Other(Failure::Internal { class }) => class.clone(),
-        other => other.message(),
-    }
-}
-
 pub fn enter_failed(what: &str, err: &RexError) -> String {
     match err {
         RexError::Failed {
             timed_out: true, ..
         } => format!("{what} is pasted but Enter got no answer"),
-        RexError::Other(_) => format!("{what} is pasted but Enter failed ({})", cause(err)),
+        RexError::Other(_) => format!("{what} is pasted but Enter failed ({})", err.cause()),
         _ => format!("{what} is pasted but Enter was refused"),
     }
 }
@@ -138,7 +129,7 @@ pub fn paste_unknown(what: &str, err: &RexError) -> Option<String> {
         } => Some(format!("`rex` did not answer the paste of {what}")),
         RexError::Other(_) => Some(format!(
             "the paste of {what} failed with its effect unknown ({})",
-            cause(err)
+            err.cause()
         )),
         _ => None,
     }
@@ -187,7 +178,7 @@ pub fn press_until_reacted(
             Err(err) => {
                 return Ok(Some(format!(
                     "`rex` could not confirm that {agent} reacted to {what} ({}); check that Rex is running and look at the worker's tab",
-                    cause(&err)
+                    err.cause()
                 )));
             }
         }

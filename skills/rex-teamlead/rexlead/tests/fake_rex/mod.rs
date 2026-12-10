@@ -121,6 +121,8 @@ pub struct State {
     pub next_block: usize,
     pub fail_capture: bool,
     pub fail_close: bool,
+    /// `rex block close` fails with an OSError.
+    pub close_io: bool,
     /// Block -> the last screen line `rex capture` returns.
     pub footers: HashMap<String, String>,
     /// Every argv the fake was called with, binary first.
@@ -407,6 +409,7 @@ impl FakeRex {
                 ok(String::new())
             }
             "block" if st.fail_close => refused(),
+            "block" if st.close_io => Err(CallError::Io(io::Error::from_raw_os_error(libc::EIO))),
             "block" => {
                 let block = argv[argv.len() - 1].clone();
                 st.closed.push(block.clone());

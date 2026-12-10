@@ -593,10 +593,9 @@ fn unseat(
     failure: Failure,
 ) -> Failure {
     let mut failures: Vec<String> = Vec::new();
-    match team.rex.close(session, block) {
-        Ok(()) => {}
-        Err(RexError::Other(other)) => return other,
-        Err(err) => failures.push(err.message()),
+    // No undo step replaces `failure`: each one that fails is named beside it.
+    if let Err(err) = team.rex.close(session, block) {
+        failures.push(format!("closing tab {task}-{role}: {}", err.cause()));
     }
     // Whether the recorded worker is still this call's: a `down` and a new `spawn` may have replaced it.
     let seated = (|| -> Result<bool, Failure> {
@@ -619,13 +618,14 @@ fn unseat(
             failures.push(err.message());
             true
         }
-        Err(other) => return other,
+        // A record that cannot be read for another reason: what it seats is unknown, so its worktree stays.
+        Err(other) => {
+            failures.push(other.message());
+            false
+        }
     };
     if seated && let Err(undo) = unprovision(repo, path, branch.as_deref(), created.0, created.1) {
-        match undo {
-            Failure::Team { message, .. } => failures.push(message),
-            other => return other,
-        }
+        failures.push(undo.message());
     }
     if failures.is_empty() {
         failure
