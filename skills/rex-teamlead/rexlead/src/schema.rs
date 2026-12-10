@@ -32,6 +32,8 @@ pub const RETRO_INTERVAL_SEC: i64 = 86400;
 pub const RETRO_COVERS: [&str; 5] = ["ledger", "diagnoses", "attention", "stows", "workers"];
 /// The schema_version that first admits an agent kind; the original three are absent.
 pub const AGENT_SINCE: [(&str, i64); 3] = [("pi", 10), ("copilot", 11), ("agy", 12)];
+/// The schema_version that first admits `ask-first` for an agent kind.
+pub const ASK_FIRST_SINCE: [(&str, i64); 1] = [("claude", 13)];
 /// Worker `launch_mode` at schema 13. `legacy` is a mode this plugin did not record.
 pub const LAUNCH_ALLOW_ALL: &str = "allow-all";
 pub const LAUNCH_ASK_FIRST: &str = "ask-first";
@@ -535,7 +537,7 @@ fn worker_problem(role: &str, worker: &Value, version: i64) -> Option<String> {
             "worker {role} field launch_mode is missing or not allow-all, ask-first or legacy"
         ));
     }
-    // Pair: `allow-all` iff `allow_all`. Ask-first kinds are `safe_flags`, not a second list.
+    // Pair: `allow-all` iff `allow_all`. Ask-first kinds are `ASK_FIRST_SINCE` at this version.
     if version >= 13 {
         let mode = w.get("launch_mode").and_then(Value::as_str);
         let allow_all = w.get("allow_all") == Some(&Value::Bool(true));
@@ -553,8 +555,11 @@ fn worker_problem(role: &str, worker: &Value, version: i64) -> Option<String> {
             ));
         }
         if mode == Some(LAUNCH_ASK_FIRST)
-            && !agent_str
-                .is_some_and(|agent| crate::commands::session::spawn::safe_flags(agent).is_some())
+            && !agent_str.is_some_and(|agent| {
+                ASK_FIRST_SINCE
+                    .iter()
+                    .any(|(name, since)| *name == agent && version >= *since)
+            })
         {
             return Some(format!(
                 "worker {role} agent {} has no ask-first launch_mode",
@@ -638,6 +643,26 @@ mod tests {
         ];
         for (model, ok) in cases {
             assert_eq!(model_ok("pi", &Text::from(model)), ok, "{model}");
+        }
+    }
+
+    /// Kinds `safe_flags` launches and kinds `ASK_FIRST_SINCE` admits are the same set.
+    #[test]
+    fn safe_flags_kinds_match_ask_first_since() {
+        use crate::commands::session::spawn::{AGENTS, safe_flags};
+        for agent in AGENTS {
+            let flagged = safe_flags(agent).is_some();
+            let gated = ASK_FIRST_SINCE.iter().any(|(name, _)| *name == agent);
+            assert_eq!(
+                flagged, gated,
+                "{agent}: safe_flags returns flags == {flagged}, ASK_FIRST_SINCE lists it == {gated}"
+            );
+        }
+        for (name, since) in ASK_FIRST_SINCE {
+            assert!(
+                safe_flags(name).is_some(),
+                "{name} is in ASK_FIRST_SINCE at {since} and safe_flags returns no flags"
+            );
         }
     }
 }

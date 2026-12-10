@@ -214,7 +214,7 @@ Allow-all mode (`rules/agent-team-operation.md` Workers):
 - A repeated `spawn --safe` against a `legacy` claude worker is exit 1 `tier_mismatch`
 - `down` that worker, then spawn again with `--safe`
 - A repeated `spawn` without `--safe` against a `legacy` worker reconnects
-- The live check uses a fresh spawn
+- A follow-up live check uses a fresh spawn
 
 ```text
 skills/rex-teamlead/references/safe-spawn.md

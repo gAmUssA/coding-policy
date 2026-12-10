@@ -920,7 +920,7 @@ fn test_a_bad_launch_mode_never_reaches_the_launch_flags() {
     );
 }
 
-/// Schema 13: `allow-all` iff `allow_all`, and `ask-first` is claude only.
+/// Schema 13: `allow-all` iff `allow_all`, and `ask-first` follows `ASK_FIRST_SINCE`.
 #[test]
 fn test_launch_mode_pairs_with_allow_all_at_schema_13() {
     let kinds = [
@@ -943,7 +943,9 @@ fn test_launch_mode_pairs_with_allow_all_at_schema_13() {
         for (mode, allow_all) in pairs {
             let ok = match (mode, allow_all) {
                 ("allow-all", true) | ("legacy", false) => true,
-                ("ask-first", false) => agent == "claude",
+                ("ask-first", false) => rexlead::schema::ASK_FIRST_SINCE
+                    .iter()
+                    .any(|(name, since)| *name == agent && *since <= 13),
                 _ => false,
             };
             let f = Fixture::new("sp-mode-pair");

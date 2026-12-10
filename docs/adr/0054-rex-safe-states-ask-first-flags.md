@@ -33,7 +33,7 @@ Options considered:
 - `--safe` passes ask-first flags for claude only.
 - grok, codex, agy, pi and copilot refuse `--safe` with exit 2 `usage_error` before a worker is loaded. The message names the kind. No worker environment is changed to clear an inherited bypass.
 - `--safe` on a live allow-all claude worker stays exit 1 `tier_mismatch`. A refused kind exits 2 before that check.
-- Task records go to `schema_version` 13 with worker `launch_mode` (`allow-all`, `ask-first`, `legacy`). An older worker migrates to `allow-all` when `allow_all` is true, otherwise `legacy`. At 13, `launch_mode` `allow-all` if and only if `allow_all` is true; `ask-first` and `legacy` require `allow_all` false; `ask-first` is claude only. Every mismatch is `state_corrupt` naming `launch_mode`.
+- Task records go to `schema_version` 13 with worker `launch_mode` (`allow-all`, `ask-first`, `legacy`). An older worker migrates to `allow-all` when `allow_all` is true, otherwise `legacy`. At 13, `launch_mode` `allow-all` if and only if `allow_all` is true; `ask-first` and `legacy` require `allow_all` false; `ask-first` is admitted by `ASK_FIRST_SINCE` (`claude` at 13). Every mismatch is `state_corrupt` naming `launch_mode`.
 - This supersedes the `--safe` sentences of [ADR 0037](0037-rex-workers-start-allow-all.md), [ADR 0039](0039-rex-seats-copilot.md) and [ADR 0040](0040-rex-seats-agy.md).
 
 ## Carried Forward from ADR 0037
@@ -52,8 +52,9 @@ Everything else [ADR 0040](0040-rex-seats-agy.md) decided still holds: agy on th
 
 ## Consequences
 
-- A bypass config on disk loses for claude: `launch` carries `--permission-mode default`.
+- A user-level `defaultMode: bypassPermissions` loses to `--permission-mode default` in headless `claude -p`.
 - grok and codex stay allow-all until the follow-up in `skills/rex-teamlead/references/safe-spawn.md`.
 - agy, pi and copilot cannot be seated with `--safe`.
 - A reconnected `launch` follows the recorded `launch_mode`: `ask-first` reports claude's flags, `allow-all` reports the allow-all flags, and `legacy` reports the agent argv with no permission flags. `--safe` on a `legacy` claude worker is `tier_mismatch`.
-- The live check uses a fresh spawn.
+- A follow-up live check uses a fresh spawn.
+- Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and `skills/rex-teamlead/state-schema.md` Contract lists it; run the probe under a throwaway `REX_TEAM_HOME`, or `down` it before removing the kind from `safe_flags`.

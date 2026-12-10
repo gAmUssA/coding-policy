@@ -195,6 +195,7 @@ fn allow_all_flags(agent: &str) -> &'static [&'static str] {
 pub(crate) fn safe_flags(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
         // Live check 2026-12-10: this flag beats a bypass `defaultMode`.
+        // `default` parses but is not in claude `--help` choices; `manual` is.
         "claude" => Some(&["--permission-mode", "default"]),
         _ => None,
     }
