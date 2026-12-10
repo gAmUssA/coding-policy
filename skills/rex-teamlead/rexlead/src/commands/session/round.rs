@@ -64,6 +64,15 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         None => None,
     };
     let task = task(invocation);
+    // Only a new record is refused, before its lock exists; no `up` creates a `lead-*` record, so none appears after this look.
+    if !crate::cli::valid_new_task(std::ffi::OsStr::new(&task))
+        && matches!(std::fs::symlink_metadata(ctx.store.path(&task)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err(Failure::Usage(format!(
+            "a new task must not start with `{}`: the lead-marker locks use `lead-<session>.lock` in REX_TEAM_HOME; pick another task id",
+            schema::LEAD_LOCK_PREFIX
+        )));
+    }
     let team = Team::new(ctx);
     let lock = ctx.store.lock(&task, true)?;
     let given = invocation.text("--repo").unwrap_or_default().to_os_string();

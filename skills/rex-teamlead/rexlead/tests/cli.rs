@@ -469,11 +469,17 @@ fn up_with_rex(scratch: &Scratch, body: &str) -> (std::process::Child, std::io::
         .current_dir(&scratch.0)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    // SAFETY: dup2 is async-signal-safe and touches only this child's descriptor table.
+    // SAFETY: dup2 and signal are async-signal-safe and touch only this child's own state.
+    // Default dispositions: a test run under `nohup` or as a background job would otherwise ignore the signal.
     unsafe {
         command.pre_exec(move || {
             if libc::dup2(fd, 3) == -1 {
                 return Err(std::io::Error::last_os_error());
+            }
+            for (signal, _) in SIGNALS {
+                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
             Ok(())
         });

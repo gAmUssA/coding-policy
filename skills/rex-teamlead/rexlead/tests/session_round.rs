@@ -455,6 +455,26 @@ fn read(path: &Path) -> Value {
     support::j(&std::fs::read_to_string(path).expect("record"))
 }
 
+/// A `lead-*` record saved before `up` refused the prefix is no new task: a repeated `up` reuses it.
+#[test]
+fn test_up_on_an_existing_record_in_the_lead_lock_namespace_reuses_it() {
+    let (f, _) = lead("mk-lead-task");
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake, "t1").code, 0);
+    let mut record = read(&record_of(&f, "t1"));
+    set(&mut record, &["task"], Value::str("lead-x"));
+    std::fs::write(record_of(&f, "lead-x"), json::dumps(&record)).expect("lead-x record");
+    let ran = up(&f, &fake, "lead-x");
+    assert_eq!(
+        (ran.code, ran.out(&["task"]), ran.out(&["reused"])),
+        (0, &Value::str("lead-x"), &Value::from(true))
+    );
+    assert_eq!(
+        at(&read(&record_of(&f, "lead-x")), &["task"]),
+        &Value::str("lead-x")
+    );
+}
+
 #[test]
 fn test_an_up_that_fails_leaves_no_marker() {
     let (f, marker) = lead("mk-failed-up");
