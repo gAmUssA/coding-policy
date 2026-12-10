@@ -33,6 +33,9 @@
 #                         is usage_error and writes nothing through it.
 #  14. Bad counts      -> an index line with a leading-zero or 20-digit byte
 #                         count is refused like any damaged bundle.
+#  15. Unpack repeat   -> a second --unpack into the same directory succeeds
+#                         with the same answer; an edited file there is
+#                         usage_error and stays as edited.
 #  11. By-hand command -> a failed build step in bundle mode names a command
 #                         that unpacks the source first.
 #
@@ -225,8 +228,20 @@ main() {
   mkdir -p "$TMP/full" "$TMP/outside" || die "could not create the non-empty fixture"
   ln -s "$TMP/outside" "$TMP/full/src" || die "could not link the fixture"
   run "$TMP/p1" "$TMP/h13" "$base_path" --unpack "$TMP/full"
-  if [[ $RC -eq 2 && -z "$OUT" && -z "$(ls -A "$TMP/outside")" && ! -e "$TMP/full/Cargo.toml" ]] && error_names usage_error "empty directory"; then
+  if [[ $RC -eq 2 && -z "$OUT" && -z "$(ls -A "$TMP/outside")" && ! -e "$TMP/full/Cargo.toml" ]] && error_names usage_error "exactly this source"; then
     pass; else fail "unpack non-empty: expected usage_error and nothing written, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 15. A repeated --unpack succeeds and changes nothing; a changed file is refused, not overwritten.
+  mkdir -p "$TMP/again" || die "could not create the repeat directory"
+  run "$TMP/p1" "$TMP/h15" "$base_path" --unpack "$TMP/again"
+  local first_rc=$RC first_out="$OUT"
+  run "$TMP/p1" "$TMP/h15" "$base_path" --unpack "$TMP/again"
+  local repeat_ok=0
+  [[ $first_rc -eq 0 && $RC -eq 0 && "$OUT" == "$first_out" && -z "$ERR" ]] || repeat_ok=1
+  printf 'edited\n' > "$TMP/again/Cargo.toml" || die "could not edit the unpacked manifest"
+  run "$TMP/p1" "$TMP/h15" "$base_path" --unpack "$TMP/again"
+  if [[ $repeat_ok -eq 0 && $RC -eq 2 && -z "$OUT" && "$(cat "$TMP/again/Cargo.toml")" == edited ]] && error_names usage_error "exactly this source"; then
+    pass; else fail "unpack repeat: expected a second success, then usage_error leaving the edit, got repeat_ok=$repeat_ok rc=$RC out=$OUT err=$ERR"; fi
 
   # 10. --unpack to a missing directory.
   plugin="$TMP/p1"

@@ -13,9 +13,11 @@
 # scripts/bundle-rexlead.sh; it is never committed.
 #
 # Contract:
-#   argv  : none; --unpack <dir>: write the crate's build inputs into the empty
-#           existing directory <dir>, verified, and answer
-#           {"unpacked":"<dir>","files":<n>} without building;
+#   argv  : none; --unpack <dir>: write the crate's build inputs, verified,
+#           into the existing directory <dir> and answer
+#           {"unpacked":"<dir>","files":<n>} without building; <dir> is
+#           empty, or already holds exactly this source (a repeat changes
+#           nothing), and anything else in it is usage_error;
 #           --locate: answer only binaries already built and
 #           private, never running cargo, creating or removing anything,
 #           or taking a lock; none ready answers the code `not_built`;
@@ -50,7 +52,8 @@
 #           Every cache directory and the binary must belong to this user,
 #           be no symlink and be writable by nobody else; anything else is
 #           refused, never repaired or used.
-#   writes: only under the cache, and with --unpack only under <dir>. The
+#   writes: only under the cache, and with --unpack only under <dir> and a
+#           temporary directory removed on exit. The
 #           plugin directory may be read-only.
 #   env   : HOME locates the cache; PATH locates cargo. cargo runs from the
 #           cache with `env -i` and the variables CARGO_PASSTHROUGH names,
@@ -312,32 +315,46 @@ main() {
       fail usage_error "build-rexlead: --unpack needs an existing directory, and ${unpack_to} is not one — create it first (\`mkdir -p ${unpack_to}\`), then rerun"
       return 2
     fi
-    local entries
-    if ! entries="$(ls -A "$unpack_to" 2>/dev/null)" || [[ -n "$entries" ]]; then
-      fail usage_error "build-rexlead: --unpack needs an empty directory it can list, and ${unpack_to} is not one — pass a new one (\`mktemp -d\`), then rerun"
-      return 2
+    # Unpacked into a private directory first: nothing is written through
+    # whatever <dir> already holds.
+    trap cleanup EXIT
+    if ! STAGE="$(mktemp -d 2>/dev/null)" || ! mkdir "$STAGE/source" 2>/dev/null; then
+      fail setup_error "build-rexlead: cannot create a temporary directory — check TMPDIR (${TMPDIR:-/tmp}) and free space, then rerun"
+      return 1
     fi
-    local count
+    local tree="$STAGE/source" unpacked entries links count
     if [[ "$from_bundle" == true ]]; then
-      if ! unpack_bundle "$bundle" "$unpack_to"; then
-        fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged or ${unpack_to} is not writable — reinstall the plugin with \`tessl install gamussa/coding-policy\`, then rerun"
-        return 1
-      fi
-      if ! count="$(bundle_index "$bundle" | wc -l)"; then
-        fail setup_error "build-rexlead: cannot count the files of the Rust source bundle ${bundle} — check that it is readable, then rerun"
+      if ! unpack_bundle "$bundle" "$tree"; then
+        fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged — reinstall the plugin with \`tessl install gamussa/coding-policy\`, then rerun"
         return 1
       fi
     else
       while IFS= read -r f; do
-        if ! mkdir -p "$unpack_to/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$unpack_to/$f" 2>/dev/null; then
-          fail setup_error "build-rexlead: cannot copy ${src}/${f} into ${unpack_to} — check free space and permissions, then rerun"
+        if ! mkdir -p "$tree/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$tree/$f" 2>/dev/null; then
+          fail setup_error "build-rexlead: cannot copy ${src}/${f} into ${tree} — check free space and permissions, then rerun"
           return 1
         fi
       done <<< "$files"
-      if ! count="$(printf '%s\n' "$files" | wc -l)"; then
-        fail setup_error "build-rexlead: cannot count the files copied into ${unpack_to} — check that \`wc\` is on PATH, then rerun"
-        return 1
-      fi
+    fi
+    if ! unpacked="$(cd "$tree" 2>/dev/null && find . -type f 2>/dev/null)" || ! count="$(printf '%s\n' "$unpacked" | wc -l)"; then
+      fail setup_error "build-rexlead: cannot list the unpacked source under ${tree} — check TMPDIR and free space, then rerun"
+      return 1
+    fi
+    if ! entries="$(ls -A "$unpack_to" 2>/dev/null)" || ! links="$(find "$unpack_to" -type l 2>/dev/null)"; then
+      fail usage_error "build-rexlead: cannot list ${unpack_to} — check its permissions or pass a new directory (\`mktemp -d\`), then rerun"
+      return 2
+    fi
+    if [[ -z "$entries" ]]; then
+      while IFS= read -r f; do
+        if ! mkdir -p "$unpack_to/$(dirname "$f")" 2>/dev/null || ! cp "$tree/$f" "$unpack_to/$f" 2>/dev/null; then
+          fail setup_error "build-rexlead: cannot write ${f#./} into ${unpack_to} — check free space and permissions, then rerun"
+          return 1
+        fi
+      done <<< "$unpacked"
+    elif [[ -n "$links" ]] || ! diff -r -q "$tree" "$unpack_to" >/dev/null 2>&1; then
+      # Holding exactly this source already is a finished unpack; anything else is refused unread.
+      fail usage_error "build-rexlead: --unpack needs an empty directory or one holding exactly this source, and ${unpack_to} is neither — pass a new one (\`mktemp -d\`), then rerun"
+      return 2
     fi
     printf '{"unpacked":"%s","files":%s}\n' "$(json_escape "$unpack_to")" "$(( count ))"
     return 0

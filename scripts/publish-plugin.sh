@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Publish the plugin with the rexlead source bundle in it
+# (docs/adr/0058-rexlead-source-bundle.md).
+#
+# The bundle is never committed, so a publish that skips the bundle step
+# ships a plugin no registry install can build. This is the one entry point
+# the publish workflow calls: it writes the bundle, then publishes, and never
+# publishes without it.
+#
+# Contract:
+#   argv  : none.
+#   stdout: {"published":true,"bundle":"<path>","files":<n>} on success.
+#   stderr: everything scripts/bundle-rexlead.sh and `tessl plugin publish`
+#           print, then one {"error":{"code","message"}} line on failure.
+#   exit  : 0 published; 1 the bundle was not written (tessl is never run),
+#           tessl is missing, or the publish failed; 2 usage_error.
+#   writes: skills/rex-teamlead/rexlead-source.txt, through
+#           scripts/bundle-rexlead.sh; whatever `tessl plugin publish` sends.
+# Runs under macOS /bin/bash 3.2 and Linux bash.
+set -euo pipefail
+
+fail() { # <code> <message>, the message free of quotes, backslashes and control bytes
+  printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$2" >&2
+}
+
+main() {
+  if (( $# > 0 )); then
+    fail usage_error "publish-plugin: takes no argument — run it as: bash scripts/publish-plugin.sh"
+    return 2
+  fi
+  local root out rc=0
+  if ! root="$(dirname "${BASH_SOURCE[0]}")" || ! root="$(cd "$root/.." 2>/dev/null && pwd)"; then
+    fail setup_error "publish-plugin: cannot resolve the repository root — run it from a clone as: bash scripts/publish-plugin.sh"
+    return 1
+  fi
+  if ! command -v tessl >/dev/null 2>&1; then
+    fail setup_error "publish-plugin: tessl is not on PATH — install the Tessl CLI (tesslio/setup-tessl in CI), then rerun"
+    return 1
+  fi
+  out="$(bash "$root/scripts/bundle-rexlead.sh")" || rc=$?
+  if (( rc != 0 )) || [[ ! -f "$root/skills/rex-teamlead/rexlead-source.txt" ]]; then
+    fail setup_error "publish-plugin: the rexlead source bundle was not written (bundle-rexlead.sh exited ${rc}), so nothing was published — fix the error above, then rerun"
+    return 1
+  fi
+  (cd "$root" && tessl plugin publish) >&2 || rc=$?
+  if (( rc != 0 )); then
+    fail publish_failed "publish-plugin: tessl plugin publish exited ${rc}, so the version is not confirmed published — read its output above, then rerun the publish"
+    return 1
+  fi
+  printf '{"published":true,%s\n' "${out#\{}"
+}
+
+# Entry-point guard (rules/file-hygiene.md Standalone Scripts).
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

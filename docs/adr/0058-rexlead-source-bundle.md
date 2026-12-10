@@ -35,7 +35,7 @@ The published plugin carries `skills/rex-teamlead/rexlead-source.txt`, a plain-t
 | --- | --- |
 | Format | Line 1 `rexlead-source 1`; one `file <sha256> <bytes> <path>` line per file; a `data` line; then each file's bytes in index order |
 | Writer | `scripts/bundle-rexlead.sh`, from the crate |
-| When | `.github/workflows/publish.yml`, the step before the publish, only when a version is published |
+| When | `scripts/publish-plugin.sh`, the one entry point `.github/workflows/publish.yml` publishes through: it writes the bundle, then runs `tessl plugin publish`, and never publishes when the bundle was not written |
 | Git | Untracked and not ignored. `tessl plugin publish` packs an untracked file and skips a git-ignored one, tracked or not (checked with `--dry-run -v` on 2026-12-10) |
 | Reader | `build-rexlead.sh` uses `rexlead/` when it is there, else the bundle |
 | Verification | Every unpacked file matches its index digest; paths are limited to the build inputs; the bundle holds no byte the index does not account for |
