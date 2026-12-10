@@ -5,7 +5,7 @@ status: completed
 type: bug
 priority: normal
 created_at: 2026-12-10T11:57:37Z
-updated_at: 2026-12-10T22:37:58Z
+updated_at: 2026-12-10T22:39:59Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here; the open items stay in the issue.
@@ -24,7 +24,7 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here
 
 ## Summary of Changes
 
-- spawn: only a refused `rex run` removes what spawn created; a timed-out or unreadable launch keeps the worktree and names the tab; a record that cannot be saved after the launch closes the tab first.
+- spawn: only a refused `rex run` removes what spawn created; a timed-out or unreadable launch keeps the worktree and names the tab; a record that cannot be saved after the launch closes the tab first, unless the save failed after its rename and the record already names the worker.
 - spawn `unseat`: every undo step runs and names its failure beside `model_mismatch`.
 - assign, standup and the Enter retries: a paste or Enter failing with its effect unknown opens `delivery_unconfirmed`.
 - process: a deadline or a SIGINT, SIGTERM or SIGHUP kills the child's whole process group; outside `check` the signal is raised again once the group is dead (round 2 reversed round 1's choice to let a signal leave the group running).
