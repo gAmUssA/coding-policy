@@ -252,6 +252,15 @@ FAKE
   expect_silent "14 no marker"
   [[ ! -e "$TMP/rex-was-called" ]] || fail "14: rex was asked although no lead marker exists"
 
+  echo "== 14. an unlistable lead marker directory is warned about and resolved anyway =="
+  write_record "$TMP/locked" yes
+  chmod 000 "$TMP/locked/leads" || die "cannot lock the marker directory"
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/locked" "" "" '{"session_id": "x"}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-whoami"
+  chmod 755 "$TMP/locked/leads" || die "cannot unlock the marker directory"
+  expect_block "14 unlistable" 'gate says open'
+  [[ "$ERR" == *'could not list'* ]] || fail "14: expected the listing warning (err=$ERR)"
+
   echo "== 11. nothing written into the plugin or the cache =="
   if [[ "$(tree_state "$plugin")" == "$plugin_before" && "$(tree_state "$ready")" == "$cache_before" && ! -s "$TOOLS/cargo.log" ]]; then
     pass; else fail "11: the plugin tree, the cache or cargo was touched"; fi

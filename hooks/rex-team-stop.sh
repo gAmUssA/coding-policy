@@ -45,14 +45,26 @@ hold_once() {
   return 0
 }
 
+# any_lead_marker: 0 when `team up` left a lead marker, or when the directory cannot be listed (resolve rather
+# than guess); 1 when there is no marker directory or it is empty.
+any_lead_marker() {
+  local leads="${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads" listing rc=0
+  [[ -d "$leads" ]] || return 1
+  listing="$(ls -A "$leads" 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then
+    echo "rex-team-stop: could not list ${leads} — restore access to it; resolving the lead session anyway" >&2
+    return 0
+  fi
+  [[ -n "$listing" ]]
+}
+
 main() {
   local plugin_root input located stop out rc=0
   # Only a Rex terminal that is not a worker can be a lead (rexlead/src/hook.rs evaluate).
   # A resumed terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session.
   # Only a terminal that `team up` marked as a lead, or any lead marker at all, makes the lookup worth its cost.
   local bare="${REX_SESSION:-}" resolved
-  if [[ -z "$bare" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]] \
-     && [[ -n "$(ls -A "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads" 2>/dev/null)" ]]; then
+  if [[ -z "$bare" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]] && any_lead_marker; then
     if resolved="$(bash "${BASH_SOURCE[0]%/*}/../skills/rex-teamlead/rex-session.sh" 2>/dev/null)" \
        && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
       export REX_SESSION="${BASH_REMATCH[1]}"

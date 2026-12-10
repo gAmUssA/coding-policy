@@ -33,7 +33,7 @@ main() {
     return 0
   fi
   if [[ -n "${REX_TEAM_ROLE:-}" ]]; then
-    fail "worker" "a Rex team worker never resolves a lead session"
+    fail "worker" "a Rex team worker never resolves a lead session — call this from the lead terminal, or unset REX_TEAM_ROLE if it is set by mistake"
     return 1
   fi
   if [[ -z "${REX_BLOCK:-}" ]]; then
