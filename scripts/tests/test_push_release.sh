@@ -70,7 +70,14 @@ other_merge() {
     || { echo "fatal: other merge in $1" >&2; exit 2; }
 }
 
-run() { OUT="$(cd "$1/work" && bash "$SCRIPT" "$2" 2>"$1/err")"; RC=$?; ERR="$(cat "$1/err")"; }
+run() { OUT="$(cd "$1/work" && bash "$SCRIPT" "$2" 2>"$1/err")"; RC=$?; ERR="$(cat "$1/err")" || { echo "fatal: could not read $1/err" >&2; exit 2; }; }
+
+# g <git args...>: git, aborting the run on failure so a tool failure is never read as an assertion result.
+g() {
+  local out
+  out="$(git "$@")" || { echo "fatal: git $* failed" >&2; exit 2; }
+  printf '%s' "$out"
+}
 
 main() {
   TMP="$(mktemp -d)" || { echo "fatal: mktemp" >&2; exit 2; }
@@ -80,36 +87,43 @@ main() {
   # 1. clean push
   setup "$TMP/1"; assemble "$TMP/1/work"
   run "$TMP/1" 0.8.6
-  files=$(git -C "$TMP/1/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')
-  if [[ $RC -eq 0 && "$(git -C "$TMP/1/origin.git" log -1 --format='%s|%an' main)" == "chore(release): 0.8.6|github-actions[bot]" \
+  files="$(g -C "$TMP/1/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')"
+  local subj1 main1; subj1="$(g -C "$TMP/1/origin.git" log -1 --format='%s|%an' main)"; main1="$(g -C "$TMP/1/origin.git" rev-parse main)"
+  if [[ $RC -eq 0 && "$subj1" == "chore(release): 0.8.6|github-actions[bot]" \
     && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " ]] \
-    && jq -e --arg c "$(git -C "$TMP/1/origin.git" rev-parse main)" '.pushed and .landed_on_new_tip == false and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
+    && jq -e --arg c "$main1" '.pushed and .landed_on_new_tip == false and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
   else fail "clean push: RC=$RC OUT=$OUT ERR=$ERR files=$files"; fi
 
   # 1b. a stray path staged before the run stays out of the release commit
   setup "$TMP/1b"; assemble "$TMP/1b/work"
   printf 'staged stray\n' > "$TMP/1b/work/STRAY.md"; git -C "$TMP/1b/work" add STRAY.md || { echo "fatal: stage stray" >&2; exit 2; }
   run "$TMP/1b" 0.8.6
-  files=$(git -C "$TMP/1b/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')
+  files="$(g -C "$TMP/1b/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')"
   if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " && -f "$TMP/1b/work/STRAY.md" ]]; then pass
   else fail "pre-staged stray: RC=$RC files=$files ERR=$ERR"; fi
 
   # 2. non-fast-forward -> the release commit lands on the new tip; the checkout is never moved
   setup "$TMP/2"; other_merge "$TMP/2" changelog.d/b.md $'---\nbump: minor\n---\n### Added\n\n- b\n'; assemble "$TMP/2/work"
-  local base2 tree2; base2=$(git -C "$TMP/2/work" rev-parse HEAD)
+  local base2 log2 main2 head2 parent2
+  base2="$(g -C "$TMP/2/work" rev-parse HEAD)"
   run "$TMP/2" 0.8.6
-  tree2=$(git -C "$TMP/2/work" status --short | tr '\n' ' ')
-  if [[ $RC -eq 0 && "$(git -C "$TMP/2/origin.git" log -2 --format=%s main | tr '\n' '|')" == "chore(release): 0.8.6|merge other|" ]] \
-    && jq -e --arg c "$(git -C "$TMP/2/origin.git" rev-parse main)" '.landed_on_new_tip == true and .commit == $c' <<<"$OUT" >/dev/null 2>&1 \
-    && [[ "$(git -C "$TMP/2/work" log -1 --format=%s)" == "chore(release): 0.8.6" && "$(git -C "$TMP/2/work" rev-parse HEAD~1)" == "$base2" && ! -e "$TMP/2/work/changelog.d/b.md" ]]; then pass
-  else fail "non-ff: RC=$RC OUT=$OUT tree=$tree2 ERR=$ERR"; fi
+  log2="$(g -C "$TMP/2/origin.git" log -2 --format=%s main | tr '\n' '|')"
+  main2="$(g -C "$TMP/2/origin.git" rev-parse main)"
+  head2="$(g -C "$TMP/2/work" log -1 --format=%s)"
+  parent2="$(g -C "$TMP/2/work" rev-parse HEAD~1)"
+  if [[ $RC -eq 0 && "$log2" == "chore(release): 0.8.6|merge other" && "$head2" == "chore(release): 0.8.6" && "$parent2" == "$base2" && ! -e "$TMP/2/work/changelog.d/b.md" ]] \
+    && jq -e --arg c "$main2" '.landed_on_new_tip == true and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
+  else fail "non-ff: RC=$RC OUT=$OUT log=$log2 ERR=$ERR"; fi
 
   # 3. a merge that touches a release file -> refused, nothing pushed, origin unchanged
   setup "$TMP/3"; other_merge "$TMP/3" CHANGELOG.md $'# Changelog\n\n## 0.9.0 — 2026-10-15\n'; assemble "$TMP/3/work"
-  local before; before=$(git -C "$TMP/3/origin.git" rev-parse main)
+  local before after3 head3 trees3
+  before="$(g -C "$TMP/3/origin.git" rev-parse main)"
   run "$TMP/3" 0.8.6
-  if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/3/origin.git" rev-parse main)" == "$before" && "$(git -C "$TMP/3/work" log -1 --format=%s)" == "chore(release): 0.8.6" \
-        && "$(git -C "$TMP/3/work" worktree list | wc -l | tr -d ' ')" == 1 ]] \
+  after3="$(g -C "$TMP/3/origin.git" rev-parse main)"
+  head3="$(g -C "$TMP/3/work" log -1 --format=%s)"
+  trees3="$(g -C "$TMP/3/work" worktree list | grep -c .)"
+  if [[ $RC -eq 1 && -z "$OUT" && "$after3" == "$before" && "$head3" == "chore(release): 0.8.6" && "$trees3" == 1 ]] \
     && grep -q 're-run ALL jobs' <<<"$ERR"; then pass
   else fail "conflict: RC=$RC OUT=$OUT ERR=$ERR"; fi
 

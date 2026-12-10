@@ -63,7 +63,13 @@ jobs:
           ref: main
       - name: Pin the source the checks run on
         id: pin
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          sha="$(git rev-parse HEAD)"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::git rev-parse HEAD did not name a commit ('${sha}') — re-run the workflow"
+            exit 1
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rust-checks
 
   publish:

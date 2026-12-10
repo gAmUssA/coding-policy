@@ -17,4 +17,4 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/191 — the issue hol
 
 ## Summary of Changes
 
-`publish.yml` gains a macOS `rust` job that pins the tip of `main`, runs `.github/actions/rust-checks` and hands the SHA to `publish`, which checks out exactly it. `scripts/push-release.sh` no longer rebases: a rejected push fails with nothing published and the queued run assembles from the new tip. ADR 0057 records it; the push test covers a mid-run merge with and without a conflict.
+`publish.yml` gains a macOS `rust` job that pins the tip of `main`, runs `.github/actions/rust-checks` and hands the SHA to `publish`, which checks out exactly it. `scripts/check-gated-tip.sh` fails the job when a release commit already sits after the pinned SHA (a re-run of only the failed jobs). `scripts/push-release.sh` no longer rebases the runner checkout: a rejected push cherry-picks the release commit onto the new tip in a throwaway worktree and pushes from there, failing only on a conflict or a second rejection. ADR 0057 records it, superseding the rebase clause of ADR 0003; the tests cover a mid-run merge with and without a conflict and the failed-jobs re-run.
