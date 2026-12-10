@@ -1042,6 +1042,14 @@ pub fn valid_name(value: &OsStr) -> bool {
             .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Whether `value` is a task id a command accepts: a NAME outside the lead-marker lock namespace.
+pub fn valid_task(value: &OsStr) -> bool {
+    valid_name(value)
+        && !value
+            .as_bytes()
+            .starts_with(crate::schema::LEAD_LOCK_PREFIX.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

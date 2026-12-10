@@ -273,6 +273,33 @@ fn task_ids_are_validated() {
 }
 
 #[test]
+fn a_task_id_in_the_lead_marker_lock_namespace_is_refused_naming_why() {
+    let scratch = Scratch::new("lead-task");
+    let expected = envelope(
+        "usage_error",
+        "task must not start with `lead-`: the lead-marker locks use `lead-<session>.lock` in REX_TEAM_HOME; pick another task id, and inspect or remove a record already named lead-*.json by hand",
+    );
+    for argv in [
+        &["up", "--task", "lead-x", "--repo", "/r"][..],
+        &["status", "--task", "lead-01a1b968"][..],
+    ] {
+        assert_outcome(&rexlead(&scratch.0, argv), 2, "", &expected, argv);
+    }
+    let written: Vec<_> = fs::read_dir(&scratch.0)
+        .expect("list the scratch directory")
+        .collect();
+    assert!(written.is_empty(), "a refused task wrote {written:?}");
+    // Only the prefix is reserved: a task id that merely contains it still runs.
+    let argv = ["status", "--task", "leader"];
+    let ran = rexlead(&scratch.0, &argv);
+    assert!(
+        !String::from_utf8_lossy(&ran.stderr).contains("usage_error"),
+        "{:?}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+#[test]
 fn a_command_line_without_a_command_is_a_usage_error() {
     let scratch = Scratch::new("no-command");
     let expected = envelope(

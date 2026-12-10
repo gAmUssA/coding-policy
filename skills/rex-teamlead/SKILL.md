@@ -83,7 +83,7 @@ explicit request for a team round. A terminal that exports only `REX_BLOCK` gets
 and finish here. An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 
-Pick a short task id (`[a-z][a-z0-9-]{0,30}`). Trust no agent kind.
+Pick a short task id (`[a-z][a-z0-9-]{0,30}`, never starting with `lead-`). Trust no agent kind.
 
 - Take every agent from `suggest --task <task> --role <role>`
 - Run it once Step 2 has opened the task

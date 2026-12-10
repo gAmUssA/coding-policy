@@ -37,7 +37,7 @@ writer writes every field on every save.
 | --- | --- | --- |
 | `schema_version` | integer | `14` |
 | `title` | string or null | Required at `schema_version` 14. One line of 1 to 80 characters after trimming, with no control characters, or null. `up --title` stores the trimmed text. A repeated `up --title` replaces it. A repeated `up` without `--title` leaves it, and the first `up` with none stores null. When it is a non-empty string, `spawn`, `assign`, `wait` and `check` prefix the worker tab with `<title> · `. Added in `schema_version` 14 |
-| `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
+| `task` | string | Task id, `[a-z][a-z0-9-]{0,30}`, never starting with `lead-` (the lead-marker lock names) |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |

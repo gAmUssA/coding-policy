@@ -760,6 +760,17 @@ fn test_a_file_name_that_is_not_a_task_id_is_unknown() {
     );
 }
 
+/// A `lead-` stem is the lead-marker lock namespace, never a task the commands accept.
+#[test]
+fn test_a_record_in_the_lead_lock_namespace_is_unknown() {
+    let b = Board::new("b14-lead");
+    fs::write(b.home().join("lead-x.json"), "{}").expect("write");
+    assert_eq!(
+        error_code(&b.row(&b.board(&[]), "lead-x")),
+        s("name_invalid")
+    );
+}
+
 fn snapshot(root: &Path) -> Vec<(PathBuf, u64, i128)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

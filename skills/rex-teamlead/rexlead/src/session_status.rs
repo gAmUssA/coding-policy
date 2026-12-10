@@ -178,7 +178,7 @@ fn display_name(text: &str) -> bool {
 /// `purpose`, when the stem is a task name; never a command built from another name.
 fn status_hint(stem: &[u8], purpose: &str) -> String {
     match std::str::from_utf8(stem) {
-        Ok(task) if cli::valid_name(OsStr::new(task)) => {
+        Ok(task) if cli::valid_task(OsStr::new(task)) => {
             format!("run `team status --task {task}`{purpose}")
         }
         _ => "its name is no task name, so inspect or remove it by hand".to_string(),
@@ -590,6 +590,11 @@ mod tests {
         );
         assert_eq!(
             status_hint(b"x;rm -rf ~", " to migrate it"),
+            "its name is no task name, so inspect or remove it by hand"
+        );
+        // `team` refuses a `lead-` task id, so no command is suggested for one.
+        assert_eq!(
+            status_hint(b"lead-x", " to migrate it"),
             "its name is no task name, so inspect or remove it by hand"
         );
     }
