@@ -40,7 +40,7 @@ main() {
     fail "not_rex" "this is not a Rex terminal (neither REX_SESSION nor REX_BLOCK is set) — run it from a Rex pane"
     return 1
   fi
-  here="${BASH_SOURCE[0]%/*}"
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || { fail "no_dir" "cannot resolve this script's own directory — run it by its full path from the installed plugin"; return 1; }
   out="$(bash "${here}/../../hooks/bounded-run.sh" "$BUDGET_SEC" "${REX_TEAM_REX_BIN:-rex}" whoami --json </dev/null 2>/dev/null)" || rc=$?
   if (( rc != 0 )); then
     fail "whoami_failed" "\`rex whoami --json\` did not answer (exit ${rc}) — check the server with \`rex whoami\`, or export REX_SESSION from its session_id"
