@@ -943,9 +943,7 @@ fn test_launch_mode_pairs_with_allow_all_at_schema_13() {
         for (mode, allow_all) in pairs {
             let ok = match (mode, allow_all) {
                 ("allow-all", true) | ("legacy", false) => true,
-                ("ask-first", false) => rexlead::schema::ASK_FIRST_SINCE
-                    .iter()
-                    .any(|(name, since)| *name == agent && *since <= 13),
+                ("ask-first", false) => agent == "claude",
                 _ => false,
             };
             let f = Fixture::new("sp-mode-pair");

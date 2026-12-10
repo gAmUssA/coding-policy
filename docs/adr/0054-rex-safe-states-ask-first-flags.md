@@ -57,4 +57,5 @@ Everything else [ADR 0040](0040-rex-seats-agy.md) decided still holds: agy on th
 - agy, pi and copilot cannot be seated with `--safe`.
 - A reconnected `launch` follows the recorded `launch_mode`: `ask-first` reports claude's flags, `allow-all` reports the allow-all flags, and `legacy` reports the agent argv with no permission flags. `--safe` on a `legacy` claude worker is `tier_mismatch`.
 - A follow-up live check uses a fresh spawn.
-- Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and `skills/rex-teamlead/state-schema.md` Contract lists it; run the probe under a throwaway `REX_TEAM_HOME`, or `down` it before removing the kind from `safe_flags`.
+- Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and `skills/rex-teamlead/state-schema.md` Contract lists it.
+- The probe procedure is `skills/rex-teamlead/references/safe-spawn.md`.
