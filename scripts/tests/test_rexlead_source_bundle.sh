@@ -28,6 +28,11 @@
 #   9. Neither         -> setup_error naming the reinstall command.
 #  10. Unpack usage    -> --unpack to a missing directory is usage_error,
 #                         exit 2, nothing created.
+#  12. Unreadable      -> an unreadable bundle is one JSON setup_error line.
+#  13. Unpack non-empty -> --unpack into a directory holding a symlinked src/
+#                         is usage_error and writes nothing through it.
+#  14. Bad counts      -> an index line with a leading-zero or 20-digit byte
+#                         count is refused like any damaged bundle.
 #  11. By-hand command -> a failed build step in bundle mode names a command
 #                         that unpacks the source first.
 #
@@ -162,7 +167,7 @@ main() {
   local good="$BUNDLE" size header case_name
   size="$(wc -c < "$good" | tr -d ' ')" || die "could not size the bundle"
   header="$(grep -n '^data$' "$good" | head -1 | cut -d: -f1)" || die "could not find the data marker"
-  for case_name in flipped short long escape format; do
+  for case_name in flipped short long escape format octal huge; do
     plugin="$TMP/p-$case_name"; mk_bundle_plugin "$plugin"
     case "$case_name" in
       flipped)
@@ -173,11 +178,15 @@ main() {
         { cat "$good" && printf 'X'; } > "$plugin/rexlead-source.txt" || die "could not write the long bundle" ;;
       escape)
         { head -n 1 "$good" && printf 'file %064d 1 ../escaped\n' 0 && tail -n "+2" "$good"; } > "$plugin/rexlead-source.txt" || die "could not write the escape bundle" ;;
+      octal)
+        { head -n 1 "$good" && printf 'file %064d 08 src/octal.rs\n' 0 && tail -n "+2" "$good"; } > "$plugin/rexlead-source.txt" || die "could not write the octal bundle" ;;
+      huge)
+        { head -n 1 "$good" && printf 'file %064d 99999999999999999999 src/huge.rs\n' 0 && tail -n "+2" "$good"; } > "$plugin/rexlead-source.txt" || die "could not write the huge bundle" ;;
       format)
         { printf 'rexlead-source 999\n' && tail -n "+2" "$good"; } > "$plugin/rexlead-source.txt" || die "could not write the format bundle" ;;
     esac
     run "$plugin" "$TMP/h-$case_name" "$fake:$base_path"
-    if [[ $RC -eq 1 && -z "$OUT" ]] && error_names setup_error "is damaged" && error_names setup_error "tessl install gamussa/coding-policy" \
+    if [[ $RC -eq 1 && -z "$OUT" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] && error_names setup_error "is damaged" && error_names setup_error "tessl install gamussa/coding-policy" \
       && ! published "$TMP/h-$case_name" && [[ ! -e "$TMP/escaped" ]]; then
       pass; else fail "$case_name bundle: expected a damaged-bundle setup_error and nothing published, got rc=$RC out=$OUT err=$ERR"; fi
   done
@@ -199,6 +208,25 @@ main() {
   run "$plugin" "$TMP/h9" "$fake:$base_path"
   if [[ $RC -eq 1 && -z "$OUT" ]] && error_names setup_error "rexlead-source.txt" && error_names setup_error "tessl install gamussa/coding-policy"; then
     pass; else fail "neither: expected setup_error naming the bundle and the reinstall, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 12. An unreadable bundle is one JSON error (skipped for root, which reads anything).
+  if [[ "$(id -u)" != 0 ]]; then
+    plugin="$TMP/p-unreadable"; mk_bundle_plugin "$plugin"
+    chmod 000 "$plugin/rexlead-source.txt" || die "could not make the bundle unreadable"
+    run "$plugin" "$TMP/h12" "$fake:$base_path"
+    chmod 644 "$plugin/rexlead-source.txt" || die "could not restore the bundle"
+    if [[ $RC -eq 1 && -z "$OUT" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] && error_names setup_error "cannot read the Rust source bundle"; then
+      pass; else fail "unreadable bundle: expected one JSON setup_error line, got rc=$RC out=$OUT err=$ERR"; fi
+  else
+    echo "note: skipped the unreadable-bundle case; it cannot fail for root" >&2
+  fi
+
+  # 13. --unpack refuses a directory that already holds something, and writes nothing through it.
+  mkdir -p "$TMP/full" "$TMP/outside" || die "could not create the non-empty fixture"
+  ln -s "$TMP/outside" "$TMP/full/src" || die "could not link the fixture"
+  run "$TMP/p1" "$TMP/h13" "$base_path" --unpack "$TMP/full"
+  if [[ $RC -eq 2 && -z "$OUT" && -z "$(ls -A "$TMP/outside")" && ! -e "$TMP/full/Cargo.toml" ]] && error_names usage_error "empty directory"; then
+    pass; else fail "unpack non-empty: expected usage_error and nothing written, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 10. --unpack to a missing directory.
   plugin="$TMP/p1"

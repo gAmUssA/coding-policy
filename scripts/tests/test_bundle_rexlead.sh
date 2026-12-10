@@ -26,6 +26,8 @@
 #   9. Refused path    -> a source file whose name the bundle reader would
 #                         refuse is one setup_error naming it, exit 1, no
 #                         bundle; the same crate without it bundles.
+#  10. Directory target -> --output naming a directory is one setup_error,
+#                         exit 1, and nothing is written into it.
 #
 # Run: bash scripts/tests/test_bundle_rexlead.sh
 set -uo pipefail
@@ -162,6 +164,12 @@ main() {
   run "$repo" --output "$TMP/b9.txt"
   if [[ $refused -eq 0 && $RC -eq 0 && -s "$TMP/b9.txt" ]]; then
     pass; else fail "refused path: expected setup_error naming the odd file and then a bundle without it, got refused=$refused rc=$RC out=$OUT err=$ERR"; fi
+
+  # 10. A directory is not a bundle path.
+  mkdir -p "$TMP/outdir" || die "could not create the output directory"
+  run "$repo" --output "$TMP/outdir"
+  if [[ $RC -eq 1 && -z "$OUT" && -z "$(ls -A "$TMP/outdir")" ]] && one_error setup_error "is a directory"; then
+    pass; else fail "directory target: expected one setup_error and an empty directory, got rc=$RC out=$OUT err=$ERR"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))

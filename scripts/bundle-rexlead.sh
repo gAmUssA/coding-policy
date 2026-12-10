@@ -107,6 +107,11 @@ main() {
     fi
   done <<< "$files"
 
+  if [[ -d "$bundle" ]]; then
+    fail setup_error "bundle-rexlead: ${bundle} is a directory — pass --output a file path, such as ${bundle%/}/rexlead-source.txt"
+    return 1
+  fi
+
   trap cleanup EXIT
   if ! TMP_BUNDLE="$(mktemp "${bundle}.XXXXXX" 2>/dev/null)"; then
     fail setup_error "bundle-rexlead: cannot create a temporary file beside ${bundle} — check that its directory exists and is writable"

@@ -13,7 +13,7 @@
 # scripts/bundle-rexlead.sh; it is never committed.
 #
 # Contract:
-#   argv  : none; --unpack <dir>: write the crate's build inputs into the
+#   argv  : none; --unpack <dir>: write the crate's build inputs into the empty
 #           existing directory <dir>, verified, and answer
 #           {"unpacked":"<dir>","files":<n>} without building;
 #           --locate: answer only binaries already built and
@@ -75,7 +75,7 @@ readonly CARGO_TARGET_TRIPLE=aarch64-apple-darwin
 #: First line of a source bundle this script reads (ADR 0058).
 readonly BUNDLE_FORMAT="rexlead-source 1"
 #: One index line: `file <sha256> <bytes> <path>`, the path a build input.
-readonly BUNDLE_INDEX_LINE='^file [0-9a-f]{64} [0-9]+ (Cargo\.toml|Cargo\.lock|src/[A-Za-z0-9_./-]+)$'
+readonly BUNDLE_INDEX_LINE='^file [0-9a-f]{64} (0|[1-9][0-9]{0,11}) (Cargo\.toml|Cargo\.lock|src/[A-Za-z0-9_./-]+)$'
 #: Environment variables passed to cargo besides HOME, PATH and the cache's own.
 readonly CARGO_PASSTHROUGH="TMPDIR USER LOGNAME LANG RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_NET_OFFLINE http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY SSL_CERT_FILE SSL_CERT_DIR"
 
@@ -178,7 +178,8 @@ source_key() { # <source> <files>
 # every index line and the `data` marker. Fails on anything else.
 bundle_index() { # <bundle>
   local LC_ALL=C line seen_format=false
-  while IFS= read -r line; do
+  # The braces carry the redirect: a failed `<` reports from the shell itself.
+  { while IFS= read -r line; do
     if [[ "$seen_format" == false ]]; then
       [[ "$line" == "$BUNDLE_FORMAT" ]] || return 1
       seen_format=true
@@ -187,14 +188,14 @@ bundle_index() { # <bundle>
     if [[ "$line" == data ]]; then return 0; fi
     [[ "$line" =~ $BUNDLE_INDEX_LINE && "$line" != *..* ]] || return 1
     printf '%s\n' "$line"
-  done < "$1"
+  done < "$1"; } 2>/dev/null
   return 1
 }
 
 # The cache key of <bundle>: its digest and the recipe.
 bundle_key() { # <bundle>
   local digest
-  if ! digest="$(shasum -a 256 < "$1" 2>/dev/null)"; then
+  if ! { digest="$(shasum -a 256 < "$1")"; } 2>/dev/null; then
     return 1
   fi
   printf 'recipe %s\nbundle %s\n' "$BUILD_RECIPE" "${digest%% *}" | shasum -a 256 | cut -d' ' -f1
@@ -222,12 +223,12 @@ unpack_bundle() { # <bundle> <dest>
       return 1
     fi
     if (( bytes == 0 )) && ! : > "$dest/$path" 2>/dev/null; then return 1; fi
-    if ! got="$(shasum -a 256 < "$dest/$path" 2>/dev/null)" || [[ "${got%% *}" != "$sha" ]]; then
+    if ! { got="$(shasum -a 256 < "$dest/$path")"; } 2>/dev/null || [[ "${got%% *}" != "$sha" ]]; then
       return 1
     fi
     offset=$(( offset + bytes ))
   done <<< "$index"
-  if ! size="$(wc -c < "$bundle" 2>/dev/null)" || (( size != offset )); then
+  if ! { size="$(wc -c < "$bundle")"; } 2>/dev/null || (( size != offset )); then
     return 1
   fi
   [[ "$has_toml" == true && "$has_lock" == true && "$has_src" == true ]]
@@ -309,6 +310,11 @@ main() {
   if [[ -n "$unpack_to" ]]; then
     if [[ ! -d "$unpack_to" || -L "$unpack_to" ]]; then
       fail usage_error "build-rexlead: --unpack needs an existing directory, and ${unpack_to} is not one — create it first (\`mkdir -p ${unpack_to}\`), then rerun"
+      return 2
+    fi
+    local entries
+    if ! entries="$(ls -A "$unpack_to" 2>/dev/null)" || [[ -n "$entries" ]]; then
+      fail usage_error "build-rexlead: --unpack needs an empty directory it can list, and ${unpack_to} is not one — pass a new one (\`mktemp -d\`), then rerun"
       return 2
     fi
     local count
