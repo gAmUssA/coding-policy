@@ -5,7 +5,7 @@ status: in-progress
 type: bug
 priority: normal
 created_at: 2026-12-10T11:57:37Z
-updated_at: 2026-12-10T21:54:23Z
+updated_at: 2026-12-10T21:54:51Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here; the open items stay in the issue.
@@ -18,6 +18,6 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here
 - [ ] #215 3: a paste or Enter failing with `RexError::Other` opens `delivery_unconfirmed`
 - [x] #215 4: a deadline kills the child's whole process group
 - [ ] #215 5: status reads inside a wait are bounded by the wait's budget
-- [ ] #215 6: `save` fsyncs the records directory after the rename
+- [x] #215 6: `save` fsyncs the records directory after the rename
 - [ ] #215 7: task names starting with `lead-` are a usage error
 - [ ] #215 8: the standup markdown escapes worker text

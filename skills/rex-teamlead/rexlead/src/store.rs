@@ -1,8 +1,8 @@
 //! The task records: `team.py` `Store`, file for file.
 //!
 //! One record per task at `<home>/<task>.json`, written whole: a uniquely
-//! named temporary file in the same directory, flushed to disk, then renamed
-//! over the record. Writers serialise on `flock(2)` of `<home>/<task>.lock`,
+//! named temporary file in the same directory, flushed to disk, renamed
+//! over the record, and the directory flushed. Writers serialise on `flock(2)` of `<home>/<task>.lock`,
 //! the same file and lock Python takes, so Python and Rust exclude each
 //! other. A lock is reentrant within a thread. A current-version read takes
 //! no lock; an older record is migrated by its owner under the lock, on a
@@ -280,7 +280,7 @@ impl Store {
     }
 
     /// Write `record` whole under its task's lock: a temporary file of its
-    /// own, synced, then renamed over the record.
+    /// own, synced, then renamed over the record, then the directory synced.
     pub fn save(&self, record: &Object, lock: &Lock<'_>) -> Result<(), Failure> {
         let task = record
             .get("task")
@@ -291,6 +291,8 @@ impl Store {
             return Err(Failure::internal("AssertionError"));
         }
         fs::create_dir_all(&self.home)?;
+        // Opened before anything is written: a directory that cannot be synced fails the save with the record untouched.
+        let directory = File::open(&self.home)?;
         let path = self.path(task);
         let text = json::dumps_indent(&Value::Object(record.clone())) + "\n";
         // A temporary file of its own: two saves at once never replace each other's half-written file.
@@ -318,6 +320,8 @@ impl Store {
                 _ => return Err(err.into()),
             }
         }
+        // The rename is durable only once the directory entry is: without this a power loss can roll the record back.
+        directory.sync_all()?;
         Ok(())
     }
 
@@ -425,6 +429,42 @@ mod tests {
                 "{given}"
             );
         }
+    }
+
+    /// A save syncs the records directory after its rename: a directory that
+    /// cannot be opened to sync fails the save before the record is replaced.
+    #[test]
+    fn a_save_that_cannot_sync_the_records_directory_fails_and_keeps_the_record() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("rexlead-store-sync-{}", std::process::id()));
+        fs::create_dir_all(&home).expect("home");
+        let store = Store::new(&home);
+        let lock = store.lock("t1", true).expect("lock");
+        store
+            .save(&Object::from_pairs([("task", Value::str("t1"))]), &lock)
+            .expect("first save");
+        let first = fs::read_to_string(store.path("t1")).expect("record");
+        // Write and search only: files can still be created and renamed, the directory cannot be opened.
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o300)).expect("chmod");
+        let second = store.save(
+            &Object::from_pairs([("task", Value::str("t1")), ("n", Value::int(2))]),
+            &lock,
+        );
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).expect("chmod back");
+        let kept = fs::read_to_string(store.path("t1")).expect("record");
+        let leftovers: Vec<_> = fs::read_dir(&home)
+            .expect("list")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().ends_with(".tmp"))
+            .collect();
+        drop(lock);
+        fs::remove_dir_all(&home).expect("clean");
+        assert_eq!(
+            second.map_err(|f| f.code().to_string()),
+            Err("io_failed".to_string())
+        );
+        assert_eq!((kept, leftovers.len()), (first, 0));
     }
 
     #[test]

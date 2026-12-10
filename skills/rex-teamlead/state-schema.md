@@ -7,7 +7,7 @@ only writer. It is the only reader that migrates; `rexlead-stop`
 (`skills/rex-teamlead/rexlead/src/board.rs`) are non-owner readers, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`),
-flushed to disk, then renamed into place. Every command that writes the record does so under the advisory
+flushed to disk, then renamed into place, and the directory flushed after the rename. Every command that writes the record does so under the advisory
 lock `$REX_TEAM_HOME/<task>.lock` (`flock(2)`, reentrant within a thread), so
 writers in separate processes lose no entry: `up`, `assign`, `diagnose`, `down`,
 `resolve`, `stow` and `retro` hold it for the whole command; `check`, `spawn` and
