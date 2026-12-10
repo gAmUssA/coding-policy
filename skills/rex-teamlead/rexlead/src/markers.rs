@@ -48,7 +48,11 @@ pub fn mark_lead(ctx: &Ctx) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, format!("schema_version: {LEAD_MARKER_VERSION}\n"))
+        crate::commands::gate::paths::replace_file(
+            &path,
+            format!("schema_version: {LEAD_MARKER_VERSION}\n").as_bytes(),
+        )
+        .map_err(|failure| io::Error::other(failure.message()))
     })();
     if let Err(err) = written {
         ctx.warn(format!(

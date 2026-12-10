@@ -380,6 +380,8 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             model.as_ref(),
             effort.as_ref(),
             safe,
+            read_only,
+            reference.as_ref(),
         );
     }
     let writers: Vec<&str> = records::workers(&record)
@@ -645,6 +647,8 @@ fn reconnect(
     model: Option<&Text>,
     effort: Option<&Text>,
     safe: bool,
+    read_only: bool,
+    reference: Option<&Text>,
 ) -> Result<Value, Failure> {
     let workers = records::workers(record);
     if adviser_role(role)
@@ -691,6 +695,36 @@ fn reconnect(
                     ),
                 ));
             }
+        }
+        if read_only == records::is_writer(held) {
+            let (held_is, asked_is) = if read_only {
+                ("a writer", "read-only")
+            } else {
+                ("read-only", "a writer")
+            };
+            return Err(Failure::team(
+                "tier_mismatch",
+                format!(
+                    "{role} is {held_is}, not {asked_is} — `team down --task {task} --role {role}`, then spawn again"
+                ),
+            ));
+        }
+        if let Some(asked) = reference.map(|r| r.to_lossy())
+            && asked.len() >= 7
+            && asked.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Some(had) = held.get("commit").and_then(Value::as_text)
+            && !had
+                .to_lossy()
+                .to_ascii_lowercase()
+                .starts_with(&asked.to_ascii_lowercase())
+        {
+            return Err(Failure::team(
+                "tier_mismatch",
+                format!(
+                    "{role} is checked out at {}, not {asked} — `team down --task {task} --role {role}`, then spawn again at the new commit",
+                    had.to_lossy()
+                ),
+            ));
         }
         let Some(mode) = launch_mode_of(held) else {
             return Err(Failure::team(

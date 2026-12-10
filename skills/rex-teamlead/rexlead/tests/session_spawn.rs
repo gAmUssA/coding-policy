@@ -2438,3 +2438,54 @@ fn pi_starts_on_each_local_provider() {
         assert_eq!(fake.launched().len(), 1, "{model}");
     }
 }
+
+#[test]
+fn test_a_repeated_spawn_cannot_move_a_worker_to_another_commit_or_kind() {
+    let f = Fixture::new("sp-reconnect-ref");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    let tip = head(&f.repo);
+    let ran = spawn(
+        &f,
+        &fake,
+        "review",
+        "codex",
+        &["--ref", &tip, "--read-only"],
+    );
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    // The same commit reconnects.
+    let ran = spawn(
+        &f,
+        &fake,
+        "review",
+        "codex",
+        &["--ref", &tip, "--read-only"],
+    );
+    assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
+    // Another commit would leave the reviewer on the old tree under the new SHA.
+    let other = "0123456789abcdef0123456789abcdef01234567";
+    let ran = spawn(
+        &f,
+        &fake,
+        "review",
+        "codex",
+        &["--ref", other, "--read-only"],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+    assert!(
+        ran.message().contains("checked out at"),
+        "{}",
+        ran.message()
+    );
+    // A read-only request does not adopt a writer, and a writer request does not adopt a reviewer.
+    let ran = spawn(
+        &f,
+        &fake,
+        "dev",
+        "claude",
+        &["--model", "haiku", "--read-only"],
+    );
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+    let ran = spawn(&f, &fake, "review", "codex", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+}
