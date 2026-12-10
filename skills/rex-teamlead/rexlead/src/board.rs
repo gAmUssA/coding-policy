@@ -850,6 +850,7 @@ fn derive(record: &Object) -> Derived {
 fn task_row(task: &str, record: Option<&Value>, problem: Option<&Unknown>) -> Object {
     let mut row = Object::from_pairs([
         ("task", Value::str(task)),
+        ("title", Value::Null),
         ("record_schema_version", Value::Null),
         ("session", Value::Null),
         ("stage", Value::str("unknown")),
@@ -903,6 +904,11 @@ fn task_row(task: &str, record: Option<&Value>, problem: Option<&Unknown>) -> Ob
         "open_attention",
         Value::from(crate::records::open_attention(record)),
     );
+    let title = match record.get("title") {
+        Some(Value::Str(text)) => Value::Str(text.clone()),
+        _ => Value::Null,
+    };
+    row.insert("title", title);
     row
 }
 

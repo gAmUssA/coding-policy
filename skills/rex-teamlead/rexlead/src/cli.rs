@@ -113,7 +113,14 @@ pub const TOP: &[Opt] = &[text("--rex", None)];
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "up",
-        options: &[req("--task"), req("--repo")],
+        options: &[
+            req("--task"),
+            req("--repo"),
+            text(
+                "--title",
+                Some("round title for the worker tabs, 1 to 80 characters"),
+            ),
+        ],
     },
     Command {
         name: "spawn",

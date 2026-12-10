@@ -746,6 +746,46 @@ fn test_the_session_s_own_shell_tab_names_the_repository() {
 }
 
 #[test]
+fn test_a_title_prefixes_the_spawn_and_assign_labels() {
+    let f = Fixture::new("tab-title");
+    let fake = FakeRex::new();
+    let repo = f.repo_str();
+    let opened = f.cli(
+        &fake,
+        &[
+            "up",
+            "--task",
+            "t1",
+            "--repo",
+            &repo,
+            "--title",
+            "Ship the gate",
+        ],
+    );
+    assert_eq!(opened.code, 0, "{:?}", opened.err);
+    let spawned = f.spawned(&fake, "dev", &[]);
+    assert_eq!(spawned.code, 0, "{:?}", spawned.err);
+    let block = s(&spawned.out, &["block"]).to_string();
+    assert_eq!(
+        (s(&spawned.out, &["tab_label"]), tab(&fake, &block).as_str()),
+        (
+            "Ship the gate · dev · claude",
+            "Ship the gate · dev · claude"
+        )
+    );
+    assert_eq!(s(&f.state(), &["title"]), "Ship the gate");
+    let sent = assign(&f, &fake, &[]);
+    assert_eq!(sent.code, 0, "{:?}", sent.err);
+    assert_eq!(
+        (s(&sent.out, &["tab_label"]), tab(&fake, &block).as_str()),
+        (
+            "Ship the gate · dev · claude · #1",
+            "Ship the gate · dev · claude · #1"
+        )
+    );
+}
+
+#[test]
 fn test_the_tab_names_role_and_agent_then_the_dispatch_and_its_outcome() {
     let f = Fixture::new("tab-outcome");
     let fake = FakeRex::new();

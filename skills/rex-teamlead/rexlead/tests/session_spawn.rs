@@ -67,6 +67,9 @@ fn spawn(
 fn set_version(f: &Fixture, version: i64) {
     f.edit_state(|r| {
         set(r, &["schema_version"], Value::int(version));
+        if version < 14 {
+            support::del(r, &["title"]);
+        }
         if version < 13 {
             let roles: Vec<String> = at(r, &["workers"])
                 .as_object()
@@ -180,9 +183,10 @@ fn test_a_version_6_record_is_migrated_with_no_lead_bound_through_status() {
         set(r, &["schema_version"], Value::int(6));
         support::del(r, &["retros"]);
         support::del(r, &["lead_session"]);
+        support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
     assert_eq!(at(&f.state(), &["lead_session"]), &Value::Null);
 }
 
@@ -196,9 +200,80 @@ fn test_up_opens_one_session_and_records_the_base() {
     );
     assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
     let record = f.state();
-    assert_eq!(at(&record, &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&record, &["schema_version"]), &Value::int(14));
     assert_eq!(s(&record, &["base"]), s(&ran.out, &["base"]));
     assert_eq!(s(&record, &["base"]), head(&f.repo));
+}
+
+fn up_title(f: &Fixture, fake: &Rc<FakeRex>, title: &str) -> fake_rex::Ran {
+    let repo = f.repo_str();
+    f.cli(
+        fake,
+        &["up", "--task", "t1", "--repo", &repo, "--title", title],
+    )
+}
+
+/// `up --title` stores the trimmed title, a later `--title` replaces it, and one without leaves it.
+#[test]
+fn test_up_stores_a_trimmed_title_and_a_later_up_keeps_or_replaces_it() {
+    let f = Fixture::new("up-title");
+    let fake = FakeRex::new();
+    let ran = up_title(&f, &fake, "  Ship the gate  ");
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(s(&ran.out, &["title"]), "Ship the gate");
+    assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
+    assert_eq!(s(&f.state(), &["title"]), "Ship the gate");
+    let again = up_title(&f, &fake, "Retitle");
+    assert_eq!(
+        (again.code, again.out(&["reused"])),
+        (0, &Value::from(true))
+    );
+    assert_eq!(s(&again.out, &["title"]), "Retitle");
+    assert_eq!(s(&f.state(), &["title"]), "Retitle");
+    let kept = up(&f, &fake);
+    assert_eq!(kept.code, 0, "{:?}", kept.err);
+    assert_eq!(s(&kept.out, &["title"]), "Retitle");
+    assert_eq!(s(&f.state(), &["title"]), "Retitle");
+}
+
+/// `up` with no `--title` records null and still names the field.
+#[test]
+fn test_up_without_a_title_records_null() {
+    let f = Fixture::new("up-no-title");
+    let ran = up(&f, &FakeRex::new());
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert!(ran.out.as_object().is_some_and(|o| o.contains_key("title")));
+    assert_eq!(at(&ran.out, &["title"]), &Value::Null);
+    let record = f.state();
+    assert!(record.as_object().is_some_and(|o| o.contains_key("title")));
+    assert_eq!(at(&record, &["title"]), &Value::Null);
+}
+
+/// An empty, over-long or multi-line title is a usage error that names the limit.
+#[test]
+fn test_an_invalid_title_is_a_usage_error_naming_the_limit() {
+    let f = Fixture::new("up-bad-title");
+    let fake = FakeRex::new();
+    let repo = f.repo_str();
+    let long = "x".repeat(81);
+    let cases = ["", "   ", long.as_str(), "bad\ntitle", "bad\u{0001}title"];
+    for title in cases {
+        let ran = f.cli(
+            &fake,
+            &["up", "--task", "t1", "--repo", &repo, "--title", title],
+        );
+        assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{title:?}");
+        assert!(
+            ran.message().contains("1 to 80"),
+            "{title:?} {}",
+            ran.message()
+        );
+    }
+    let boundary = up_title(&f, &fake, &"y".repeat(80));
+    assert_eq!(boundary.code, 0, "{:?}", boundary.err);
+    assert_eq!(s(&f.state(), &["title"]).chars().count(), 80);
+    let one = up_title(&f, &fake, "Z");
+    assert_eq!((one.code, s(&f.state(), &["title"])), (0, "Z"));
 }
 
 #[test]
@@ -549,6 +624,7 @@ fn legacy_claude(f: &Fixture, fake: &Rc<FakeRex>) {
         set(r, &["schema_version"], Value::int(12));
         set(r, &["workers", "w", "allow_all"], Value::from(false));
         support::del(r, &["workers", "w", "launch_mode"]);
+        support::del(r, &["title"]);
     });
 }
 
@@ -560,7 +636,7 @@ fn test_a_version_12_prompted_worker_reconnects_with_no_permission_flags() {
     let ran = spawn(&f, &fake, "w", "claude", &[]);
     assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
     assert_eq!(strs(ran.out(&["launch"])), ["claude"]);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
     assert_eq!(s(&f.state(), &["workers", "w", "launch_mode"]), "legacy");
     assert_eq!(
         at(&f.state(), &["workers", "w", "allow_all"]),
@@ -806,9 +882,10 @@ fn test_a_version_8_record_migrates_its_workers_to_prompted() {
         set(r, &["schema_version"], Value::int(8));
         support::del(r, &["workers", "dev", "allow_all"]);
         support::del(r, &["workers", "dev", "launch_mode"]);
+        support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
     assert_eq!(
         at(&f.state(), &["workers", "dev", "allow_all"]),
         &Value::from(false)
@@ -834,6 +911,7 @@ fn test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9() {
             set(r, &["schema_version"], Value::int(version));
             set(r, &["workers", "dev", "allow_all"], value.clone());
             support::del(r, &["workers", "dev", "launch_mode"]);
+            support::del(r, &["title"]);
         });
         let ran = f.cli(&fake, &["status", "--task", "t1"]);
         if ok {
