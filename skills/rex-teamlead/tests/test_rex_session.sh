@@ -72,6 +72,13 @@ main() {
   if [[ $RC -eq 1 && "$(jq -r '.error.code' <<<"$ERR")" == worker && ! -s "$TMP/rex.log" ]]; then
     pass; else fail "3 worker: expected exit 1 without asking rex (rc=$RC err=$ERR)"; fi
 
+  run_session REX_BLOCK=block:b1 REX_SESSION=session:01env REX_TEAM_ROLE=dev REX_TEAM_TASK=t1
+  if [[ $RC -eq 1 && "$(jq -r '.error.code' <<<"$ERR")" == worker && -z "$OUT" ]]; then
+    pass; else fail "3 worker with an inherited REX_SESSION: expected exit 1 and no session (rc=$RC out=$OUT err=$ERR)"; fi
+  run_session REX_SESSION=session:01env REX_TEAM_TASK=t1
+  if [[ $RC -eq 1 && "$(jq -r '.error.code' <<<"$ERR")" == worker && -z "$OUT" ]]; then
+    pass; else fail "3 worker marked by REX_TEAM_TASK alone: expected exit 1 and no session (rc=$RC out=$OUT err=$ERR)"; fi
+
   run_session
   if [[ $RC -eq 1 && "$(jq -r '.error.code' <<<"$ERR")" == not_rex && "$ERR" == *"Rex pane"* ]]; then
     pass; else fail "4 not rex: expected exit 1 naming the fix (rc=$RC err=$ERR)"; fi

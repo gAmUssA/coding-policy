@@ -7,8 +7,8 @@
 #
 # Contract:
 #   argv  : none.
-#   env   : REX_SESSION, REX_BLOCK (a Rex terminal sets it), REX_TEAM_ROLE (a worker is never
-#           resolved), REX_TEAM_REX_BIN (the `rex` executable, default `rex`), and
+#   env   : REX_SESSION, REX_BLOCK (a Rex terminal sets it), REX_TEAM_ROLE and REX_TEAM_TASK (a worker is
+#           never resolved), REX_TEAM_REX_BIN (the `rex` executable, default `rex`), and
 #           REX_SESSION_BUDGET_SEC (the `rex whoami` deadline, default 5).
 #   stdout: one JSON object, `{"session":"session:<id>","source":"env"}` or `"source":"whoami"`.
 #   stderr: `{"error":{"code","message"}}` on failure.
@@ -24,6 +24,10 @@ fail() { # <code> <message>
 
 main() {
   local session="${REX_SESSION:-}" here out rc=0
+  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK:-}" ]]; then
+    fail "worker" "a Rex team worker never resolves a lead session — call this from the lead terminal, or unset REX_TEAM_ROLE and REX_TEAM_TASK if they are set by mistake"
+    return 1
+  fi
   if [[ -n "$session" ]]; then
     if [[ ! "$session" =~ ^(session:)?[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
       fail "bad_session" "REX_SESSION is not a Rex session id — unset it or export the id from \`rex whoami --json\`"
@@ -31,10 +35,6 @@ main() {
     fi
     printf '{"session":"%s","source":"env"}\n' "$session"
     return 0
-  fi
-  if [[ -n "${REX_TEAM_ROLE:-}" ]]; then
-    fail "worker" "a Rex team worker never resolves a lead session — call this from the lead terminal, or unset REX_TEAM_ROLE if it is set by mistake"
-    return 1
   fi
   if [[ -z "${REX_BLOCK:-}" ]]; then
     fail "not_rex" "this is not a Rex terminal (neither REX_SESSION nor REX_BLOCK is set) — run it from a Rex pane"
