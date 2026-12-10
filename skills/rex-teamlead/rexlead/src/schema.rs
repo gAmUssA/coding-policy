@@ -535,18 +535,30 @@ fn worker_problem(role: &str, worker: &Value, version: i64) -> Option<String> {
             "worker {role} field launch_mode is missing or not allow-all, ask-first or legacy"
         ));
     }
-    // `ask-first` is the flags spawn passes, never a true allow_all bit or a kind with no such flags.
-    if version >= 13 && w.get("launch_mode").and_then(Value::as_str) == Some(LAUNCH_ASK_FIRST) {
-        if w.get("allow_all") == Some(&Value::Bool(true)) {
+    // Pair: `allow-all` iff `allow_all`. Ask-first kinds are `safe_flags`, not a second list.
+    if version >= 13 {
+        let mode = w.get("launch_mode").and_then(Value::as_str);
+        let allow_all = w.get("allow_all") == Some(&Value::Bool(true));
+        if mode == Some(LAUNCH_ALLOW_ALL) && !allow_all {
             return Some(format!(
-                "worker {role} field launch_mode ask-first disagrees with allow_all true"
+                "worker {role} field launch_mode allow-all disagrees with allow_all false"
             ));
         }
-        if let Some(agent) = agent_str
-            && matches!(agent, "agy" | "pi" | "copilot")
+        if let Some(shown) = mode
+            && (shown == LAUNCH_ASK_FIRST || shown == LAUNCH_LEGACY)
+            && allow_all
         {
             return Some(format!(
-                "worker {role} agent {agent} has no ask-first launch_mode"
+                "worker {role} field launch_mode {shown} disagrees with allow_all true"
+            ));
+        }
+        if mode == Some(LAUNCH_ASK_FIRST)
+            && !agent_str
+                .is_some_and(|agent| crate::commands::session::spawn::safe_flags(agent).is_some())
+        {
+            return Some(format!(
+                "worker {role} agent {} has no ask-first launch_mode",
+                agent_str.unwrap_or("unknown")
             ));
         }
     }

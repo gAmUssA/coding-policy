@@ -134,7 +134,9 @@ pub const COMMANDS: &[Command] = &[
             int("--timeout", READY_TIMEOUT_SEC, None),
             flag(
                 "--safe",
-                Some("pass that kind's ask-first flags (default: allow-all)"),
+                Some(
+                    "pass claude's ask-first flags; other kinds are a usage error (default: allow-all)",
+                ),
             ),
         ],
     },
