@@ -72,7 +72,7 @@ fn lead_task_refusal(ctx: &Ctx, task: &str) -> Option<String> {
         Ok(info) if !info.is_file() => "not a regular file".to_string(),
         Ok(_) => match ctx.store.read(task) {
             Ok(_) => return None,
-            Err(failure) => format!("not a record that loads ({})", failure.message()),
+            Err(failure) => format!("not a record that loads ({})", failure.code()),
         },
     };
     Some(format!(

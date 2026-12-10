@@ -44,8 +44,9 @@ impl Interrupts {
                 unsafe {
                     let mut old: libc::sigaction = std::mem::zeroed();
                     // Read before replacing: a handler set even briefly would catch a signal the operator ignores.
-                    if libc::sigaction(signal, std::ptr::null(), &raw mut old) != 0
-                        || old.sa_sigaction == libc::SIG_IGN
+                    // Only a read that shows SIG_IGN skips; an unreadable disposition is installed over as before.
+                    if libc::sigaction(signal, std::ptr::null(), &raw mut old) == 0
+                        && old.sa_sigaction == libc::SIG_IGN
                     {
                         continue;
                     }
