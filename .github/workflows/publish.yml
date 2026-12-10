@@ -41,6 +41,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: >-
+          Run the whole path on the dispatched branch without pushing a release commit or
+          publishing. Only a dry run ever leaves main.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,9 +67,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # refs/heads/main on a push; a dispatch from a branch pins that branch's tip, which lets a
-          # change to this workflow run end to end before it merges.
-          ref: ${{ github.ref }}
+          # main, always; a dry-run dispatch pins its own branch so a change to this workflow can run
+          # end to end before it merges, with no push and no publication.
+          ref: ${{ inputs.dry_run && github.ref || 'main' }}
       - name: Pin the source the checks run on
         id: pin
         run: |
@@ -88,7 +95,8 @@ jobs:
       - name: No release commit since the checked source
         env:
           GATED_SHA: ${{ needs.rust.outputs.sha }}
-        run: bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$GITHUB_REF_NAME"
+          BRANCH: ${{ inputs.dry_run && github.ref_name || 'main' }}
+        run: bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$BRANCH"
 
       - uses: tesslio/setup-tessl@v2
         with:
@@ -126,10 +134,10 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Commit and push the release
-        if: steps.assemble.outputs.assembled == 'true'
+        if: steps.assemble.outputs.assembled == 'true' && !inputs.dry_run
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
-        run: bash scripts/push-release.sh "$VERSION" origin "$GITHUB_REF_NAME"
+        run: bash scripts/push-release.sh "$VERSION"
 
       - name: Report no publication
         if: steps.assemble.outputs.publish != 'true'
@@ -139,5 +147,5 @@ jobs:
         run: echo "::notice::No pending changelog fragments and manifest ${VERSION} is not ahead of the registry (${REGISTRY}) — nothing to publish"
 
       - name: Publish
-        if: steps.assemble.outputs.publish == 'true'
+        if: steps.assemble.outputs.publish == 'true' && !inputs.dry_run
         run: tessl plugin publish

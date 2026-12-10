@@ -23,7 +23,7 @@ main() {
   local gated="$1" remote="${2:-origin}" branch="${3:-main}" tip
   [[ "$gated" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "error: '${gated}' is not a full commit SHA — pass the SHA the rust job recorded" >&2; return 2; }
-  command -v git >/dev/null 2>&1 || { echo "error: git is not installed or not on PATH" >&2; return 2; }
+  command -v git >/dev/null 2>&1 || { echo "error: git is not installed or not on PATH — install git or add it to PATH, then re-run" >&2; return 2; }
   command -v jq >/dev/null 2>&1 \
     || { echo "error: jq is not installed; install with 'brew install jq' (macOS) or 'apt install jq' (Debian/Ubuntu) and re-run" >&2; return 2; }
   git fetch -q "$remote" "$branch" \
