@@ -5,7 +5,7 @@ status: completed
 type: bug
 priority: normal
 created_at: 2026-12-10T11:57:37Z
-updated_at: 2026-12-10T22:09:21Z
+updated_at: 2026-12-10T22:18:38Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here; the open items stay in the issue.
@@ -28,7 +28,7 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here
 - spawn `unseat`: every undo step runs and names its failure beside `model_mismatch`.
 - assign, standup and the Enter retries: a paste or Enter failing with its effect unknown opens `delivery_unconfirmed`.
 - process: a deadline kills the child's whole process group.
-- rex `watch`: each status read is bounded by what is left of the wait, at least one second; a read cut short by the deadline is the wait's timeout.
+- rex `watch`: each status read is bounded by what is left of the wait, at least one second; a silent Rex is rex_failed naming that bound.
 - store: `save` syncs the records directory after the rename.
 - cli: a task id starting with `lead-` is a usage error that says why.
 - standup: the markdown escapes worker text with the board's `visible()`.
