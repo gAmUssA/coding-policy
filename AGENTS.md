@@ -26,3 +26,12 @@ authoritative policy for the review.
   contradicts them.
 - General code quality (correctness, bugs, security, tests) is the Claude quality reviewer's
   lane (`.github/workflows/review-claude.yml`). Focus these guidelines on policy compliance.
+
+## Proportion
+
+The reviewer's severity decides whether a pull request waits, so keep it small (`rules/review-severity.md`).
+
+- Mark a finding blocking only when fixing it changes what an agent or the pipeline does, or closes a gap in a contract the change itself creates. Everything else is advisory.
+- These are advisory unless they change behavior: comment length and wording, parenthetical and connective style in prose, atomic-bullet splits, test-harness shell style, and naming.
+- Name the smallest change that clears a finding. Never ask for a new subsystem, an ADR, a schema bump or a live-system check to answer a finding about a small fix.
+- Review the diff against the rules once, fully. On a re-review, report only what the new commits introduced or left unfixed; do not raise a new class of objection against unchanged lines.
