@@ -641,9 +641,10 @@ fn with_note(failure: Failure, note: &str) -> Failure {
             class,
             strerror: format!("{strerror} ({note})"),
         },
-        Failure::Internal { class } => Failure::Rex(format!(
-            "team failed unexpectedly ({class}) after the tab started ({note})"
-        )),
+        // The class is the only text an internal failure carries; its code and advice stay.
+        Failure::Internal { class } => Failure::Internal {
+            class: format!("{class}; {note}"),
+        },
     }
 }
 
@@ -1102,6 +1103,16 @@ pub fn worktree_path(ctx: &Ctx, repo: &Path, task: &str, role: &str) -> PathBuf 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_keeps_an_internal_failure_internal_with_its_advice() {
+        let noted = with_note(Failure::internal("KeyError"), "cleanup also failed: x");
+        assert_eq!(noted.code(), "internal_error");
+        assert_eq!(
+            noted.message(),
+            "team failed unexpectedly (KeyError; cleanup also failed: x) — rerun the same command; if it repeats, report it with the command"
+        );
+    }
 
     #[test]
     fn a_trailing_parenthetical_is_dropped_as_the_regex_drops_it() {
