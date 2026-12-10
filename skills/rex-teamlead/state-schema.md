@@ -28,14 +28,15 @@ the Python owner wrote (`schema_version` 1 to 12), and writes the same bytes for
 record whose text and file names are UTF-8. Where a command writes under
 `$REX_TEAM_HOME/<task>/`, a symlink or another user's entry is refused (`unsafe_path`).
 
-## Record, `schema_version` 13
+## Record, `schema_version` 14
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `13` |
+| `schema_version` | integer | `14` |
+| `title` | string or null | Required at `schema_version` 14. One line of 1 to 80 characters after trimming, with no control characters, or null. `up --title` stores the trimmed text. A repeated `up --title` replaces it. A repeated `up` without `--title` leaves it, and the first `up` with none stores null. When it is a non-empty string, `spawn`, `assign`, `wait` and `check` prefix the worker tab with `<title> · `. Added in `schema_version` 14 |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
@@ -181,6 +182,8 @@ add who the tab is and how its last assignment ended.
 | Branch | `team/<task>-<role>` (writers only) | `spawn` |
 | Worktree | `~/.worktrees/<repo>/<task>-<role>` | `spawn` |
 
+When `title` is a string, every worker tab label starts with `<title> · `. The shell tab and the session name stay as written.
+
 A tab label is cosmetic: a failure to set it comes back as `tab_label_error`
 in the command's JSON and never fails the command. Roles are lowercase
 (`dev`, `review`, `review-2`), so a tab never needs more than its role, its
@@ -188,9 +191,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `13`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it was started without the allow-all flag; `launch_mode` says what that means), each worker of a record below 13 gets `launch_mode` `allow-all` when `allow_all` is true, otherwise `legacy`, and a dispatch made before version 3 keeps no `head` or `fix`.
-- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`, `12` the worker agent `agy`, `13` the worker `launch_mode` string and `ask-first` for `claude` (`ASK_FIRST_SINCE`); each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12, worker `launch_mode` below 13) was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `14`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it was started without the allow-all flag; `launch_mode` says what that means), each worker of a record below 13 gets `launch_mode` `allow-all` when `allow_all` is true, otherwise `legacy`, a record below 14 gets `title`: null, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`, `12` the worker agent `agy`, `13` the worker `launch_mode` string and `ask-first` for `claude` (`ASK_FIRST_SINCE`), `14` the record `title` string or null; each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12, worker `launch_mode` below 13, `title` below 14) was written by no plugin and is refused with `state_corrupt`.
 - Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and this Contract lists it. The probe procedure is `skills/rex-teamlead/references/safe-spawn.md`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
@@ -307,7 +310,7 @@ strictly newer than the assignment or obligation it covers.
 
 `hooks/stop-handoff-hygiene.sh` is a non-owner reader. It reads every `$REX_TEAM_HOME/*.json`
 and never locks, migrates or writes one. A record needs exactly the current `schema_version`
-(`LIVE_RECORD_SCHEMA` in the hook, 13, raised with `SCHEMA_VERSION`; an older or newer record is
+(`LIVE_RECORD_SCHEMA` in the hook, 14, raised with `SCHEMA_VERSION`; an older or newer record is
 no usable state), a non-empty `session`, an object `workers`, and a non-empty `block` and an
 absolute `worktree` on every worker. It then asks the live Rex server whether each worker's
 `block` is still in its `session` (`rex ls --json`, then `rex do ... list_blocks`, each under
@@ -442,13 +445,13 @@ Output, `schema_version` 1; every field is required, and null means unknown:
 | `usage` | object, optional for readers | Each agent kind's usage object (Agent Usage), keyed by kind in sorted order; read live from `openusage`, never from a record. This producer always writes it; a version-1 board without it, or without a kind, reads every missing kind as `unknown` |
 | `markdown` | string | Plain fixed-width text of the same rows, then one usage line per kind, no line wider than `--width` cells; presentation only, never parsed |
 
-Task row: `task` (the file name's stem), `record_schema_version`, `session`, `stage`
+Task row: `task` (the file name's stem), `title` (the record's `title`, a string or null), `record_schema_version`, `session`, `stage`
 (`develop`, `check`, `review`, `test`, `gate`, `needs-human` or `unknown`), `column`, `stage_at`
 (the evidence's time), `reason` (a generated sentence), `open_attention`, `check` (the writer's
 recorded verdict), `check_candidate`, `review` and `test` (the latest ledger verdict, by ledger
 position, from a `review`/`review-<n>` or `test`/`test-<n>` role on `check_candidate`), and `error`
 (`{code, message}` for a record the board cannot use, else null). A row with an `error` carries
-no `session`, counts or verdicts. A record with a duplicate JSON key is unusable, although
+no `session`, counts or verdicts, and its `title` is null. The board's own `schema_version` stays `1`. A record with a duplicate JSON key is unusable, although
 the owner's own reader keeps the last value.
 
 Stage, from the record alone, never from Rex, a report or a guess, first match wins:

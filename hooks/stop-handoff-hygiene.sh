@@ -85,7 +85,7 @@ is_rex_worker() {
 
 # The one task-record schema_version this reader accepts (skills/rex-teamlead/state-schema.md Worktree Reader);
 # an older or newer record is no usable state and is never migrated here.
-LIVE_RECORD_SCHEMA=13
+LIVE_RECORD_SCHEMA=14
 # Seconds each `rex` call may take before the hook reads Rex as unreadable (STOP_HYGIENE_REX_BUDGET_SEC overrides, for tests).
 REX_CALL_BUDGET_SEC="${STOP_HYGIENE_REX_BUDGET_SEC:-5}"
 HOOK_DIR="${STOP_HYGIENE_HOOK_DIR:-${BASH_SOURCE[0]%/*}}"

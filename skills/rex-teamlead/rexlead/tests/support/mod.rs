@@ -150,11 +150,11 @@ pub fn dev_worker() -> Value {
     )
 }
 
-/// The record `team up --task t1` and one `spawn` write, schema 13.
+/// The record `team up --task t1` and one `spawn` write, schema 14.
 pub fn spawned(task: &str, repo: &Path) -> Value {
     let mut record = j(&format!(
-        r#"{{"schema_version": 13, "task": "{task}", "repo": {}, "base": "b45e", "session": "{SESSION}", "workers": {{}},
-            "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": null, "retros": []}}"#,
+        r#"{{"schema_version": 14, "task": "{task}", "repo": {}, "base": "b45e", "session": "{SESSION}", "workers": {{}},
+            "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": null, "retros": [], "title": null}}"#,
         json::string(&repo.display().to_string())
     ));
     if let Some(workers) = record
@@ -200,6 +200,7 @@ pub fn as_version(record: &Value, version: i64) -> Value {
     let mut old = record.clone();
     set(&mut old, &["schema_version"], Value::int(version));
     let removals: &[(i64, &str)] = &[
+        (14, "title"),
         (8, "retros"),
         (7, "lead_session"),
         (6, "attention"),

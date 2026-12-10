@@ -392,6 +392,8 @@ pub fn migrate(record: &mut Object) {
     }
     record.setdefault("lead_session", Value::Null);
     record.setdefault("retros", Value::Array(Vec::new()));
+    // Below 14 the round has no title. setdefault keeps one a later bump already stored.
+    record.setdefault("title", Value::Null);
 }
 
 /// Python `secrets.token_hex(n)`: `n` random bytes from the OS, as hex.

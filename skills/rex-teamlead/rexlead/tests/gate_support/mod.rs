@@ -100,8 +100,8 @@ impl Round {
         round.fake_rex(false);
         round.fake_gh("*) printf 'unexpected gh call: %s' \"$*\" >&2; exit 99;;\n");
         let record = j(&format!(
-            r#"{{"schema_version": 13, "task": "t1", "repo": {}, "base": "{}", "session": "{SESSION}", "workers": {{}},
-                "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": null, "retros": []}}"#,
+            r#"{{"schema_version": 14, "task": "t1", "repo": {}, "base": "{}", "session": "{SESSION}", "workers": {{}},
+                "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": null, "retros": [], "title": null}}"#,
             json::string(&round.repo.display().to_string()),
             round.base
         ));

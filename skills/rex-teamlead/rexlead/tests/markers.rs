@@ -128,7 +128,7 @@ fn an_older_other_record_is_migrated_by_the_owner_before_it_decides() {
     rexlead::markers::release_lead(&ctx, "t1", &mut live(&[])).expect("release");
     assert_eq!(
         at(&scratch.state("t2"), &["schema_version"]),
-        &Value::int(13)
+        &Value::int(14)
     );
     assert!(!marker(&scratch, LEAD).exists());
 }
@@ -141,7 +141,7 @@ fn records_it_cannot_trust_or_rex_cannot_confirm_keep_the_marker_and_say_why() {
     let cases: Vec<(String, &str)> = vec![
         ("{".to_string(), "cannot be read"),
         (
-            r#"{"schema_version": 14}"#.to_string(),
+            r#"{"schema_version": 15}"#.to_string(),
             "newer than this plugin reads",
         ),
         (
@@ -228,7 +228,10 @@ fn an_obligation_opens_once_per_kind_and_role_and_numbers_in_order() {
         ))
     );
     assert_eq!(
-        rexlead::schema::invalid(scratch.state("t1").as_object().expect("record"), 13),
+        rexlead::schema::invalid(
+            scratch.state("t1").as_object().expect("record"),
+            rexlead::schema::SCHEMA_VERSION,
+        ),
         None
     );
 }

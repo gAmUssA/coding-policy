@@ -51,7 +51,11 @@ fn assert_outcome(output: &Output, code: i32, stdout: &str, stderr: &str, argv: 
 
 /// Every subcommand with every option it takes, and the options it requires.
 const COMMANDS: &[(&str, &[&str], &str)] = &[
-    ("up", &["--task", "t1", "--repo", "/r"], "--task, --repo"),
+    (
+        "up",
+        &["--task", "t1", "--repo", "/r", "--title", "Round"],
+        "--task, --repo",
+    ),
     (
         "spawn",
         &[
