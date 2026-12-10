@@ -14,9 +14,11 @@
 #           through; this launcher's failures, a bootstrap failure, and a
 #           binary that ends without an envelope use code `setup_error`.
 #           Raw cargo, bootstrap or binary text is never forwarded, as it may
-#           echo arguments. The one addition: a first-use build's
-#           `{"warning":{"code":"cleanup_failed",…}}` lines, which name a
-#           cache path to remove by hand, precede the answer.
+#           echo arguments. The additions are `{"warning":{"code","message"}}`
+#           lines ahead of the answer, which the caller relays to the operator:
+#           `cleanup_failed` (a first-use build's cache path to remove by
+#           hand) and `lead_session_unknown` (no REX_SESSION could be resolved,
+#           so the round is not bound to this terminal for the Stop gate).
 #   exit  : 0 success; 1 Rex-side or setup failure; 2 usage error.
 #   env   : REX_SESSION (when unset in a Rex terminal, rex-session.sh resolves it from `rex whoami --json`),
 #           HOME (worktrees go under ~/.worktrees; the build cache under
@@ -83,7 +85,7 @@ main() {
     return 1
   fi
   local binary="${BASH_REMATCH[1]}" rc=0 err last resolved
-  # A resumed Rex terminal may export REX_BLOCK but no REX_SESSION (#175): rex-session.sh names the session.
+  # A resumed Rex terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session.
   if [[ -z "${REX_SESSION:-}" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]]; then
     if resolved="$(bash "${skill_dir}/rex-session.sh" 2>/dev/null)" && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
       export REX_SESSION="${BASH_REMATCH[1]}"

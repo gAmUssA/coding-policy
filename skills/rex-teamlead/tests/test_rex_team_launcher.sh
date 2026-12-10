@@ -167,7 +167,7 @@ main() {
   if [[ $rc -eq 1 && ! -e "$FAKE_LOG" ]] && printf '%s' "$out" | jq -e '.error.code == "setup_error" and (.error.message | contains("no usable binary path"))' >/dev/null; then
     pass; else fail "unusable path: expected a setup_error and nothing run, got rc=$rc out=$out"; fi
 
-  # 11. A resumed Rex terminal with no REX_SESSION: the launcher resolves it for the binary (#175).
+  # 11. A resumed Rex terminal with no REX_SESSION: the launcher resolves it for the binary.
   local repo lay="$TMP/lay"
   repo="$(cd "$(dirname "$script")/../.." && pwd)"
   mkdir -p "$lay/skills/rex-teamlead" "$lay/hooks" || die "could not create the plugin layout"

@@ -245,6 +245,13 @@ FAKE
   expect_silent "14 unresolved"
   [[ "$ERR" == *'named no session'* && ! -s "$log" ]] || fail "14: expected the warning and no gate run (err=$ERR)"
 
+  echo "== 14. no lead marker anywhere: rex is never asked =="
+  printf '#!/usr/bin/env bash\nset -euo pipefail\ntouch "%s/rex-was-called"\nprintf "{}"\n' "$TMP" > "$TMP/rex-spy" || die "cannot write the spy rex"
+  chmod +x "$TMP/rex-spy" || die "cannot chmod the spy rex"
+  run_hook "$ready" "$TMP/unmarked" "" "" '{}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-spy"
+  expect_silent "14 no marker"
+  [[ ! -e "$TMP/rex-was-called" ]] || fail "14: rex was asked although no lead marker exists"
+
   echo "== 11. nothing written into the plugin or the cache =="
   if [[ "$(tree_state "$plugin")" == "$plugin_before" && "$(tree_state "$ready")" == "$cache_before" && ! -s "$TOOLS/cargo.log" ]]; then
     pass; else fail "11: the plugin tree, the cache or cargo was touched"; fi

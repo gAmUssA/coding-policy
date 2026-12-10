@@ -48,9 +48,11 @@ hold_once() {
 main() {
   local plugin_root input located stop out rc=0
   # Only a Rex terminal that is not a worker can be a lead (rexlead/src/hook.rs evaluate).
-  # A resumed terminal may export REX_BLOCK but no REX_SESSION (#175): rex-session.sh names the session.
+  # A resumed terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session.
+  # Only a terminal that `team up` marked as a lead, or any lead marker at all, makes the lookup worth its cost.
   local bare="${REX_SESSION:-}" resolved
-  if [[ -z "$bare" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]]; then
+  if [[ -z "$bare" && -n "${REX_BLOCK:-}" && -z "${REX_TEAM_ROLE:-}" ]] \
+     && [[ -n "$(ls -A "${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads" 2>/dev/null)" ]]; then
     if resolved="$(bash "${BASH_SOURCE[0]%/*}/../skills/rex-teamlead/rex-session.sh" 2>/dev/null)" \
        && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
       export REX_SESSION="${BASH_REMATCH[1]}"

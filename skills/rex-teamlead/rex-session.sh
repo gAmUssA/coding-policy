@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Resolve this Rex terminal's session id when `REX_SESSION` is not exported.
 #
-# Rex 1.0.2-preview.1 stopped exporting `REX_SESSION` to a resumed terminal; `rex whoami --json`
-# still names the session (`session_id`). The launcher `rex-team.sh` and the Stop hook
-# `hooks/rex-team-stop.sh` call this before they read `REX_SESSION` (#175).
+# A resumed Rex terminal may export `REX_BLOCK` without `REX_SESSION`; `rex whoami --json` still
+# names the session (`session_id`). `rex-team.sh` and `hooks/rex-team-stop.sh` call this before
+# they read `REX_SESSION`.
 #
 # Contract:
 #   argv  : none.
