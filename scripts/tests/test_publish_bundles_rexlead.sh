@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Checks that the publish workflow writes the rexlead source bundle before it
+# publishes (docs/adr/0055-rexlead-source-bundle.md). The bundle is never
+# committed, so a workflow without that step publishes a plugin no registry
+# install can build, and no other suite would notice.
+#
+# Covers:
+#   1. Order      -> .github/workflows/publish.yml runs
+#                    `bash scripts/bundle-rexlead.sh` in a step before the
+#                    step that runs `tessl plugin publish`.
+#   2. Condition  -> both steps carry the same publish-only `if:`.
+#   3. Not ignored -> `git check-ignore` does not match the bundle's path:
+#                    the publish client skips a git-ignored file.
+#   4. Packed     -> .tesslignore does not exclude the bundle's path.
+#
+# Run: bash scripts/tests/test_publish_bundles_rexlead.sh
+set -uo pipefail
+
+SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
+unset TEST_SUMMARY_TOKEN
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || { echo "fatal: cannot resolve the repository root" >&2; exit 2; }
+WORKFLOW="$ROOT/.github/workflows/publish.yml"
+BUNDLE_PATH="skills/rex-teamlead/rexlead-source.txt"
+[[ -f "$WORKFLOW" && -r "$WORKFLOW" ]] || { echo "fatal: workflow not readable at $WORKFLOW" >&2; exit 2; }
+
+die() { echo "fatal: $*" >&2; exit 2; }
+pass() { PASS=$((PASS+1)); }
+fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
+
+# Prints "<line> <if-expression>" for the step whose `run:` is exactly <command>.
+step_of() { # <command>
+  awk -v want="$1" '
+    /^      - name:/ { cond = "" }
+    /^        if:/ { cond = $0; sub(/^        if:[ ]*/, "", cond) }
+    /^        run:/ { run = $0; sub(/^        run:[ ]*/, "", run); if (run == want) { print NR " " cond; exit } }
+  ' "$WORKFLOW"
+}
+
+main() {
+  PASS=0; FAIL=0
+  local bundle publish
+  bundle="$(step_of "bash scripts/bundle-rexlead.sh")" || die "awk failed on $WORKFLOW"
+  publish="$(step_of "tessl plugin publish")" || die "awk failed on $WORKFLOW"
+  [[ -n "$publish" ]] || die "no step runs 'tessl plugin publish' in $WORKFLOW; update this test with the workflow"
+
+  if [[ -n "$bundle" && "${bundle%% *}" -lt "${publish%% *}" ]]; then
+    pass; else fail "order: expected a 'bash scripts/bundle-rexlead.sh' step before the publish step (bundle='$bundle' publish='$publish')"; fi
+
+  local expected="steps.assemble.outputs.publish == 'true'"
+  if [[ "${bundle#* }" == "$expected" && "${publish#* }" == "$expected" ]]; then
+    pass; else fail "condition: expected both steps under if: $expected (bundle='${bundle#* }' publish='${publish#* }')"; fi
+
+  local rc=0
+  git -C "$ROOT" check-ignore -q "$BUNDLE_PATH" || rc=$?
+  case "$rc" in
+    1) pass ;;
+    0) fail "not ignored: $BUNDLE_PATH is git-ignored, so 'tessl plugin publish' would skip it" ;;
+    *) die "git check-ignore failed with $rc in $ROOT" ;;
+  esac
+
+  rc=0
+  grep -Fxq -e "$BUNDLE_PATH" -e "skills/rex-teamlead/" -e "*.txt" "$ROOT/.tesslignore" || rc=$?
+  case "$rc" in
+    1) pass ;;
+    0) fail "packed: .tesslignore excludes $BUNDLE_PATH" ;;
+    *) die "grep failed with $rc on $ROOT/.tesslignore" ;;
+  esac
+
+  echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
+  (( FAIL == 0 ))
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
