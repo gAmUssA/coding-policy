@@ -255,10 +255,11 @@ fn collect(
     })
 }
 
+/// A markdown cell: worker text shown as the board shows it, every character that could steer a terminal escaped.
 fn cell(value: Option<&Value>) -> Text {
     match value {
         None | Some(Value::Null) => Text::from("-"),
-        Some(v) => pytext::str_value(v),
+        Some(v) => Text::from(crate::board::visible(&pytext::str_value(v))),
     }
 }
 
