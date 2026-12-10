@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.2.0 — 2026-12-10
+
+### Added
+
+- **A Rex round can carry a title in its tab names** (ADR 0059). `up --title` stores `title` on the task record at `schema_version` 14, and `spawn` and `assign` prefix the worker tab with it. A record below 14 migrates to `title: null`. `board` tasks include `title`.
+
 ## 3.1.0 — 2026-12-10
 
 ### Changed
