@@ -28,10 +28,19 @@ main() {
     || { echo "error: jq is not installed; install with 'brew install jq' (macOS) or 'apt install jq' (Debian/Ubuntu) and re-run" >&2; return 2; }
   git fetch -q "$remote" "$branch" \
     || { echo "error: could not fetch ${remote}/${branch} — check the network and the remote, then re-run ALL jobs" >&2; return 2; }
-  tip="$(git rev-parse FETCH_HEAD)"
+  tip="$(git rev-parse FETCH_HEAD)" \
+    || { echo "error: could not read the fetched ${remote}/${branch} tip — re-run ALL jobs; if it repeats, check that the runner checkout is intact" >&2; return 2; }
   git merge-base --is-ancestor "$gated" "$tip" \
     || { echo "error: ${gated} is not an ancestor of ${remote}/${branch} (${tip}) — the branch was rewritten; re-run ALL jobs" >&2; return 2; }
-  if git log --format=%s "${gated}..${tip}" | grep -q '^chore(release): '; then
+  local subjects grc=0
+  subjects="$(git log --format=%s "${gated}..${tip}")" \
+    || { echo "error: could not list the commits after ${gated} — fetch the full history (fetch-depth 0) and re-run ALL jobs" >&2; return 2; }
+  grep -q '^chore(release): ' <<<"$subjects" || grc=$?
+  if (( grc > 1 )); then
+    echo "error: grep failed (exit ${grc}) reading the commit subjects — re-run ALL jobs" >&2
+    return 2
+  fi
+  if (( grc == 0 )); then
     echo "error: a release commit landed on ${remote}/${branch} after the gated ${gated} — an earlier attempt already pushed it; re-run ALL jobs (or dispatch the workflow) so the checks and the assembly run on the new tip" >&2
     return 1
   fi

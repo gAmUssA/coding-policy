@@ -108,7 +108,8 @@ main() {
   setup "$TMP/3"; other_merge "$TMP/3" CHANGELOG.md $'# Changelog\n\n## 0.9.0 — 2026-10-15\n'; assemble "$TMP/3/work"
   local before; before=$(git -C "$TMP/3/origin.git" rev-parse main)
   run "$TMP/3" 0.8.6
-  if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/3/origin.git" rev-parse main)" == "$before" && ! -d "$TMP/3/work/.git/CHERRY_PICK_HEAD" ]] \
+  if [[ $RC -eq 1 && -z "$OUT" && "$(git -C "$TMP/3/origin.git" rev-parse main)" == "$before" && "$(git -C "$TMP/3/work" log -1 --format=%s)" == "chore(release): 0.8.6" \
+        && "$(git -C "$TMP/3/work" worktree list | wc -l | tr -d ' ')" == 1 ]] \
     && grep -q 're-run ALL jobs' <<<"$ERR"; then pass
   else fail "conflict: RC=$RC OUT=$OUT ERR=$ERR"; fi
 

@@ -55,7 +55,8 @@ main() {
     || { echo "error: git commit failed" >&2; return 2; }
 
   local commit landed=false
-  commit="$(git rev-parse HEAD)"
+  commit="$(git rev-parse HEAD)" \
+    || { echo "error: could not read the release commit — the runner checkout is broken; re-run ALL jobs" >&2; return 2; }
   if ! git push -q "$remote" "HEAD:${branch}"; then
     landed=true
     commit="$(land_on_new_tip "$remote" "$branch" "$commit")" || return 1
@@ -72,25 +73,36 @@ land_on_new_tip() {
   echo "push to ${remote}/${branch} rejected — landing the release commit on the new tip from a throwaway worktree; this checkout stays on the gated source" >&2
   git fetch -q "$remote" "$branch" >&2 \
     || { echo "error: could not fetch ${remote}/${branch} — check the network, then re-run ALL jobs" >&2; return 1; }
-  tip="$(git rev-parse FETCH_HEAD)"
+  tip="$(git rev-parse FETCH_HEAD)" \
+    || { echo "error: could not read the fetched ${remote}/${branch} tip — re-run ALL jobs" >&2; return 1; }
   wt="$(mktemp -d)" || { echo "error: could not create a temporary directory — free disk space, then re-run ALL jobs" >&2; return 1; }
   git worktree add -q --detach "$wt" "$tip" >&2 \
-    || { echo "error: could not create the throwaway worktree — re-run ALL jobs" >&2; rm -rf "$wt"; return 1; }
+    || { echo "error: could not create the throwaway worktree — re-run ALL jobs" >&2; drop_worktree "$wt"; return 1; }
   git -C "$wt" cherry-pick "$release" >&2 || rc=$?
   if (( rc != 0 )); then
     git -C "$wt" cherry-pick --abort >&2 || echo "warning: git cherry-pick --abort failed — the runner checkout is disposable" >&2
-    git worktree remove --force "$wt" >&2 || true
+    drop_worktree "$wt"
     echo "error: the release commit conflicts with ${remote}/${branch} (a merge touched a release file) — nothing was pushed or published; re-run ALL jobs so the checks and the assembly run on the new tip" >&2
     return 1
   fi
-  new="$(git -C "$wt" rev-parse HEAD)"
+  new="$(git -C "$wt" rev-parse HEAD)" || {
+    drop_worktree "$wt"
+    echo "error: could not read the cherry-picked commit — nothing was pushed or published; re-run ALL jobs" >&2
+    return 1
+  }
   if ! git -C "$wt" push -q "$remote" "HEAD:${branch}" >&2; then
-    git worktree remove --force "$wt" >&2 || true
+    drop_worktree "$wt"
     echo "error: push to ${remote}/${branch} rejected again — nothing was pushed or published; re-run ALL jobs" >&2
     return 1
   fi
-  git worktree remove --force "$wt" >&2 || echo "warning: could not remove ${wt} — the runner checkout is disposable" >&2
+  drop_worktree "$wt"
   printf '%s\n' "$new"
+}
+
+# drop_worktree <dir>: remove the throwaway worktree; a failure is a warning, the runner checkout is disposable.
+drop_worktree() {
+  git worktree remove --force "$1" >&2 || echo "warning: could not remove the throwaway worktree ${1} — the runner checkout is disposable" >&2
+  return 0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

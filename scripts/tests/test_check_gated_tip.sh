@@ -66,6 +66,11 @@ main() {
 
   setup "$TMP/3"; sha=$(git -C "$TMP/3/work" rev-parse HEAD)
   land "$TMP/3" r "chore(release): 1.0.0"
+  local n
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+    git -C "$TMP/3/work" commit -q --allow-empty -m "later $n" || die "empty commit $n failed"
+  done
+  git -C "$TMP/3/work" push -q origin HEAD:main || die "push of the later commits failed"
   run "$TMP/3" "$sha"
   if [[ $RC -eq 1 && -z "$OUT" ]] && grep -q "re-run ALL jobs" <<<"$ERR"; then pass; else fail "release commit on the tip: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
