@@ -295,8 +295,7 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait -
 `wait` returns by its default budget, `DEFAULT_WAIT_TIMEOUT_SEC` in
 `skills/rex-teamlead/rexlead/src/cli.rs`. Run it as a background command, never in the
 foreground and never detached with its output discarded, then yield until the host
-reports it finished, so a worker's `done` or `blocked` wakes the lead. A `state: timeout`
-means the worker is still working: run this step again.
+reports it finished. A `state: timeout` means the worker is still working: run this step again.
 
 - `delivered: true` — read the report in full
 - After reading it, proceed immediately to Step 9
@@ -415,8 +414,8 @@ Otherwise proceed immediately to Step 14.
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <review-role>
 ```
 
-Route `blocked`, `timeout`, `error` and an undelivered report as in Step 8,
-with the correction brief through Step 13. On
+Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
+(background, then yield), with the correction brief through Step 13. On
 `delivered: true`, proceed immediately to Step 15.
 
 ## Step 15 — Gate the Candidate
@@ -515,8 +514,8 @@ Otherwise proceed immediately to Step 19.
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <test-role>
 ```
 
-Route `blocked`, `timeout`, `error` and an undelivered report as in Step 8,
-with the correction brief through Step 18. On `delivered: true`, proceed
+Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
+(background, then yield), with the correction brief through Step 18. On `delivered: true`, proceed
 immediately to Step 20.
 
 ## Step 20 — Gate the Tests

@@ -17,4 +17,4 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/173 — the issue hol
 
 ## Summary of Changes
 
-Step 8 of `skills/rex-teamlead/SKILL.md` runs `wait` as a background command and yields; Steps 14 and 19 route as Step 8. The wake-up was confirmed in the 2026-12-10 `safe-prompts` round, where a background `wait` returned to the lead on `done`. Option 2 (a worker push) is dropped: it would add a second signal beside the report file.
+Step 8 of `skills/rex-teamlead/SKILL.md` runs `wait` as a background command and yields; Steps 14 and 19 run theirs the same way. The wake-up was confirmed in the 2026-12-10 `safe-prompts` round, where a background `wait` returned to the lead on `done`. Option 2 (a worker push) is dropped: it would add a second signal beside the report file.
