@@ -1,6 +1,5 @@
 //! `standup`, with and without `--ask`, and the retrospective cadence
-//! `status` and `standup` report, ported from `test_team.py` StandupTest,
-//! StandupAskTest and RetroCadenceTest.
+//! `status` and `standup` report.
 
 mod fake_rex;
 mod support;

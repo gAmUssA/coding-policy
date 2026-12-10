@@ -30,7 +30,7 @@ skills/rex-teamlead/state-schema.md
 | Command | Reads | stdout fields | Side effects |
 | --- | --- | --- | --- |
 | `up` | `--task`, `--repo` | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `tab_label` | Creates or reuses the task's Rex session and state record, and binds the round to this terminal's `REX_SESSION` for the Stop gate; in a Rex terminal it writes the lead marker `$REX_TEAM_HOME/leads/<session id>` (the line `schema_version: 1`) once it has succeeded, and only warns if the marker cannot be written |
-| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag, with `--safe` claude's ask-first flags, or for a `legacy` worker the agent argv with no permission flags), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, `--safe` on a live allow-all claude worker, or `--safe` on a `legacy` claude worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 2 for `--safe` on `grok`, `codex`, `agy`, `pi` or `copilot`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
+| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag, with `--safe` claude's ask-first flags, or for a `legacy` worker the agent argv with no permission flags), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, `--safe` on a live allow-all claude worker, `--safe` on a `legacy` claude worker, a repeated `spawn` whose `--ref` resolves to another commit than the one the worker was spawned at (`team down --task <task> --role <role>` and spawn again at the new commit), or a repeated `spawn` that asks read-only of a writer or a writer of a read-only worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 2 for `--safe` on `grok`, `codex`, `agy`, `pi` or `copilot`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
 | `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
 | `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
 | `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
@@ -52,7 +52,7 @@ skills/rex-teamlead/state-schema.md
 | `down` | `--task`, optional `--role` | `session` (the task's Rex session id), `closed`, `worktrees_removed`, `worktrees_kept`, `workers_left` (workers still recorded), `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers, never closes a session; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
 | `board` | optional `--project`, `--width` (bounds and default: `MIN_WIDTH`, `MAX_WIDTH`, `DEFAULT_WIDTH` in `skills/rex-teamlead/rexlead/src/board.rs`); no `--task` | `schema_version`, `generated_at`, `projects[]` (`repo`, `name`, `settings`, `columns`, `tasks[]` with `stage`, `column`, `stage_at`, `reason`, `open_attention`, `check`, `review`, `test`, `error`), `usage` (each agent kind's usage), `markdown` (plain text no wider than `--width`, a usage line per kind last) | None: reads every record without locking or migrating, each project's `.rex-team/board.json`, and `openusage` once, whose failure leaves usage `unknown`; exit 1 `board_unreadable` or `project_unresolved` |
 
-Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are.
+Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are. Relay too each `{"warning":…}` line the launcher writes to stderr (`cleanup_failed`, `lead_session_unknown`); `lead_session_unknown` means the round is not bound to this terminal, so the operator exports `REX_SESSION` from `rex whoami --json` (`session_id`) and the command runs again.
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
 `agent_failed`, `not_independent`, `model_mismatch`, `worker_busy`, `role_taken`,
 `worktree_conflict`, `check_mismatch`, `check_unsupported`, `check_dirty`, `check_interrupted`, `rex_failed`, `git_failed` or `state_corrupt`, with the fix in its `message`; exit 2 is `usage_error`.
@@ -79,8 +79,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh stow -
 
 ## Step 1 — Confirm the Round
 
-A round needs a Rex terminal (`REX_SESSION` set), a git repository and an
-explicit request for a team round. Without all three, do the task directly
+A round needs a Rex terminal (`REX_SESSION` or `REX_BLOCK` set), a git repository and an
+explicit request for a team round. A terminal that exports only `REX_BLOCK` gets its session from
+`rex whoami --json` (`skills/rex-teamlead/rex-session.sh`). Without all three, do the task directly
 and finish here. An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 
@@ -292,8 +293,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait -
 ```
 
 `wait` returns by its default budget, `DEFAULT_WAIT_TIMEOUT_SEC` in
-`skills/rex-teamlead/rexlead/src/cli.rs`; give the shell call a longer time
-limit than that budget.
+`skills/rex-teamlead/rexlead/src/cli.rs`. Run it as a background command, never in the
+foreground and never detached with its output discarded, then yield until the host
+reports it finished. A `state: timeout` means the worker is still working: run this step again.
 
 - `delivered: true` — read the report in full
 - After reading it, proceed immediately to Step 9
@@ -412,8 +414,8 @@ Otherwise proceed immediately to Step 14.
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <review-role>
 ```
 
-Route `blocked`, `timeout`, `error` and an undelivered report as in Step 8,
-with the correction brief through Step 13. On
+Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
+(background, then yield), with the correction brief through Step 13. On
 `delivered: true`, proceed immediately to Step 15.
 
 ## Step 15 — Gate the Candidate
@@ -512,8 +514,8 @@ Otherwise proceed immediately to Step 19.
 bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <test-role>
 ```
 
-Route `blocked`, `timeout`, `error` and an undelivered report as in Step 8,
-with the correction brief through Step 18. On `delivered: true`, proceed
+Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
+(background, then yield), with the correction brief through Step 18. On `delivered: true`, proceed
 immediately to Step 20.
 
 ## Step 20 — Gate the Tests

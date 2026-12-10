@@ -5,6 +5,52 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 2.11.2 — 2026-12-10
+
+### Fixed
+
+- **`rexlead` no longer hangs or grows on a report that is not a regular file** (issue #215). A worker writes the report and note files a record names, and `read_bytes` followed a symlink and blocked on a FIFO, so a worker could hang the lead's Stop gate. Those reads now go through the bounded regular-file reader (16 MiB cap); a symlink, FIFO, device or oversize file reads as unreadable.
+- **The lead marker is replaced atomically**, so a Stop gate that runs during `team up` or `spawn` never reads it half-written.
+- **A repeated `spawn` refuses a different commit or kind.** `team spawn --role review --ref <new sha> --read-only` on a live reviewer used to reconnect to the old checkout while the brief named the new SHA; it is now `tier_mismatch`, as is asking a writer for read-only or the reverse.
+
+## 2.11.1 — 2026-12-10
+
+### Changed
+
+- **`rules/code-comments.md` states two points its reviews had left open** (issue #199, from #171). A comment a configured linter requires counts as code, and a note runs one line, or two at most when the second carries a new fact.
+- **The Rust crate no longer narrates the Python it replaced.** The "ported from `team.py`" clauses in `rexlead`'s crate, module and test headers are gone; the remaining `team.py` provenance comments are tracked in bean `cp-3crg`. `.gitattributes` says `merge=ours` needs a configured merge driver.
+
+## 2.11.0 — 2026-12-10
+
+### Added
+
+- **The Stop hook can check Rust on the changed set** (issue #187, ADR 0056). With `STOP_HYGIENE_RUST=1`, a changed `.rs` file puts its crate through `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`, run from the crate's directory under `hooks/bounded-run.sh`; a finding blocks the handoff once, a missing `cargo` blocks with install guidance, a missed deadline is a note, and a `.rs` file with no `Cargo.toml` above it warns. Without the opt-in the hook runs no cargo and names the unchecked files, because cargo can run the repository's own code outside the agent's sandbox. `rules/language-diagnostics.md` and the README name the opt-in.
+
+## 2.10.0 — 2026-12-10
+
+### Fixed
+
+- **Step 8 of `skills/rex-teamlead/SKILL.md` runs `wait` in the background** (issue #173). A foreground `wait` left the lead sitting after a worker finished, and a detached one never woke it. The step now says to run it as a background command and yield until it reports, and to run it again on `state: timeout`. Steps 14 and 19 run theirs the same way. A worker-to-lead push stays out: the report file and the worker's Rex status are the two signals, and Trellis shows the live status to the operator.
+
+## 2.9.2 — 2026-12-10
+
+### Fixed
+
+- **A lead terminal that exports no `REX_SESSION` is still found** (issue #175). Rex 1.0.2-preview.1 stopped exporting it to a resumed terminal, so `team up` bound no lead and the Stop gate stayed silently off. `skills/rex-teamlead/rex-session.sh` resolves the session from `rex whoami --json` (`session_id`) when only `REX_BLOCK` is set; `rex-team.sh` and `hooks/rex-team-stop.sh` call it and warn when it cannot answer. Step 1 of `skills/rex-teamlead/SKILL.md` names the fallback. Tests: `skills/rex-teamlead/tests/test_rex_session.sh`, the launcher suite and the Stop hook suite.
+
+## 2.9.1 — 2026-12-10
+
+### Fixed
+
+- **The Stop hook no longer offers a live Rex worker's worktree for removal** (issue #176, ADR 0055). `hooks/stop-handoff-hygiene.sh` reads the Rex team records and asks the live Rex server whether each worker's block still exists; a live worker's worktree stays off the orphaned-worktree report, and a stale record protects nothing. A record that is malformed or not the current `schema_version`, a symlinked record, an unlistable records directory, or a Rex that does not answer within its deadline (`hooks/bounded-run.sh`) offers no worktree for removal and warns (`skills/rex-teamlead/state-schema.md` Worktree Reader). Tests cover live, stale, forgotten, symlinked, malformed and unavailable cases.
+
+## 2.9.0 — 2026-12-10
+
+### Fixed
+
+- **`spawn --safe` is claude only until a live check shows the flag beats a bypass config** (issue #203, ADR 0054). Omitting the allow-all flag left a bypass setting in the operator's own config in force. claude gets `--permission-mode default`. A 2026-12-10 live check with `defaultMode: bypassPermissions` left the file uncreated and reported one permission denial. grok `--permission-mode default` created the file in a headless run. `codex exec` rejects `--ask-for-approval`. grok, codex, agy, pi and copilot: `--safe` is a usage error that names the kind. grok and codex point at `skills/rex-teamlead/references/safe-spawn.md`. `launch` carries claude's flags. A reconnected worker's `launch` is rebuilt from the recorded `launch_mode`.
+- **Task records at `schema_version` 13 record `launch_mode`** (issue #203, ADR 0054). `spawn` writes `allow-all`, or `ask-first` for a `--safe` spawn of claude. A worker of an older record migrates to `allow-all` when `allow_all` is true, otherwise `legacy`. A `legacy` reconnect reports the agent argv with no permission flags. `spawn --safe` against a `legacy` claude worker is `tier_mismatch` and tells the operator to `down`, then spawn again with `--safe`. At 13 a missing or unknown `launch_mode` is `state_corrupt`. The pair is invariant: `allow-all` if and only if `allow_all` is true; `ask-first` and `legacy` require `allow_all` false; `ask-first` is admitted by `ASK_FIRST_SINCE` at the record's version (`claude` at 13). A later kind is a schema bump. Every mismatch is `state_corrupt` naming `launch_mode`.
+
 ## 2.8.0 — 2026-12-09
 
 ### Changed

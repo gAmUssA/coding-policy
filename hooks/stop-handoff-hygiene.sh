@@ -31,7 +31,7 @@
 #     every review, test and judge seat -- which pin a tip and report to a file,
 #     and never push -- was invisible to it (#433). Detached worktrees are read
 #     the same way, against their HEAD.
-#   - Diagnostics findings in the CHANGED set only (uncommitted .sh/.py):
+#   - Diagnostics findings in the CHANGED set only (uncommitted .sh/.py/.rs):
 #     lint the .sh with shellcheck at warning severity and above (info/style
 #     notes are report-only), the .py with pyright. Skipped when nothing
 #     lintable changed, so a clean handoff costs nothing. An absent engine is
@@ -43,6 +43,12 @@
 #     pyright when installed; otherwise use PATH. With no environment, retain
 #     Pyright's own configuration/default interpreter resolution. Import errors
 #     remain blocking; an environment correction never suppresses diagnostics.
+#     STOP_HYGIENE_RUST=1, the operator's statement that the repository is trusted, puts the crate of
+#     each changed .rs file's nearest Cargo.toml through `cargo fmt --check` and `cargo clippy --all-targets
+#     --locked -- -D warnings`. Both can run repository-controlled code (cargo aliases, build scripts,
+#     toolchain paths), so without the opt-in a changed .rs file is reported on stderr and left to CI.
+#     Each cargo call runs in the crate's directory with RUSTUP_AUTO_INSTALL=0 under hooks/bounded-run.sh,
+#     within RUST_CALL_BUDGET_SEC each and RUST_TOTAL_BUDGET_SEC together; a missed deadline is a note.
 # Report-only (never blocks on its own): a dirty working tree — often intentional
 #   work-in-progress, surfaced to the user but not trapped.
 #
@@ -58,7 +64,9 @@
 #   exit  : always 0 (block is expressed in stdout JSON, never via exit code).
 #           Best-effort failures warn to stderr and allow the stop; report-only
 #           findings (dirty tree, shellcheck info/style notes) go to stderr too.
-#   state : none — every check reads live git state.
+#   state : none written. Every check reads live git state; the orphaned-worktree check also reads
+#           the Rex team records as hints, each worker verified against the live Rex server
+#           (skills/rex-teamlead/state-schema.md Worktree Reader).
 set -euo pipefail
 
 warn() { printf 'stop-handoff-hygiene: %s\n' "$1" >&2; }
@@ -75,9 +83,113 @@ is_rex_worker() {
   [[ -n "${REX_TEAM_TASK:-}" ]]
 }
 
+# The one task-record schema_version this reader accepts (skills/rex-teamlead/state-schema.md Worktree Reader);
+# an older or newer record is no usable state and is never migrated here.
+LIVE_RECORD_SCHEMA=13
+# Seconds each `rex` call may take before the hook reads Rex as unreadable (STOP_HYGIENE_REX_BUDGET_SEC overrides, for tests).
+REX_CALL_BUDGET_SEC="${STOP_HYGIENE_REX_BUDGET_SEC:-5}"
+HOOK_DIR="${STOP_HYGIENE_HOOK_DIR:-${BASH_SOURCE[0]%/*}}"
+[[ "$HOOK_DIR" != "${BASH_SOURCE[0]}" ]] || HOOK_DIR="."
+if ! HOOK_DIR="$(cd "$HOOK_DIR" && pwd)"; then
+  warn "cannot resolve the hook's own directory — the stop is allowed; reinstall the plugin if this repeats"
+  exit 0
+fi
+# Seconds each cargo call may take, and all of them together; the kill grace adds a few seconds, so the
+# hook's host (60 s) is not reached in the normal case
+# (STOP_HYGIENE_RUST_BUDGET_SEC and STOP_HYGIENE_RUST_TOTAL_SEC override, for tests).
+RUST_CALL_BUDGET_SEC="${STOP_HYGIENE_RUST_BUDGET_SEC:-15}"
+RUST_TOTAL_BUDGET_SEC="${STOP_HYGIENE_RUST_TOTAL_SEC:-25}"
+
+# bounded_rex <rex args...>: rex under a deadline; 124 is the deadline, any other status is rex's own.
+bounded_rex() {
+  bash "${HOOK_DIR}/bounded-run.sh" "$REX_CALL_BUDGET_SEC" rex "$@" </dev/null 2>/dev/null
+}
+
+# One Rex answer per run: the session list, and the block list of each session asked about.
+rex_ls_json=""; rex_ls_done=0
+rex_block_sessions=(); rex_block_answers=()
+
+# rex_block_live <session> <block>: 0 live, 1 gone, 2 unknown. Gone only on a well-formed answer that omits it.
+rex_block_live() {
+  local session="$1" block="$2" out verdict i answer=""
+  command -v rex >/dev/null 2>&1 || return 2
+  if (( rex_ls_done == 0 )); then
+    rex_ls_json="$(bounded_rex ls --json)" || return 2
+    rex_ls_done=1
+  fi
+  verdict="$(jq -r --arg s "$session" '
+    if (.sessions | type) == "array" and all(.sessions[]; type == "object" and (.session_id | type) == "string")
+    then (if any(.sessions[]; .session_id == $s) then "yes" else "no" end) else "bad" end' <<< "$rex_ls_json" 2>/dev/null)" || return 2
+  [[ "$verdict" != "no" ]] || return 1
+  [[ "$verdict" == "yes" ]] || return 2
+  for (( i = 0; i < ${#rex_block_sessions[@]}; i++ )); do
+    [[ "${rex_block_sessions[$i]}" == "$session" ]] && answer="${rex_block_answers[$i]}"
+  done
+  if [[ -z "$answer" ]]; then
+    out="$(bounded_rex "do" -s "$session" -e 'return rex.session.list_blocks{}')" || return 2
+    rex_block_sessions+=("$session"); rex_block_answers+=("$out"); answer="$out"
+  fi
+  verdict="$(jq -r --arg b "$block" '
+    if (.blocks | type) == "array" and all(.blocks[]; type == "object" and (.block_id | type) == "string")
+    then (if any(.blocks[]; .block_id == $b) then "yes" else "no" end) else "bad" end' <<< "$answer" 2>/dev/null)" || return 2
+  [[ "$verdict" != "no" ]] || return 1
+  [[ "$verdict" == "yes" ]] || return 2
+  return 0
+}
+
+# Prints "<resolved worktree>\t<task>\t<role>" per worker whose block Rex still shows; never writes.
+# Returns 1, after a warning, when the directory, a record or Rex cannot be trusted.
+collect_live_worktrees() {
+  local home="${REX_TEAM_HOME:-${HOME:-}/.rex-team}" files f rc=0 out path resolved task role session block
+  [[ -d "$home" ]] || return 0
+  files="$(find -H "$home" -maxdepth 1 -name '*.json' 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then
+    warn "could not list the Rex team records in ${home} — restore access to that directory and stop again; until then live worker worktrees are unknown, so none is offered for removal"
+    return 1
+  fi
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    if [[ -L "$f" || ! -f "$f" ]]; then
+      warn "the Rex team record ${f} is a symlink or not a regular file — replace it with the real record or remove it, then stop again; until then live worker worktrees are unknown, so none is offered for removal"
+      return 1
+    fi
+    rc=0
+    out="$(jq -r --argjson want "$LIVE_RECORD_SCHEMA" '
+      def absolute: type == "string" and startswith("/");
+      def named: type == "string" and length > 0;
+      if .schema_version != $want then error("unsupported schema_version")
+      elif (.session | named | not) or (.workers | type) != "object" then error("session or workers is malformed")
+      elif ([.workers[] | select((.worktree | absolute | not) or (.block | named | not))] | length) > 0 then error("a worker worktree or block is malformed")
+      else (.task // "?") as $task | .session as $s | .workers | to_entries[] | "\(.value.worktree)\t\($task)\t\(.key)\t\($s)\t\(.value.block)" end' "$f" 2>/dev/null)" || rc=$?
+    if (( rc != 0 )); then
+      warn "could not use the Rex team record ${f} (unreadable, malformed, or not schema_version ${LIVE_RECORD_SCHEMA}) — inspect its permissions and JSON, run \`team status --task <task>\` to migrate an older record, or update coding-policy for a newer one; until then live worker worktrees are unknown, so none is offered for removal"
+      return 1
+    fi
+    while IFS=$'\t' read -r path task role session block; do
+      [[ -n "$path" ]] || continue
+      rc=0
+      rex_block_live "$session" "$block" || rc=$?
+      if (( rc == 2 )); then
+        warn "could not confirm with Rex that ${block} is live (task ${task}, role ${role}) — check the server with \`rex whoami\` and stop again; until then live worker worktrees are unknown, so none is offered for removal"
+        return 1
+      fi
+      (( rc == 0 )) || continue
+      if [[ -d "$path" ]]; then
+        resolved="$(cd "$path" && pwd -P)" || {
+          warn "could not enter the recorded worktree ${path} (task ${task}, role ${role}) — restore access to it and stop again; until then live worker worktrees are unknown, so none is offered for removal"
+          return 1
+        }
+        path="$resolved"
+      fi
+      printf '%s\t%s\t%s\n' "$path" "$task" "$role"
+    done <<< "$out"
+  done <<< "$files"
+  return 0
+}
+
 main() {
   local input active inside
-  local -a gone_branches=() wt_paths=() wt_branches=() wt_locked=() leftover=() orphaned=() spent_detached=() held=() changed=()
+  local -a gone_branches=() wt_paths=() wt_branches=() wt_locked=() leftover=() orphaned=() spent_detached=() held=() changed=() live_wts=() live_owners=()
   local -a blocking=() reports=()
 
   # jq is required to read stop_hook_active and to emit the block JSON safely.
@@ -126,6 +238,18 @@ main() {
     if [[ -z "$base" ]]; then
       warn "could not resolve origin's default branch — reporting only worktrees whose upstream is gone"
     fi
+    # A worktree a live Rex worker holds is never removable, whatever git says of it.
+    local live_out live_known=1
+    if (( ${#wt_paths[@]} == 0 )); then
+      live_out=""
+    elif live_out="$(collect_live_worktrees)"; then
+      local lp lt lr
+      while IFS=$'\t' read -r lp lt lr; do
+        [[ -z "$lp" ]] || { live_wts+=("$lp"); live_owners+=("task ${lt}, role ${lr}"); }
+      done <<< "$live_out"
+    else
+      live_known=0
+    fi
     # Only clean, merged worktrees are removable; a gone upstream proves neither.
     local spent
     for (( i = 0; i < ${#wt_paths[@]}; i++ )); do
@@ -134,11 +258,19 @@ main() {
         held+=("${p}$([[ -n "$b" ]] && printf ' (branch %s)' "$b" || printf ' (detached)') — locked")
         continue
       fi
+      local k
+      for (( k = 0; k < ${#live_wts[@]}; k++ )); do
+        [[ "${live_wts[$k]}" == "$p" ]] || continue
+        warn "${p} is held by a live Rex worker (${live_owners[$k]}) — not offered for removal; \`team down --task <task>\` releases it"
+        continue 2
+      done
       spent=0; SPENT_REASON="unreadable"
       if [[ -n "$base" ]] && worktree_is_spent "$p" "$b" "$base"; then spent=1; fi
       local named
       named="${p}$([[ -n "$b" ]] && printf ' (branch %s)' "$b" || printf ' (detached)')"
-      if (( spent )) && [[ -n "$b" ]]; then
+      if (( spent )) && (( live_known == 0 )); then
+        held+=("${named} — merged, but the Rex team records are unreadable, so removal is not offered")
+      elif (( spent )) && [[ -n "$b" ]]; then
         orphaned+=("${p} (branch ${b}, nothing ${base#refs/remotes/} lacks)")
       elif (( spent )); then
         spent_detached+=("${p} (detached, nothing ${base#refs/remotes/} lacks)")
@@ -357,9 +489,9 @@ build_branch_findings() {
   return 0
 }
 
-# Diagnostics on the CHANGED set only: uncommitted .sh/.py files. Skips silently
+# Diagnostics on the CHANGED set only: uncommitted .sh/.py/.rs files. Skips silently
 # when nothing lintable changed. shellcheck the .sh at warning severity and
-# above (info/style notes are report-only), pyright the .py; findings block. A
+# above (info/style notes are report-only), pyright the .py, cargo fmt and clippy the .rs crates; findings block. A
 # required engine being absent is also blocking (rules/language-
 # diagnostics.md Install, Don't Skip — the gate cannot clear findings without it).
 run_changed_diagnostics() {
@@ -376,11 +508,12 @@ run_changed_diagnostics() {
   (( ${#changed[@]} > 0 )) || return 0
 
   local f out
-  local -a sh_files=() py_files=()
+  local -a sh_files=() py_files=() rs_files=()
   for f in "${changed[@]}"; do
     case "$f" in
       *.sh) sh_files+=("$f") ;;
       *.py) py_files+=("$f") ;;
+      *.rs) rs_files+=("$f") ;;
     esac
   done
 
@@ -456,10 +589,78 @@ run_changed_diagnostics() {
       blocking+=("pyright is not installed but changed .py files need checking — install pyright to clear the pre-handoff diagnostics gate (rules/language-diagnostics.md).")
     fi
   fi
+
+  if (( ${#rs_files[@]} > 0 )); then
+    run_rust_diagnostics "${rs_files[@]}"
+  fi
   return 0
 }
 
-# Populate `changed` with uncommitted .sh/.py files: tracked changes vs HEAD (or
+# Walks up from <file> to the nearest Cargo.toml inside the repository; prints its path.
+nearest_manifest() { # <file>
+  local dir="${1%/*}"
+  [[ "$dir" != "$1" ]] || dir="."
+  while :; do
+    if [[ -f "${dir}/Cargo.toml" ]]; then printf '%s\n' "${dir}/Cargo.toml"; return 0; fi
+    [[ "$dir" != "." ]] || return 1
+    if [[ "$dir" == */* ]]; then dir="${dir%/*}"; else dir="."; fi
+  done
+}
+
+# cargo_bounded <budget> <crate dir> <args...>: cargo in the crate's directory (its rust-toolchain.toml and
+# config apply), under the deadline, stdout and stderr together; 124 is the deadline.
+cargo_bounded() {
+  local budget="$1" dir="$2"; shift 2
+  (cd "$dir" && RUSTUP_AUTO_INSTALL=0 bash "${HOOK_DIR}/bounded-run.sh" "$budget" cargo "$@" 2>&1 </dev/null)
+}
+
+# run_rust_diagnostics <.rs files...>: fmt and clippy per crate that holds a changed file, inside one total budget.
+run_rust_diagnostics() {
+  local f manifest dir out rc left started=$SECONDS step
+  local -a manifests=()
+  if [[ "${STOP_HYGIENE_RUST:-}" != 1 ]]; then
+    warn "$# changed .rs file(s) were not checked (${*}): cargo fmt and clippy can run the repository's own code, so run the diagnostics gate by hand, or set STOP_HYGIENE_RUST=1 for a trusted repository"
+    return 0
+  fi
+  for f in "$@"; do
+    if manifest="$(nearest_manifest "$f")"; then
+      in_list "$manifest" ${manifests[@]+"${manifests[@]}"} || manifests+=("$manifest")
+    else
+      warn "no Cargo.toml above ${f} — add the crate manifest or run rustfmt and clippy by hand; the Rust checks skipped it"
+    fi
+  done
+  (( ${#manifests[@]} > 0 )) || return 0
+  if ! command -v cargo >/dev/null 2>&1; then
+    blocking+=("cargo is not installed but changed .rs files need checking — install Rust (https://rustup.rs) to clear the pre-handoff diagnostics gate (rules/language-diagnostics.md).")
+    return 0
+  fi
+  for manifest in "${manifests[@]}"; do
+    dir="${manifest%/*}"
+    [[ "$dir" != "$manifest" ]] || dir="."
+    for step in fmt clippy; do
+      left=$(( RUST_TOTAL_BUDGET_SEC - (SECONDS - started) ))
+      if (( left < 1 )); then
+        warn "the ${RUST_TOTAL_BUDGET_SEC}s Rust budget is spent — cargo ${step} on ${manifest} did not run; run it by hand before handoff"
+        continue
+      fi
+      (( left <= RUST_CALL_BUDGET_SEC )) || left="$RUST_CALL_BUDGET_SEC"
+      rc=0
+      if [[ "$step" == fmt ]]; then
+        out="$(cargo_bounded "$left" "$dir" fmt --check --manifest-path Cargo.toml -- --color never)" || rc=$?
+      else
+        out="$(cargo_bounded "$left" "$dir" clippy --all-targets --locked --quiet --color never --manifest-path Cargo.toml -- -D warnings)" || rc=$?
+      fi
+      if (( rc == 124 )); then
+        warn "cargo ${step} on ${manifest} passed its ${left}s deadline — run it by hand before handoff"
+      elif (( rc != 0 )); then
+        blocking+=("cargo ${step} findings for ${manifest} — fix before handoff:"$'\n'"${out}")
+      fi
+    done
+  done
+  return 0
+}
+
+# Populate `changed` with uncommitted .sh/.py/.rs files: tracked changes vs HEAD (or
 # the index in an unborn repo) plus untracked files, NUL-safe.
 collect_changed_lintable() {
   # NUL-safe capture via a temp file so the producer's exit status stays
@@ -470,15 +671,15 @@ collect_changed_lintable() {
 
   rc=0
   if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
-    git diff --name-only -z --diff-filter=ACMR HEAD -- '*.sh' '*.py' > "$tmp" || rc=$?
+    git diff --name-only -z --diff-filter=ACMR HEAD -- '*.sh' '*.py' '*.rs' > "$tmp" || rc=$?
   else
-    git diff --name-only -z --diff-filter=ACMR --cached -- '*.sh' '*.py' > "$tmp" || rc=$?
+    git diff --name-only -z --diff-filter=ACMR --cached -- '*.sh' '*.py' '*.rs' > "$tmp" || rc=$?
   fi
   (( rc == 0 )) || warn "git diff failed (exit ${rc}) — changed-set diagnostics may be incomplete"
   while IFS= read -r -d '' f; do changed+=("$f"); done < "$tmp"
 
   rc=0
-  git ls-files -z --others --exclude-standard -- '*.sh' '*.py' > "$tmp" || rc=$?
+  git ls-files -z --others --exclude-standard -- '*.sh' '*.py' '*.rs' > "$tmp" || rc=$?
   (( rc == 0 )) || warn "git ls-files failed (exit ${rc}) — untracked changes may be missed"
   while IFS= read -r -d '' f; do changed+=("$f"); done < "$tmp"
 

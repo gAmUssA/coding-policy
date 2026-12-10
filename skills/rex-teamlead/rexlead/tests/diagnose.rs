@@ -1,6 +1,6 @@
 //! `team diagnose`: the judge's ruling on an exhausted fix loop, through a
 //! real developer branch and real detached checkouts for the investigator
-//! and the judge. Ported from test_team.py DiagnoseTest; the fix rounds and
+//! and the judge. The fix rounds and
 //! assignments `assign` would record are built by the fixture, each stamped
 //! a millisecond after the last so the investigation follows the attempt.
 

@@ -380,6 +380,8 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             model.as_ref(),
             effort.as_ref(),
             safe,
+            read_only,
+            reference.as_ref(),
         );
     }
     let writers: Vec<&str> = records::workers(&record)
@@ -645,6 +647,8 @@ fn reconnect(
     model: Option<&Text>,
     effort: Option<&Text>,
     safe: bool,
+    read_only: bool,
+    reference: Option<&Text>,
 ) -> Result<Value, Failure> {
     let workers = records::workers(record);
     if adviser_role(role)
@@ -688,6 +692,36 @@ fn reconnect(
                     format!(
                         "{role} was started with {flag} {shown}, not {} — `team down --task {task} --role {role}`, then spawn again",
                         asked.to_lossy()
+                    ),
+                ));
+            }
+        }
+        if read_only == records::is_writer(held) {
+            let (held_is, asked_is) = if read_only {
+                ("a writer", "read-only")
+            } else {
+                ("read-only", "a writer")
+            };
+            return Err(Failure::team(
+                "tier_mismatch",
+                format!(
+                    "{role} is {held_is}, not {asked_is} — `team down --task {task} --role {role}`, then spawn again"
+                ),
+            ));
+        }
+        if let Some(asked) = reference.filter(|r| !r.is_empty()) {
+            // Resolve the ref as a fresh spawn does, so a branch or tag is compared by the commit it names now.
+            let repo = path_of(&text_field(record, "repo")?)?;
+            let rev: [OsString; 2] = ["rev-parse".into(), os_arg(asked)?];
+            let now = git::git(&repo, &rev)?;
+            let had = held.get("commit").and_then(Value::as_text);
+            if had.map(|h| h.to_lossy()).as_deref() != Some(now.as_str()) {
+                return Err(Failure::team(
+                    "tier_mismatch",
+                    format!(
+                        "{role} is checked out at {}, not {} — `team down --task {task} --role {role}`, then spawn again at the new commit",
+                        had.map(Text::to_lossy).unwrap_or_default(),
+                        now
                     ),
                 ));
             }

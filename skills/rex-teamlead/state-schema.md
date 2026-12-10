@@ -3,7 +3,7 @@
 Owner: the Rust `rexlead` binary in `skills/rex-teamlead/rexlead` (the `team` command,
 run through `rex-team.sh`; docs/adr/0049-rexlead-cutover-to-rust.md). It is the
 only writer. It is the only reader that migrates; `rexlead-stop`
-(the Stop gate, `skills/rex-teamlead/rexlead/src/hook.rs`, run by `hooks/rex-team-stop.sh`), `rexlead --session-start-status` (Session-Start Reader, below) and the `board` command
+(the Stop gate, `skills/rex-teamlead/rexlead/src/hook.rs`, run by `hooks/rex-team-stop.sh`), `rexlead --session-start-status` (Session-Start Reader, below), `hooks/stop-handoff-hygiene.sh` (Worktree Reader, below) and the `board` command
 (`skills/rex-teamlead/rexlead/src/board.rs`) are non-owner readers, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`),
@@ -199,7 +199,7 @@ agent and its latest outcome.
 - `status` reports each worker's recorded `block` as it stands, never a live check that the block exists.
 - `check` writes the worker's `check` only after its runs are classified; a refused `check` writes nothing. A recorded `check` reports what ran at `candidate`, never that the branch is still there.
 - `up` on a task whose session is gone opens a new session and keeps the base and the workers; their tabs are gone until `down` forgets them.
-- `spawn` of a role whose worker is live reconnects to it; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
+- `spawn` of a role whose worker is live reconnects to it, unless its `--ref`, resolved as a fresh spawn resolves it, names another commit than the recorded `commit` or the other of writer and read-only, which is exit 1 `tier_mismatch`; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
 - `down` closes each live tab, removes a read-only checkout with `--force` only after `git worktree list` shows it is still detached at the recorded `commit`, keeps a writer's worktree, and forgets each worker once its own cleanup succeeded; a checkout it cannot remove keeps its worker recorded and fails the command with `worktree_remove_failed`, so the next `down` retries it. Reports stay. Its result names the task's `session` and the `workers_left` count; it never closes the session (`skills/rex-teamlead/SKILL.md` Step 23).
 
 ## Worker Environment
@@ -214,6 +214,7 @@ whose profile may export API keys, so `spawn` removes them inside the argv itsel
 - A pi worker also starts without the cloud credentials pi's bundled AWS and Google SDKs read (`PI_UNSET_ENV`: the `AWS_*` key, session, profile, role, container and file variables, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_GENAI_ACCESS_TOKEN`, `CLOUDSDK_CONFIG`). Other kinds keep those for the work itself; the Bedrock and Vertex switches they read are removed.
 - Not removed: subscription logins (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, copilot's `GH_TOKEN`/`GITHUB_TOKEN`) and base URLs.
 - The removal applies to every agent kind in allow-all and `--safe` mode alike; no flag keeps a variable.
+- Every file a record names (a dispatch's report, a stowed note, a retrospective) is read as a regular file of at most 16 MiB, opened without following a symlink and without blocking: a symlink, FIFO, device, directory or larger file is unreadable, as a missing one is, and a command that needs it fails visibly rather than hang.
 - A repeated `spawn` that reconnects to a live worker (`reused: true`) launches nothing. The reported `launch` is rebuilt from the recorded `launch_mode`: `ask-first` reports claude's ask-first flags, `allow-all` the allow-all flags, `legacy` the agent argv with no permission flags. A repeated `spawn --safe` against a `legacy` claude worker is `tier_mismatch`. A repeated `spawn` without `--safe` against a `legacy` worker reconnects. A worker started by an earlier plugin version keeps the environment and model it started with until `down` and a fresh `spawn`. A follow-up live check uses a fresh spawn.
 - The record stores none of it: the launch environment is fixed by the plugin version, not by the record.
 
@@ -301,6 +302,19 @@ cannot be listed (only a missing one holds no records), and a `rexlead-stop` tha
 reaches no verdict (a thread that cannot start or panics, or a verdict it cannot
 write) exits non-zero, which the wrapper answers the same way. A stowed note must be
 strictly newer than the assignment or obligation it covers.
+
+## Worktree Reader
+
+`hooks/stop-handoff-hygiene.sh` is a non-owner reader. It reads every `$REX_TEAM_HOME/*.json`
+and never locks, migrates or writes one. A record needs exactly the current `schema_version`
+(`LIVE_RECORD_SCHEMA` in the hook, 13, raised with `SCHEMA_VERSION`; an older or newer record is
+no usable state), a non-empty `session`, an object `workers`, and a non-empty `block` and an
+absolute `worktree` on every worker. It then asks the live Rex server whether each worker's
+`block` is still in its `session` (`rex ls --json`, then `rex do ... list_blocks`, each under
+`hooks/bounded-run.sh`): a live block keeps its worktree off the removal report, a block or
+session Rex no longer shows protects nothing, and the record alone proves nothing. Any other
+record, a symlink or non-regular `*.json` entry, an unlistable directory, or a Rex that cannot
+answer in time makes live worktrees unknown: it warns and offers no worktree for removal.
 
 ## Session-Start Reader
 

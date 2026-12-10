@@ -1,4 +1,4 @@
-//! Record-level helpers every command shares, ported from `team.py` `Team`:
+//! Record-level helpers every command shares:
 //! a worker's report delivery, fix allowance, ledger facts, obligations and
 //! the retrospective cadence. Each reads or edits a validated record; the
 //! `*_saved` forms take the task's lock, read the record fresh and save it.
@@ -42,10 +42,22 @@ pub fn os_path(text: &Text) -> Result<PathBuf, &'static str> {
     Ok(PathBuf::from(OsString::from_vec(bytes)))
 }
 
-/// Python `Path(text).read_bytes()`: the file's bytes, or the failure Python raises.
+/// Largest file a record may name (a report, a note): a bigger one reads as unreadable.
+pub const NAMED_FILE_CAP: u64 = 16 * 1024 * 1024;
+
+/// The bytes of the regular file a record names. A worker writes these files, so a symlink, a FIFO,
+/// a device or an oversize file is refused (an `OSError` to every caller) instead of hanging the
+/// lead's Stop gate or filling memory.
 pub fn read_bytes(text: &Text) -> Result<Vec<u8>, ReadError> {
+    use crate::regular::{Refusal, read};
     let path = os_path(text).map_err(ReadError::Value)?;
-    std::fs::read(path).map_err(ReadError::Os)
+    read(&path, NAMED_FILE_CAP).map_err(|refusal| match refusal {
+        Refusal::Missing => ReadError::Os(io::Error::from_raw_os_error(libc::ENOENT)),
+        Refusal::Open(err) | Refusal::Read(err) => ReadError::Os(err),
+        Refusal::Symlink => ReadError::Os(io::Error::other("a symbolic link is not read")),
+        Refusal::NotRegular => ReadError::Os(io::Error::other("not a regular file")),
+        Refusal::TooLarge => ReadError::Os(io::Error::other("larger than the read cap")),
+    })
 }
 
 /// Why a file a record names could not be read.
@@ -435,5 +447,75 @@ mod tests {
             os_path(&Text::from_units(vec![0xD800])),
             Err("UnicodeEncodeError")
         );
+    }
+}
+
+#[cfg(test)]
+mod named_file_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rexlead-named-{}-{name}", std::process::id()));
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => panic!("cannot clear {}: {error}", dir.display()),
+        }
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn remove(dir: &std::path::Path) {
+        if let Err(error) = std::fs::remove_dir_all(dir) {
+            panic!("cannot remove {}: {error}", dir.display());
+        }
+    }
+
+    fn text(path: &std::path::Path) -> Text {
+        Text::from(path.to_str().expect("utf-8 scratch path"))
+    }
+
+    #[test]
+    fn a_regular_file_reads_and_a_fifo_a_symlink_and_a_directory_are_refused() {
+        let dir = scratch("kinds");
+        let file = dir.join("report.md");
+        std::fs::write(&file, "task-nonce: n\n").expect("write");
+        assert_eq!(
+            read_bytes(&text(&file)).expect("regular"),
+            b"task-nonce: n\n"
+        );
+
+        let fifo = dir.join("fifo.md");
+        let c_path = std::ffi::CString::new(fifo.to_str().expect("utf-8")).expect("c string");
+        // SAFETY: `c_path` is a valid NUL-terminated path and mkfifo reads it only for the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        assert!(matches!(read_bytes(&text(&fifo)), Err(ReadError::Os(_))));
+
+        let link = dir.join("link.md");
+        symlink(&file, &link).expect("symlink");
+        assert!(matches!(read_bytes(&text(&link)), Err(ReadError::Os(_))));
+        assert!(matches!(read_bytes(&text(&dir)), Err(ReadError::Os(_))));
+
+        let missing = read_bytes(&text(&dir.join("absent.md")));
+        assert!(
+            matches!(missing, Err(ReadError::Os(ref e)) if e.kind() == io::ErrorKind::NotFound)
+        );
+        remove(&dir);
+    }
+
+    #[test]
+    fn a_report_that_is_a_fifo_is_not_delivered_and_never_blocks() {
+        let dir = scratch("delivery");
+        let fifo = dir.join("report.md");
+        let c_path = std::ffi::CString::new(fifo.to_str().expect("utf-8")).expect("c string");
+        // SAFETY: `c_path` is a valid NUL-terminated path and mkfifo reads it only for the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let mut dispatch = Object::new();
+        dispatch.insert("report", Value::Str(text(&fifo)));
+        dispatch.insert("nonce", Value::Str(Text::from("n")));
+        let result = delivery(&dispatch);
+        assert!(result.is_err(), "{result:?}");
+        remove(&dir);
     }
 }

@@ -6,16 +6,26 @@ name: Publish Plugin
 # gated pre-merge by tests.yml's changelog-fragment job.
 #
 # Steps, in order:
-#   1. Check out the CURRENT tip of main, not the triggering SHA: a run queued
-#      behind another publish must see the release commit that run pushed, or
-#      it would re-assemble fragments already consumed.
+#   1. The `rust` job checks out the CURRENT tip of main, not the triggering SHA:
+#      a run queued behind another publish must see the release commit that run
+#      pushed, or it would re-assemble fragments already consumed. It runs the
+#      Rust checks on that tip on a macOS Apple Silicon runner and passes the
+#      tip's SHA on; the `publish` job checks out exactly that SHA, so what the
+#      registry receives is what the checks ran on (docs/adr/0057).
+#      scripts/check-gated-tip.sh fails the job when a release commit already sits
+#      after that SHA (an earlier attempt pushed it): re-run ALL jobs of the push
+#      run, never only the failed ones. Only a push run pushes or publishes; a
+#      dispatch is a dry run. A merge that lands meanwhile is
+#      fine: push-release.sh lands the release commit on the new tip from a
+#      throwaway worktree, leaving the published checkout on the gated source.
 #   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
 #   3. scripts/assemble-release.sh: with pending fragments it bumps both
 #      manifests from max(registry, manifest), heads a CHANGELOG entry and
 #      deletes the fragments; with none it changes nothing.
 #   4. scripts/push-release.sh (only after an assembly): commits
 #      `chore(release): <version>` as github-actions[bot] and pushes to main,
-#      rebasing once if a merge landed meanwhile. A push made with the
+#      landing it on a later tip from a throwaway worktree if a merge landed
+#      meanwhile. A push made with the
 #      workflow's GITHUB_TOKEN does not trigger new workflow runs, so the
 #      release commit cannot loop back into this workflow.
 #   5. scripts/bundle-rexlead.sh writes the rexlead source bundle into the
@@ -39,19 +49,50 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-plugin
+  # A dispatch is a dry run and never queues behind, or in front of, a real publication.
+  group: ${{ github.event_name == 'push' && 'publish-plugin' || format('publish-dry-run-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
+  rust:
+    # macos-15 is an arm64 image, the one platform rexlead builds on (docs/adr/0047-rexlead-in-rust.md).
+    # Move this label to the next arm64 macOS image when GitHub retires it.
+    runs-on: macos-15
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # main on a push; a dispatch is a dry run that pins its own branch, so a change to this
+          # workflow can run end to end before it merges, with no push and no publication.
+          ref: ${{ github.event_name == 'push' && 'main' || github.ref }}
+      - name: Pin the source the checks run on
+        id: pin
+        run: |
+          sha="$(git rev-parse HEAD)" || { echo "::error::git rev-parse HEAD failed — re-run the workflow"; exit 1; }
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::git rev-parse HEAD did not name a commit ('${sha}') — re-run the workflow"
+            exit 1
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/rust-checks
+
   publish:
+    needs: rust
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ needs.rust.outputs.sha }}
           fetch-depth: 0
+
+      - name: No release commit since the checked source
+        env:
+          GATED_SHA: ${{ needs.rust.outputs.sha }}
+          BRANCH: ${{ github.event_name == 'push' && 'main' || github.ref_name }}
+        run: bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$BRANCH"
 
       - uses: tesslio/setup-tessl@v2
         with:
@@ -89,7 +130,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Commit and push the release
-        if: steps.assemble.outputs.assembled == 'true'
+        if: steps.assemble.outputs.assembled == 'true' && github.event_name == 'push'
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
         run: bash scripts/push-release.sh "$VERSION"
@@ -111,5 +152,5 @@ jobs:
         run: bash scripts/bundle-rexlead.sh
 
       - name: Publish
-        if: steps.assemble.outputs.publish == 'true'
+        if: steps.assemble.outputs.publish == 'true' && github.event_name == 'push'
         run: tessl plugin publish
