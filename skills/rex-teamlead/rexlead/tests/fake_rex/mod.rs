@@ -603,6 +603,8 @@ pub struct Fixture {
     pub offset: Rc<Cell<f64>>,
     pub timings: Cell<Timings>,
     pub which: RefCell<Which>,
+    /// How each command's record saves flush the records directory; `None` is the real flush.
+    pub directory_sync: Cell<Option<rexlead::store::DirectorySync>>,
     pub expects_retro_refusal: Cell<bool>,
     unchecked: RefCell<Vec<Vec<String>>>,
 }
@@ -641,6 +643,7 @@ impl Fixture {
             nonces: Rc::new(Cell::new(0xA11CE)),
             offset: Rc::new(Cell::new(0.0)),
             timings: Cell::new(Timings::default()),
+            directory_sync: Cell::new(None),
             which: RefCell::new(Rc::new(|_: &str| true)),
             expects_retro_refusal: Cell::new(false),
             unchecked: RefCell::new(Vec::new()),
@@ -684,6 +687,7 @@ impl Fixture {
             transport: Rc::new(FakeTransport(fake.clone())),
             which: self.which.borrow().clone(),
             timings: self.timings.get(),
+            directory_sync: self.directory_sync.get(),
         };
         let _only = exclusive();
         let outcome = rexlead::run_with_seams(

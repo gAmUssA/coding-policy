@@ -90,6 +90,8 @@ pub struct Seams {
     pub transport: Rc<dyn Transport>,
     pub which: Rc<dyn Fn(&str) -> bool>,
     pub timings: Timings,
+    /// How a record save flushes the records directory; `None` is `File::sync_all`.
+    pub directory_sync: Option<crate::store::DirectorySync>,
 }
 
 impl Seams {
@@ -99,6 +101,7 @@ impl Seams {
             transport: Rc::new(ProcessTransport::default()),
             which: Rc::new(|name| which(name, std::env::var_os("PATH").as_deref())),
             timings: Timings::default(),
+            directory_sync: None,
         }
     }
 }

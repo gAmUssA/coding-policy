@@ -47,10 +47,14 @@ struct Held {
     count: usize,
 }
 
+/// How a save flushes the records directory: `File::sync_all`, or a test's failing stand-in.
+pub type DirectorySync = fn(&File) -> io::Result<()>;
+
 /// The records under one home directory.
 pub struct Store {
     home: PathBuf,
     held: Mutex<HashMap<(ThreadId, String), Held>>,
+    directory_sync: DirectorySync,
 }
 
 /// A held lock, released when the last guard of its thread drops.
@@ -123,7 +127,13 @@ impl Store {
         Store {
             home: python_path(home.as_ref()),
             held: Mutex::new(HashMap::new()),
+            directory_sync: File::sync_all,
         }
+    }
+
+    /// Replace how a save flushes the records directory: the filesystem seam the tests fail on purpose.
+    pub fn set_directory_sync(&mut self, sync: DirectorySync) {
+        self.directory_sync = sync;
     }
 
     pub fn home(&self) -> &Path {
@@ -321,7 +331,7 @@ impl Store {
             }
         }
         // The rename is durable only once the directory entry is: without this a power loss can roll the record back.
-        directory.sync_all()?;
+        (self.directory_sync)(&directory)?;
         Ok(())
     }
 
@@ -465,6 +475,25 @@ mod tests {
             Err("io_failed".to_string())
         );
         assert_eq!((kept, leftovers.len()), (first, 0));
+    }
+
+    /// The directory is flushed after the rename: a flush that fails is the save's failure, and the record is already replaced.
+    #[test]
+    fn a_failed_directory_sync_after_the_rename_fails_the_save_with_the_record_published() {
+        let home = std::env::temp_dir().join(format!("rexlead-store-flush-{}", std::process::id()));
+        fs::create_dir_all(&home).expect("home");
+        let mut store = Store::new(&home);
+        store.set_directory_sync(|_| Err(io::Error::from_raw_os_error(libc::EIO)));
+        let lock = store.lock("t1", true).expect("lock");
+        let saved = store.save(&Object::from_pairs([("task", Value::str("t1"))]), &lock);
+        let published = fs::read_to_string(store.path("t1")).expect("record");
+        drop(lock);
+        fs::remove_dir_all(&home).expect("clean");
+        assert_eq!(
+            saved.map_err(|f| f.code().to_string()),
+            Err("io_failed".to_string())
+        );
+        assert!(published.contains("\"task\": \"t1\""), "{published}");
     }
 
     #[test]

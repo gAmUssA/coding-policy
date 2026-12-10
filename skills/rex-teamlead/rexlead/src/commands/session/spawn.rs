@@ -516,6 +516,22 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             return Err(failure);
         }
         Err(failure) => {
+            // A save can fail after its rename landed: a record that names this launch keeps its tab and worktree.
+            let published = ctx.store.load(&task, true).is_ok_and(|record| {
+                records::workers(&record)
+                    .get(role.as_str())
+                    .and_then(Value::as_object)
+                    .and_then(|w| w.get("block"))
+                    == Some(&Value::Str(block.clone()))
+            });
+            if published {
+                return Err(with_note(
+                    failure,
+                    &format!(
+                        "the record names this worker: tab {label} and its worktree stay — `team status --task {task}` shows it"
+                    ),
+                ));
+            }
             // The tab runs with no record: close it, and only then remove what this call created.
             let undo = match team.rex.close(&session, &block) {
                 Ok(()) => unprovision(&repo, &path, branch.as_deref(), created.0, created.1)

@@ -2746,3 +2746,23 @@ fn test_a_record_that_cannot_be_saved_after_the_launch_closes_the_tab() {
         }
     }
 }
+
+#[test]
+fn test_a_seat_saved_but_not_flushed_keeps_the_tab_and_worktree_the_record_names() {
+    let f = Fixture::new("sp-seat-unflushed");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    // The rename lands, the directory flush fails: the record already names the worker.
+    f.directory_sync
+        .set(Some(|_| Err(std::io::Error::from_raw_os_error(libc::EIO))));
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "io_failed"), "{:?}", ran.err);
+    assert!(
+        ran.message().contains("the record names this worker"),
+        "{}",
+        ran.message()
+    );
+    assert_eq!(s(&f.state(), &["workers", "dev", "block"]), FIRST_BLOCK);
+    assert!(fake.closed().is_empty());
+    assert!(worktree(&f, "dev").exists());
+}

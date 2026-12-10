@@ -78,6 +78,9 @@ pub fn run_with_seams(
 ) -> Outcome {
     run_in(argv, env, |rex| {
         let mut ctx = Ctx::new(env, rex, clock, nonce);
+        if let Some(sync) = seams.directory_sync {
+            ctx.store.set_directory_sync(sync);
+        }
         ctx.session = Some(seams);
         ctx
     })
