@@ -6,7 +6,8 @@
 //! a terminal's signal never reaches it: the wait holds [`Interrupts`]. At the
 //! deadline, or on SIGINT, SIGTERM or SIGHUP, the whole group is killed, the
 //! child is reaped and its pipes are never waited for. Inside a `check` the
-//! interrupt answers `ErrorKind::Interrupted`; outside one the signal is
+//! interrupt answers `ErrorKind::Interrupted`; outside one, a signal caught on
+//! any return path (a finished child, a deadline, a failed read included) is
 //! raised again once the group is dead, so the command still dies of it. A
 //! read error or a reader that panicked is an I/O error, never short output.
 
@@ -127,8 +128,44 @@ fn run_inner(
     // Outside a `check`, this wait holds the handlers itself: a signal must end the child's group before it ends rexlead.
     let owned = (!Interrupts::active()).then(Interrupts::install);
     // Its own group: a deadline ends the helpers it started (`gh`, `git`) with it, as `git::run` does.
-    let mut child = command.process_group(0).spawn()?;
-    let group = i32::try_from(child.id()).unwrap_or(0);
+    let ran = match command.process_group(0).spawn() {
+        Ok(mut child) => {
+            let group = i32::try_from(child.id()).unwrap_or(0);
+            (group, wait(&mut child, group, timeout, cap))
+        }
+        Err(failure) => (0, Err(failure)),
+    };
+    match owned {
+        Some(guard) => release(guard, ran.0, ran.1),
+        None => ran.1,
+    }
+}
+
+/// Drops the handlers a run installed. A signal they caught, on any return path,
+/// kills the child's group, then is raised again under the restored disposition.
+fn release(guard: Interrupts, group: i32, ran: io::Result<Timed>) -> io::Result<Timed> {
+    let caught = Interrupts::fired();
+    if caught {
+        kill_group_or_warn(group);
+    }
+    drop(guard);
+    // A signal caught between that look and the drop is raised too.
+    if Interrupts::fired() {
+        if !caught {
+            kill_group_or_warn(group);
+        }
+        if let Some(signal) = Interrupts::signal() {
+            // SAFETY: raise has no memory preconditions.
+            unsafe { libc::raise(signal) };
+        }
+    }
+    // Still running: the restored disposition ignores or handles the signal, so the run answers as it ended.
+    ran
+}
+
+/// Waits on a spawned `child` until it is done, its deadline passes or an
+/// interrupt fires. The child is reaped on every return.
+fn wait(child: &mut Child, group: i32, timeout: Duration, cap: Option<u64>) -> io::Result<Timed> {
     let mut out = Some(match cap {
         Some(cap) => capped_reader(child.stdout.take(), cap),
         None => reader(child.stdout.take()),
@@ -142,7 +179,7 @@ fn run_inner(
             status = match child.try_wait() {
                 Ok(status) => status,
                 Err(failure) => {
-                    end_group(group, &mut child, None);
+                    end_group(group, child, None);
                     return Err(failure);
                 }
             };
@@ -156,7 +193,7 @@ fn run_inner(
             match collect(finished) {
                 Ok(bytes) => stdout = Some(bytes),
                 Err(failure) => {
-                    end_group(group, &mut child, status);
+                    end_group(group, child, status);
                     return Err(failure);
                 }
             }
@@ -172,32 +209,28 @@ fn run_inner(
             });
         }
         if Instant::now() >= deadline {
-            end_group(group, &mut child, status);
+            end_group(group, child, status);
             return Ok(Timed::TimedOut);
         }
         if interrupted() {
-            // An interrupted `check` stops waiting on its child; the check then answers `check_interrupted`.
-            end_group(group, &mut child, status);
-            if let Some(guard) = owned {
-                // The previous dispositions return with the guard; the signal then ends rexlead as it would have.
-                drop(guard);
-                if let Some(signal) = Interrupts::signal() {
-                    // SAFETY: raise has no memory preconditions.
-                    unsafe { libc::raise(signal) };
-                }
-            }
+            // The wait stops on its child; a `check` then answers `check_interrupted`, and an owned guard raises the signal.
+            end_group(group, child, status);
             return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
         std::thread::sleep(POLL);
     }
 }
 
-/// SIGKILL the child's process group, a descendant that outlived the child
-/// included, then reap the child unless `status` says it was reaped already.
-fn end_group(group: i32, child: &mut Child, status: Option<ExitStatus>) {
+fn kill_group_or_warn(group: i32) {
     if !kill_group(group) {
         eprintln!("rexlead: could not kill the process group {group}");
     }
+}
+
+/// SIGKILL the child's process group, a descendant that outlived the child
+/// included, then reap the child unless `status` says it was reaped already.
+fn end_group(group: i32, child: &mut Child, status: Option<ExitStatus>) {
+    kill_group_or_warn(group);
     if status.is_none() {
         kill_and_reap(child);
     }

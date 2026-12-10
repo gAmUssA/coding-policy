@@ -438,94 +438,103 @@ fn the_session_start_status_is_one_private_argument_outside_the_team_parser() {
     assert!(written.is_empty(), "the status mode wrote {written:?}");
 }
 
-/// Whether `pid` is gone or a zombie within `bound`: an orphan is reaped asynchronously.
-fn ended_within(pid: i32, bound: std::time::Duration) -> bool {
-    let deadline = std::time::Instant::now() + bound;
-    loop {
-        // SAFETY: kill with signal 0 only checks that `pid` exists.
-        let gone = unsafe { libc::kill(pid, 0) } != 0;
-        let zombie = Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().starts_with('Z'));
-        if gone || zombie {
-            return true;
-        }
-        if std::time::Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+/// `rexlead up` in a fresh repo with `rex` the script `body`, which reaches the
+/// test on fd 3; the test's copy of that pipe's write end is closed once spawned.
+fn up_with_rex(scratch: &Scratch, body: &str) -> (std::process::Child, std::io::PipeReader) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    let repo = scratch.0.join("repo");
+    fs::create_dir_all(&repo).expect("repo");
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .status()
+        .expect("git init");
+    assert!(init.success());
+    let rex = scratch.0.join("rex");
+    fs::write(&rex, format!("#!/bin/sh\n{body}\n")).expect("fake rex");
+    fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    let fd = writer.as_raw_fd();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rexlead"));
+    command
+        .args(["up", "--task", "t1", "--repo"])
+        .arg(&repo)
+        .env_clear()
+        .env("HOME", scratch.0.join("home"))
+        .env("REX_TEAM_HOME", scratch.0.join("state"))
+        .env("REX_TEAM_REX_BIN", &rex)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .current_dir(&scratch.0)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: dup2 is async-signal-safe and touches only this child's descriptor table.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(fd, 3) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
+    let child = command.spawn().expect("rexlead");
+    drop(writer);
+    (child, reader)
 }
+
+const SIGNALS: [(i32, &str); 3] = [
+    (libc::SIGINT, "INT"),
+    (libc::SIGTERM, "TERM"),
+    (libc::SIGHUP, "HUP"),
+];
 
 /// A signal that ends `rexlead` outside `check` ends the `rex` call it was waiting on first:
 /// that call runs in its own process group, which the terminal's signal never reaches.
 #[test]
 fn a_signal_that_ends_rexlead_ends_the_rex_call_it_was_waiting_on() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::BufRead;
     use std::os::unix::process::ExitStatusExt;
-    let bound = std::time::Duration::from_secs(5);
-    for (signal, name) in [
-        (libc::SIGINT, "SIGINT"),
-        (libc::SIGTERM, "SIGTERM"),
-        (libc::SIGHUP, "SIGHUP"),
-    ] {
+    for (signal, name) in SIGNALS {
         let scratch = Scratch::new(&format!("signal-{name}"));
-        let repo = scratch.0.join("repo");
-        fs::create_dir_all(&repo).expect("repo");
-        let init = Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&repo)
-            .status()
-            .expect("git init");
-        assert!(init.success());
-        let pidfile = scratch.0.join("rex.pid");
-        let rex = scratch.0.join("rex");
-        fs::write(
-            &rex,
-            format!(
-                "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
-                pidfile.display()
-            ),
-        )
-        .expect("fake rex");
-        fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).expect("chmod");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rexlead"))
-            .args(["up", "--task", "t1", "--repo"])
-            .arg(&repo)
-            .env_clear()
-            .env("HOME", scratch.0.join("home"))
-            .env("REX_TEAM_HOME", scratch.0.join("state"))
-            .env("REX_TEAM_REX_BIN", &rex)
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .current_dir(&scratch.0)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("rexlead");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let mut hung: Option<i32> = None;
-        while hung.is_none() && std::time::Instant::now() < deadline {
-            hung = fs::read_to_string(&pidfile)
-                .ok()
-                .and_then(|p| p.trim().parse().ok());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let Some(hung) = hung else {
+        // The fake writes its pid once it runs: the read returns then, or at EOF if rexlead never ran it.
+        let (mut child, reader) = up_with_rex(&scratch, "echo $$ >&3\nexec sleep 30 3>&-");
+        let mut line = String::new();
+        std::io::BufReader::new(reader)
+            .read_line(&mut line)
+            .expect("read the fake's pid");
+        let Ok(hung) = line.trim().parse::<i32>() else {
             let _killed = child.kill();
-            panic!("{name}: the fake rex never started");
+            panic!("{name}: the fake rex never ran: {line:?}");
         };
         let pid = i32::try_from(child.id()).expect("pid");
         // SAFETY: kill has no memory preconditions; the target is the rexlead child this test spawned.
         unsafe { libc::kill(pid, signal) };
         let status = child.wait().expect("rexlead exits");
-        let gone = ended_within(hung, bound);
-        if !gone {
+        // rexlead reaps its direct child before raising the signal, so the fake is gone by now.
+        // SAFETY: kill with signal 0 only checks that `hung` exists.
+        let alive = unsafe { libc::kill(hung, 0) } == 0;
+        if alive {
             // SAFETY: kill has no memory preconditions; this is the test's own fake rex.
             unsafe { libc::kill(hung, libc::SIGKILL) };
         }
-        assert!(gone, "{name}: the rex call {hung} outlived rexlead");
+        assert!(!alive, "{name}: the rex call {hung} outlived rexlead");
         // The command still dies of the signal: no caller reads a cancelled call as an answer.
+        assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
+    }
+}
+
+/// A signal caught while the `rex` call finishes is not lost: the wait returns the
+/// finished call, then rexlead dies of the signal instead of going on with the command.
+#[test]
+fn a_signal_caught_as_the_rex_call_finishes_still_ends_rexlead() {
+    use std::os::unix::process::ExitStatusExt;
+    for (signal, name) in SIGNALS {
+        let scratch = Scratch::new(&format!("finished-{name}"));
+        // The fake signals rexlead, its parent, and exits at once: the wait sees a finished child.
+        let (mut child, reader) = up_with_rex(&scratch, &format!("kill -{name} $PPID\nexit 0"));
+        drop(reader);
+        let status = child.wait().expect("rexlead exits");
         assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
     }
 }

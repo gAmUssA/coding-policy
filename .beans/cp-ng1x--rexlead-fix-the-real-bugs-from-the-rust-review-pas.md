@@ -19,7 +19,7 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here
 - [x] #215 4: a deadline kills the child's whole process group
 - [x] #215 5: status reads inside a wait are bounded by the wait's budget
 - [x] #215 6: `save` fsyncs the records directory after the rename
-- [x] #215 7: task names starting with `lead-` are a usage error
+- [x] #215 7: `up` refuses a new task name starting with `lead-`; existing `lead-*` records keep working
 - [x] #215 8: the standup markdown escapes worker text
 
 ## Summary of Changes
@@ -27,8 +27,8 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here
 - spawn: only a refused `rex run` removes what spawn created; a timed-out or unreadable launch keeps the worktree and names the tab; a record that cannot be saved after the launch closes the tab first, unless the save failed after its rename and the record already names the worker.
 - spawn `unseat`: every undo step runs and names its failure beside `model_mismatch`.
 - assign, standup and the Enter retries: a paste or Enter failing with its effect unknown opens `delivery_unconfirmed`.
-- process: a deadline or a SIGINT, SIGTERM or SIGHUP kills the child's whole process group; outside `check` the signal is raised again once the group is dead (round 2 reversed round 1's choice to let a signal leave the group running).
+- process: a deadline or a SIGINT, SIGTERM or SIGHUP kills the child's whole process group; outside `check` the signal is raised again once the group is dead, on every return path of the wait, a finished child included (round 2 reversed round 1's choice to let a signal leave the group running; round 3 closed the finished-child, deadline and error paths that lost the signal).
 - rex `watch`: each status read is bounded by what is left of the wait, at least one second; a silent Rex is rex_failed naming that bound.
 - store: `save` syncs the records directory after the rename.
-- cli: a task id starting with `lead-` is a usage error that says why.
+- cli: `up` refuses a new task id starting with `lead-`, saying why; an existing `lead-*` record stays valid at schema 14 and every other command, the board and the status hint still read it (round 3 narrowed round 2's refusal, which had rejected existing v14 records).
 - standup: the markdown escapes worker text with the board's `visible()`.
