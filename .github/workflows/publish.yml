@@ -53,9 +53,8 @@ concurrency:
 
 jobs:
   rust:
-    # macos-15 is an arm64 image, the one platform rexlead builds on
-    # (docs/adr/0047-rexlead-in-rust.md). GitHub retires runner labels with
-    # notice; move this to the next arm64 macOS label then.
+    # macos-15 is an arm64 image, the one platform rexlead builds on (docs/adr/0047-rexlead-in-rust.md).
+    # Move this label to the next arm64 macOS image when GitHub retires it.
     runs-on: macos-15
     outputs:
       sha: ${{ steps.pin.outputs.sha }}
