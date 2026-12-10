@@ -1,11 +1,11 @@
 ---
 # cp-ng1x
 title: 'rexlead: fix the real bugs from the rust-review pass (#215)'
-status: in-progress
+status: completed
 type: bug
 priority: normal
 created_at: 2026-12-10T11:57:37Z
-updated_at: 2026-12-10T22:07:18Z
+updated_at: 2026-12-10T22:09:21Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here; the open items stay in the issue.
@@ -21,3 +21,14 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/215. Three fixed here
 - [x] #215 6: `save` fsyncs the records directory after the rename
 - [x] #215 7: task names starting with `lead-` are a usage error
 - [x] #215 8: the standup markdown escapes worker text
+
+## Summary of Changes
+
+- spawn: only a refused `rex run` removes what spawn created; a timed-out or unreadable launch keeps the worktree and names the tab; a record that cannot be saved after the launch closes the tab first.
+- spawn `unseat`: every undo step runs and names its failure beside `model_mismatch`.
+- assign, standup and the Enter retries: a paste or Enter failing with its effect unknown opens `delivery_unconfirmed`.
+- process: a deadline kills the child's whole process group.
+- rex `watch`: each status read is bounded by what is left of the wait, at least one second; a read cut short by the deadline is the wait's timeout.
+- store: `save` syncs the records directory after the rename.
+- cli: a task id starting with `lead-` is a usage error that says why.
+- standup: the markdown escapes worker text with the board's `visible()`.
