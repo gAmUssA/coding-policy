@@ -62,6 +62,10 @@ main() {
   if [[ $RC -eq 0 && "$(jq -r '.session + "|" + .source' <<<"$OUT")" == "session:01env|env" && ! -s "$TMP/rex.log" ]]; then
     pass; else fail "1 env: expected session:01env from env without asking rex (rc=$RC out=$OUT log=$(cat "$TMP/rex.log"))"; fi
 
+  run_session REX_SESSION=01bare
+  if [[ $RC -eq 0 && "$(jq -r '.session + "|" + .source' <<<"$OUT")" == "session:01bare|env" ]]; then
+    pass; else fail "1 bare id: expected the session: prefix added (rc=$RC out=$OUT)"; fi
+
   : > "$TMP/rex.log" || die "cannot reset the rex log"
   run_session REX_BLOCK=block:b1
   if [[ $RC -eq 0 && "$(jq -r '.session + "|" + .source' <<<"$OUT")" == "session:01abc-def|whoami" && "$(cat "$TMP/rex.log")" == "whoami --json" ]]; then

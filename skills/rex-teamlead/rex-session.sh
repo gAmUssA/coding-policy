@@ -33,7 +33,7 @@ main() {
       fail "bad_session" "REX_SESSION is not a Rex session id — unset it or export the id from \`rex whoami --json\`"
       return 1
     fi
-    printf '{"session":"%s","source":"env"}\n' "$session"
+    printf '{"session":"session:%s","source":"env"}\n' "${session#session:}"
     return 0
   fi
   if [[ -z "${REX_BLOCK:-}" ]]; then
