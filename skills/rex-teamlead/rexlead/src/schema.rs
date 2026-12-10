@@ -535,6 +535,21 @@ fn worker_problem(role: &str, worker: &Value, version: i64) -> Option<String> {
             "worker {role} field launch_mode is missing or not allow-all, ask-first or legacy"
         ));
     }
+    // `ask-first` is the flags spawn passes, never a true allow_all bit or a kind with no such flags.
+    if version >= 13 && w.get("launch_mode").and_then(Value::as_str) == Some(LAUNCH_ASK_FIRST) {
+        if w.get("allow_all") == Some(&Value::Bool(true)) {
+            return Some(format!(
+                "worker {role} field launch_mode ask-first disagrees with allow_all true"
+            ));
+        }
+        if let Some(agent) = agent_str
+            && matches!(agent, "agy" | "pi" | "copilot")
+        {
+            return Some(format!(
+                "worker {role} agent {agent} has no ask-first launch_mode"
+            ));
+        }
+    }
     for dispatch in dispatches {
         let Some(d) = dispatch.as_object().filter(|d| {
             ["nonce", "report", "sent_at"]

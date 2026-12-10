@@ -373,7 +373,7 @@ pub fn migrate(record: &mut Object) {
         for (_, worker) in workers.iter_mut() {
             if let Value::Object(worker) = worker {
                 worker.setdefault("check", Value::Null);
-                // A worker started before version 9 ran with its agent's prompts.
+                // Before version 9 the record has no allow-all flag; launch_mode says what that means.
                 worker.setdefault("allow_all", Value::Bool(false));
                 // Below 13 a false allow_all bit does not mean ask-first flags were passed.
                 if prior < 13 {

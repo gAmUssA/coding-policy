@@ -17,12 +17,14 @@ Options considered:
 - Keep omitting the flags. The operator's config still decides.
 - Unset `COPILOT_ALLOW_ALL` for a copilot worker. A `defaultPermissionMode` of `allow-all` in config still bypasses prompts.
 - Pass each kind's documented ask-first flags, and refuse `--safe` for a kind whose `--help` lists none.
+- Rebuild `launch` from `allow_all` alone. A `false` bit cannot tell a 2.8.0 `--safe` launch from an ask-first one.
 
 ## Decision
 
 - `--safe` passes the kind's ask-first flags. claude and grok take `--permission-mode default`. `manual` is the value claude's `--help` documents; `default` is accepted there and is the value grok lists, so both kinds take `default`. Codex takes `--ask-for-approval on-request` and `--sandbox workspace-write`.
 - agy, pi and copilot refuse `--safe` with exit 2 `usage_error` before a worker is loaded. The message names the kind. No worker environment is changed to clear an inherited bypass.
 - `--safe` on a live allow-all worker of claude, grok or codex stays exit 1 `tier_mismatch`. A refused kind exits 2 before that check.
+- Task records go to `schema_version` 13 with worker `launch_mode` (`allow-all`, `ask-first`, `legacy`). An older worker migrates to `allow-all` when `allow_all` is true, otherwise `legacy`. At 13, `allow_all` true with `ask-first`, and `ask-first` on agy, pi or copilot, is `state_corrupt`.
 - This supersedes the `--safe` sentences of [ADR 0037](0037-rex-workers-start-allow-all.md), [ADR 0039](0039-rex-seats-copilot.md) and [ADR 0040](0040-rex-seats-agy.md).
 
 ## Carried Forward from ADR 0037

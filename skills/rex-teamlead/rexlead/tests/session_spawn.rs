@@ -843,6 +843,115 @@ fn test_a_malformed_allow_all_never_reaches_the_launch_flags() {
     assert_eq!((ran.code, ran.code()), (1, "state_corrupt"));
 }
 
+/// At schema 13 `launch_mode` is one of three strings. Missing and unknown are `state_corrupt`.
+#[test]
+fn test_launch_mode_is_rejected_at_13_unless_it_is_one_of_the_three() {
+    let cases = [
+        (None, true, false),
+        (Some("bogus"), true, false),
+        (Some("allow-all"), true, true),
+        (Some("ask-first"), false, true),
+        (Some("legacy"), false, true),
+    ];
+    for (mode, allow_all, ok) in cases {
+        let f = Fixture::new("sp-mode-13");
+        let fake = FakeRex::new();
+        f.spawned(&fake, "dev", &[]);
+        f.edit_state(|r| {
+            set(r, &["workers", "dev", "allow_all"], Value::from(allow_all));
+            match mode {
+                Some(mode) => {
+                    set(r, &["workers", "dev", "launch_mode"], Value::str(mode));
+                }
+                None => support::del(r, &["workers", "dev", "launch_mode"]),
+            }
+        });
+        let ran = f.cli(&fake, &["status", "--task", "t1"]);
+        let label = mode.unwrap_or("missing");
+        if ok {
+            assert_eq!(ran.code, 0, "{label}");
+        } else {
+            assert_eq!((ran.code, ran.code()), (1, "state_corrupt"), "{label}");
+            assert!(
+                ran.message().contains("launch_mode"),
+                "{label}: {}",
+                ran.message()
+            );
+        }
+    }
+}
+
+#[test]
+fn test_a_bad_launch_mode_never_reaches_the_launch_flags() {
+    let f = Fixture::new("sp-bad-mode");
+    let fake = FakeRex::new();
+    f.spawned(&fake, "dev", &[]);
+    f.edit_state(|r| set(r, &["workers", "dev", "launch_mode"], Value::str("bogus")));
+    let ran = spawn(&f, &fake, "dev", "claude", &["--model", "haiku"]);
+    assert_eq!((ran.code, ran.code()), (1, "state_corrupt"));
+    assert!(ran.message().contains("launch_mode"), "{}", ran.message());
+    assert_eq!(ran.out, Value::Null, "{}", json::dumps(&ran.out));
+    assert!(
+        !ran.message().contains("--permission-mode"),
+        "{}",
+        ran.message()
+    );
+    assert!(
+        !ran.message().contains("bypassPermissions"),
+        "{}",
+        ran.message()
+    );
+}
+
+/// `ask-first` is the flags a claude, grok or codex `--safe` spawn recorded, not an allow-all bit.
+#[test]
+fn test_ask_first_is_refused_with_allow_all_true_or_on_a_kind_with_no_ask_first_mode() {
+    let cases = [
+        ("claude", "haiku", true, "ask-first", false),
+        ("claude", "haiku", false, "ask-first", true),
+        ("claude", "haiku", true, "allow-all", true),
+        ("grok", "haiku", false, "ask-first", true),
+        ("codex", "haiku", false, "ask-first", true),
+        ("agy", "haiku", false, "ask-first", false),
+        ("pi", "ollama/llama", false, "ask-first", false),
+        ("copilot", "haiku", false, "ask-first", false),
+        ("agy", "haiku", true, "allow-all", true),
+        ("pi", "ollama/llama", true, "allow-all", true),
+        ("copilot", "haiku", true, "allow-all", true),
+        ("agy", "haiku", false, "legacy", true),
+        ("pi", "ollama/llama", false, "legacy", true),
+        ("copilot", "haiku", false, "legacy", true),
+    ];
+    for (agent, model, allow_all, mode, ok) in cases {
+        let f = Fixture::new("sp-mode-pair");
+        let fake = FakeRex::new();
+        f.spawned(&fake, "dev", &[]);
+        f.edit_state(|r| {
+            set(r, &["workers", "dev", "agent"], Value::str(agent));
+            set(r, &["workers", "dev", "model"], Value::str(model));
+            set(r, &["workers", "dev", "allow_all"], Value::from(allow_all));
+            set(r, &["workers", "dev", "launch_mode"], Value::str(mode));
+        });
+        let ran = f.cli(&fake, &["status", "--task", "t1"]);
+        let label = format!("{agent} allow_all={allow_all} {mode}");
+        if ok {
+            assert_eq!(ran.code, 0, "{label}: {}", ran.message());
+        } else {
+            assert_eq!(
+                (ran.code, ran.code()),
+                (1, "state_corrupt"),
+                "{label}: {}",
+                ran.message()
+            );
+            assert!(
+                ran.message().contains("ask-first"),
+                "{label}: {}",
+                ran.message()
+            );
+        }
+    }
+}
+
 #[test]
 fn test_safe_cannot_reconnect_to_an_allow_all_worker() {
     let f = Fixture::new("sp-safe-reconnect");
