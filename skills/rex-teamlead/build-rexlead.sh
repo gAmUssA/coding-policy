@@ -378,7 +378,7 @@ main() {
     local answer_line
     printf -v answer_line '{"unpacked":"%s","files":%s}' "$(json_escape "$unpack_to")" "$(( count ))"
     if [[ ! -e /dev/fd/1 ]] || ! printf '%s\n' "$answer_line" 2>/dev/null; then
-      fail setup_error "build-rexlead: cannot write the answer to stdout, so ${unpack_to} was emptied again — rerun with stdout open"
+      fail setup_error "build-rexlead: cannot write the answer to stdout, so the unpack is not confirmed and a directory it filled was emptied again — rerun with stdout open"
       return 1
     fi
     UNPACKING=""

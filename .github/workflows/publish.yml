@@ -148,7 +148,7 @@ jobs:
         if: steps.assemble.outputs.publish == 'true' && github.event_name == 'push'
         run: bash scripts/publish-plugin.sh
 
-      # A dispatch runs the same script as a dry run, so the bundle step is exercised before a merge.
+      # A dispatch with a pending fragment runs the same script as a dry run, bundle step included.
       - name: Dry-run the publish
         if: steps.assemble.outputs.publish == 'true' && github.event_name != 'push'
         run: bash scripts/publish-plugin.sh --dry-run
