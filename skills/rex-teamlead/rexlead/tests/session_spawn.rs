@@ -606,7 +606,6 @@ fn test_every_worker_starts_without_api_keys_or_cloud_billing_whatever_its_kind_
     }
     for agent in ["agy", "claude", "codex", "copilot", "grok", "pi"] {
         for safe in [false, true] {
-            // agy, pi and copilot refuse `--safe` before a worker exists.
             if safe && (agent == "agy" || agent == "pi" || agent == "copilot") {
                 continue;
             }
