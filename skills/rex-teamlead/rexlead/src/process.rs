@@ -5,7 +5,8 @@
 //! as Python's `communicate` does. The child leads its own process group, so
 //! a terminal's signal never reaches it: the wait holds [`Interrupts`]. At the
 //! deadline, or on SIGINT, SIGTERM or SIGHUP, the whole group is killed, the
-//! child is reaped and its pipes are never waited for. Inside a `check` the
+//! child is reaped and its pipes are never waited for; a signal rexlead was
+//! started ignoring stays ignored, and the child inherits that. Inside a `check` the
 //! interrupt answers `ErrorKind::Interrupted`; outside one, a signal caught on
 //! any return path (a finished child, a deadline, a failed read included) is
 //! raised again once the group is dead, so the command still dies of it. A
@@ -159,7 +160,7 @@ fn release(guard: Interrupts, group: i32, ran: io::Result<Timed>) -> io::Result<
             unsafe { libc::raise(signal) };
         }
     }
-    // Still running: the restored disposition ignores or handles the signal, so the run answers as it ended.
+    // Still running: the restored disposition handles the signal, so the run answers as it ended.
     ran
 }
 

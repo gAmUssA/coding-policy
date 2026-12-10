@@ -1,6 +1,7 @@
 //! Interrupts for `team check`: while a check holds [`Interrupts`], SIGINT,
 //! SIGTERM and SIGHUP only set a flag that every wait polls, and
-//! [`kill_group`] ends a child's process group. Git and Rex calls made
+//! [`kill_group`] ends a child's process group. A signal rexlead was started
+//! ignoring (`nohup`, a background job) stays ignored and never sets the flag. Git and Rex calls made
 //! during a check poll the same flag ([`crate::git::run`],
 //! [`crate::process::run`]).
 
@@ -26,6 +27,8 @@ extern "C" fn on_interrupt(signal: libc::c_int) {
 }
 
 /// SIGINT, SIGTERM and SIGHUP set a flag while held; the previous dispositions return on drop.
+/// A signal already ignored when the first guard installs stays ignored, never caught: under
+/// `nohup` or a shell without job control the operator chose to ignore it.
 pub struct Interrupts;
 
 impl Interrupts {
@@ -39,10 +42,16 @@ impl Interrupts {
                 // SAFETY: the handler only stores to an atomic, which is async-signal-safe;
                 // sigaction is given valid pointers to initialised structures.
                 unsafe {
+                    let mut old: libc::sigaction = std::mem::zeroed();
+                    // Read before replacing: a handler set even briefly would catch a signal the operator ignores.
+                    if libc::sigaction(signal, std::ptr::null(), &raw mut old) != 0
+                        || old.sa_sigaction == libc::SIG_IGN
+                    {
+                        continue;
+                    }
                     let mut action: libc::sigaction = std::mem::zeroed();
                     action.sa_sigaction = on_interrupt as extern "C" fn(libc::c_int) as usize;
                     libc::sigemptyset(&raw mut action.sa_mask);
-                    let mut old: libc::sigaction = std::mem::zeroed();
                     if libc::sigaction(signal, &raw const action, &raw mut old) == 0 {
                         installed.1.push((signal, old));
                     }

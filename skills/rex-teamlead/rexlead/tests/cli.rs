@@ -440,7 +440,12 @@ fn the_session_start_status_is_one_private_argument_outside_the_team_parser() {
 
 /// `rexlead up` in a fresh repo with `rex` the script `body`, which reaches the
 /// test on fd 3; the test's copy of that pipe's write end is closed once spawned.
-fn up_with_rex(scratch: &Scratch, body: &str) -> (std::process::Child, std::io::PipeReader) {
+/// `ignored` starts with SIG_IGN, as under `nohup` or a shell without job control.
+fn up_with_rex(
+    scratch: &Scratch,
+    body: &str,
+    ignored: Option<i32>,
+) -> (std::process::Child, std::io::PipeReader) {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
@@ -470,14 +475,19 @@ fn up_with_rex(scratch: &Scratch, body: &str) -> (std::process::Child, std::io::
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     // SAFETY: dup2 and signal are async-signal-safe and touch only this child's own state.
-    // Default dispositions: a test run under `nohup` or as a background job would otherwise ignore the signal.
+    // Set dispositions: a test run under `nohup` or as a background job would otherwise ignore the signal.
     unsafe {
         command.pre_exec(move || {
             if libc::dup2(fd, 3) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
             for (signal, _) in SIGNALS {
-                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                let disposition = if Some(signal) == ignored {
+                    libc::SIG_IGN
+                } else {
+                    libc::SIG_DFL
+                };
+                if libc::signal(signal, disposition) == libc::SIG_ERR {
                     return Err(std::io::Error::last_os_error());
                 }
             }
@@ -504,7 +514,7 @@ fn a_signal_that_ends_rexlead_ends_the_rex_call_it_was_waiting_on() {
     for (signal, name) in SIGNALS {
         let scratch = Scratch::new(&format!("signal-{name}"));
         // The fake writes its pid once it runs: the read returns then, or at EOF if rexlead never ran it.
-        let (mut child, reader) = up_with_rex(&scratch, "echo $$ >&3\nexec sleep 30 3>&-");
+        let (mut child, reader) = up_with_rex(&scratch, "echo $$ >&3\nexec sleep 30 3>&-", None);
         let mut line = String::new();
         std::io::BufReader::new(reader)
             .read_line(&mut line)
@@ -538,9 +548,40 @@ fn a_signal_caught_as_the_rex_call_finishes_still_ends_rexlead() {
     for (signal, name) in SIGNALS {
         let scratch = Scratch::new(&format!("finished-{name}"));
         // The fake signals rexlead, its parent, and exits at once: the wait sees a finished child.
-        let (mut child, reader) = up_with_rex(&scratch, &format!("kill -{name} $PPID\nexit 0"));
+        let (mut child, reader) =
+            up_with_rex(&scratch, &format!("kill -{name} $PPID\nexit 0"), None);
         drop(reader);
         let status = child.wait().expect("rexlead exits");
         assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
+    }
+}
+
+/// A signal rexlead was started ignoring stays ignored: the `rex` call it lands on
+/// finishes, and the command ends as it does with no signal at all.
+#[test]
+fn a_signal_rexlead_was_started_ignoring_never_cancels_a_rex_call() {
+    use std::io::Read;
+    for (signal, name) in SIGNALS {
+        // Only the first call signals: rexlead, then itself, whose disposition it inherited.
+        let first = |kills: &str| {
+            format!(
+                "if [ ! -e \"$0.ran\" ]; then\n: > \"$0.ran\"\n{kills}echo finished >&3\nfi\nexit 0"
+            )
+        };
+        let control = Scratch::new(&format!("ignored-control-{name}"));
+        let (mut child, mut reader) = up_with_rex(&control, &first(""), Some(signal));
+        let mut said = String::new();
+        reader.read_to_string(&mut said).expect("read the control");
+        let expected = child.wait().expect("rexlead exits");
+        assert_eq!(said, "finished\n", "{name}: the control call");
+        let scratch = Scratch::new(&format!("ignored-{name}"));
+        let kills = format!("kill -{name} $PPID\nkill -{name} $$\n");
+        let (mut child, mut reader) = up_with_rex(&scratch, &first(&kills), Some(signal));
+        let mut said = String::new();
+        reader.read_to_string(&mut said).expect("read the fake");
+        let status = child.wait().expect("rexlead exits");
+        // The fake outlives its own signal only with the SIG_IGN rexlead was started with.
+        assert_eq!(said, "finished\n", "{name}: the rex call did not finish");
+        assert_eq!(status, expected, "{name}: {status:?} against {expected:?}");
     }
 }
