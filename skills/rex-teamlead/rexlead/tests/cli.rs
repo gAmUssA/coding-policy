@@ -436,3 +436,95 @@ fn the_session_start_status_is_one_private_argument_outside_the_team_parser() {
         .collect();
     assert!(written.is_empty(), "the status mode wrote {written:?}");
 }
+
+/// Whether `pid` is gone or a zombie within `bound`: an orphan is reaped asynchronously.
+fn ended_within(pid: i32, bound: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + bound;
+    loop {
+        // SAFETY: kill with signal 0 only checks that `pid` exists.
+        let gone = unsafe { libc::kill(pid, 0) } != 0;
+        let zombie = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().starts_with('Z'));
+        if gone || zombie {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A signal that ends `rexlead` outside `check` ends the `rex` call it was waiting on first:
+/// that call runs in its own process group, which the terminal's signal never reaches.
+#[test]
+fn a_signal_that_ends_rexlead_ends_the_rex_call_it_was_waiting_on() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
+    let bound = std::time::Duration::from_secs(5);
+    for (signal, name) in [
+        (libc::SIGINT, "SIGINT"),
+        (libc::SIGTERM, "SIGTERM"),
+        (libc::SIGHUP, "SIGHUP"),
+    ] {
+        let scratch = Scratch::new(&format!("signal-{name}"));
+        let repo = scratch.0.join("repo");
+        fs::create_dir_all(&repo).expect("repo");
+        let init = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .expect("git init");
+        assert!(init.success());
+        let pidfile = scratch.0.join("rex.pid");
+        let rex = scratch.0.join("rex");
+        fs::write(
+            &rex,
+            format!(
+                "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+                pidfile.display()
+            ),
+        )
+        .expect("fake rex");
+        fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rexlead"))
+            .args(["up", "--task", "t1", "--repo"])
+            .arg(&repo)
+            .env_clear()
+            .env("HOME", scratch.0.join("home"))
+            .env("REX_TEAM_HOME", scratch.0.join("state"))
+            .env("REX_TEAM_REX_BIN", &rex)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .current_dir(&scratch.0)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("rexlead");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut hung: Option<i32> = None;
+        while hung.is_none() && std::time::Instant::now() < deadline {
+            hung = fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|p| p.trim().parse().ok());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let Some(hung) = hung else {
+            let _killed = child.kill();
+            panic!("{name}: the fake rex never started");
+        };
+        let pid = i32::try_from(child.id()).expect("pid");
+        // SAFETY: kill has no memory preconditions; the target is the rexlead child this test spawned.
+        unsafe { libc::kill(pid, signal) };
+        let status = child.wait().expect("rexlead exits");
+        let gone = ended_within(hung, bound);
+        if !gone {
+            // SAFETY: kill has no memory preconditions; this is the test's own fake rex.
+            unsafe { libc::kill(hung, libc::SIGKILL) };
+        }
+        assert!(gone, "{name}: the rex call {hung} outlived rexlead");
+        // The command still dies of the signal: no caller reads a cancelled call as an answer.
+        assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
+    }
+}

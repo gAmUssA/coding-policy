@@ -6,7 +6,7 @@
 
 use crate::error::Failure;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 /// `team.py` `CHECK_POLL_SEC`: how often a refused group kill is retried.
@@ -14,11 +14,14 @@ pub const CHECK_POLL: Duration = Duration::from_millis(50);
 /// `team.py` `CHECK_KILL_SETTLE_SEC`: how long a refused group kill is retried, and a killed leader awaited.
 pub const CHECK_KILL_SETTLE: Duration = Duration::from_secs(1);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+/// The last interrupt caught, so a caller can raise it again once its child is dead.
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
 /// Ref-counted installs and the dispositions to restore when the last guard drops.
 static INSTALLED: Mutex<(usize, Vec<(libc::c_int, libc::sigaction)>)> = Mutex::new((0, Vec::new()));
 const INTERRUPTS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
-extern "C" fn on_interrupt(_: libc::c_int) {
+extern "C" fn on_interrupt(signal: libc::c_int) {
+    SIGNAL.store(signal, Ordering::SeqCst);
     INTERRUPTED.store(true, Ordering::SeqCst);
 }
 
@@ -52,6 +55,11 @@ impl Interrupts {
 
     pub fn fired() -> bool {
         INTERRUPTED.load(Ordering::SeqCst)
+    }
+
+    /// The interrupt that fired last, once one has.
+    pub fn signal() -> Option<libc::c_int> {
+        Some(SIGNAL.load(Ordering::SeqCst)).filter(|&s| s != 0)
     }
 
     /// Whether a `check` holds the handlers now.

@@ -2,11 +2,13 @@
 //! `subprocess.run(argv, capture_output=True, timeout=…)`. The deadline
 //! bounds the whole call, reading the output included: a descendant that
 //! keeps a pipe open past the child's exit runs the call into its deadline,
-//! as Python's `communicate` does. The child leads its own process group: at
-//! the deadline, or on an interrupt while a `check` holds [`Interrupts`], the
-//! whole group is killed, the child is reaped and its pipes are never waited
-//! for. A read error or a reader that panicked is an I/O error, never short
-//! output.
+//! as Python's `communicate` does. The child leads its own process group, so
+//! a terminal's signal never reaches it: the wait holds [`Interrupts`]. At the
+//! deadline, or on SIGINT, SIGTERM or SIGHUP, the whole group is killed, the
+//! child is reaped and its pipes are never waited for. Inside a `check` the
+//! interrupt answers `ErrorKind::Interrupted`; outside one the signal is
+//! raised again once the group is dead, so the command still dies of it. A
+//! read error or a reader that panicked is an I/O error, never short output.
 
 use crate::interrupt::{Interrupts, kill_group};
 use std::io::{self, Read};
@@ -122,6 +124,8 @@ fn run_inner(
         Stderr::Capture => command.stderr(Stdio::piped()),
         Stderr::Discard => command.stderr(Stdio::null()),
     };
+    // Outside a `check`, this wait holds the handlers itself: a signal must end the child's group before it ends rexlead.
+    let owned = (!Interrupts::active()).then(Interrupts::install);
     // Its own group: a deadline ends the helpers it started (`gh`, `git`) with it, as `git::run` does.
     let mut child = command.process_group(0).spawn()?;
     let group = i32::try_from(child.id()).unwrap_or(0);
@@ -174,6 +178,14 @@ fn run_inner(
         if interrupted() {
             // An interrupted `check` stops waiting on its child; the check then answers `check_interrupted`.
             end_group(group, &mut child, status);
+            if let Some(guard) = owned {
+                // The previous dispositions return with the guard; the signal then ends rexlead as it would have.
+                drop(guard);
+                if let Some(signal) = Interrupts::signal() {
+                    // SAFETY: raise has no memory preconditions.
+                    unsafe { libc::raise(signal) };
+                }
+            }
             return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
         std::thread::sleep(POLL);
