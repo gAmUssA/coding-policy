@@ -14,7 +14,10 @@
 #   argv  : none: write skills/rex-teamlead/rexlead-source.txt from the crate.
 #           --output <file>: write there instead.
 #   stdout: {"bundle":"<path>","files":<n>} on success.
-#   stderr: one {"error":{"code","message"}} line on failure, nothing else.
+#   stderr: one {"error":{"code","message"}} line on failure. A temporary
+#           file the exit cleanup cannot remove adds one
+#           {"warning":{"code":"cleanup_failed","message"}} line naming it,
+#           on success or failure; it never changes the exit status.
 #   exit  : 0 written; 1 a read or write failure; 2 usage_error.
 #   format: line 1 `rexlead-source 1`; one `file <sha256> <bytes> <path>`
 #           line per build input (Cargo.toml, Cargo.lock, then src/ sorted in
@@ -50,10 +53,16 @@ fail() { # <code> <message>
   printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$(json_escape "$2")" >&2
 }
 
+warn() { # <code> <message>
+  printf '{"warning":{"code":"%s","message":"%s"}}\n' "$1" "$(json_escape "$2")" >&2
+}
+
 TMP_BUNDLE=""
-# Under `set -e` a failing rm here would end the trap with rm's status.
+# Never changes the exit status: a leftover temp file is reported, not fatal.
 cleanup() {
-  if [[ -n "$TMP_BUNDLE" ]]; then rm -f "$TMP_BUNDLE" 2>/dev/null || :; fi
+  if [[ -n "$TMP_BUNDLE" ]] && ! rm -f "$TMP_BUNDLE" 2>/dev/null; then
+    warn cleanup_failed "bundle-rexlead: could not remove the temporary file ${TMP_BUNDLE} — remove it by hand (\`rm -f ${TMP_BUNDLE}\`)"
+  fi
   return 0
 }
 

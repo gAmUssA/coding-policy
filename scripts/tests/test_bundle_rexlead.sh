@@ -20,6 +20,9 @@
 #   6. Hostile path    -> an output path holding a quote, a backslash and a
 #                         space still yields valid JSON naming that path.
 #   7. Usage           -> any other argument is usage_error, exit 2.
+#   8. Cleanup failure -> a temp file the exit cleanup cannot remove keeps the
+#                         failure's exit and envelope and adds one
+#                         cleanup_failed warning naming it.
 #
 # Run: bash scripts/tests/test_bundle_rexlead.sh
 set -uo pipefail
@@ -133,6 +136,19 @@ main() {
   done
   if (( usage_bad == 0 )); then
     pass; else fail "usage: expected exit 2 usage_error for every bad argument list, last rc=$RC err=$ERR"; fi
+
+  # 8. A temp file the cleanup cannot remove is reported, and the failure stands.
+  local stuck="$TMP/stuck-bin"
+  mkdir -p "$stuck" || die "could not create $stuck"
+  printf '#!/bin/sh\nexit 1\n' > "$stuck/rm" || die "could not write the fake rm"
+  printf '#!/bin/sh\nexit 1\n' > "$stuck/mv" || die "could not write the fake mv"
+  chmod +x "$stuck/rm" "$stuck/mv" || die "could not chmod the fakes"
+  OUT="$(PATH="$stuck:$PATH" bash "$repo/scripts/bundle-rexlead.sh" --output "$TMP/b8.txt" 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  if [[ $RC -eq 1 && -z "$OUT" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 2 ]] \
+    && printf '%s\n' "$ERR" | sed -n 1p | jq -e '.error.code == "setup_error"' >/dev/null 2>&1 \
+    && printf '%s\n' "$ERR" | sed -n 2p | jq -e '.warning.code == "cleanup_failed" and (.warning.message | contains("b8.txt."))' >/dev/null 2>&1; then
+    pass; else fail "cleanup failure: expected the move error then one cleanup_failed warning, got rc=$RC out=$OUT err=$ERR"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))
