@@ -244,16 +244,7 @@ impl Rex {
 
     fn json_within(&self, args: &[OsString], budget: Option<Duration>) -> Result<Value, RexError> {
         let out = self.run_within(args, budget)?;
-        match json::loads(&out, json::Options::default()) {
-            Ok(value) => Ok(value),
-            Err(err) if err.is_value_error() => Err(RexError::failed(format!(
-                "`rex {}` returned non-JSON output — update Rex and retry",
-                args.first()
-                    .map(|a| a.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ))),
-            Err(err) => Err(missing(err.class())),
-        }
+        parse(args, &out)
     }
 
     /// Every live session, each with a string `session_id`.
@@ -303,7 +294,8 @@ impl Rex {
     }
 
     /// A new window in `session` running `argv` through the login shell;
-    /// `label` names its block. Returns `(window_id, block_id)`.
+    /// `label` names its block. Returns `(window_id, block_id)`. An answer
+    /// that cannot be read is [`RexError::Other`]: the window may be open.
     pub fn launch(
         &self,
         session: &Text,
@@ -324,7 +316,12 @@ impl Rex {
             OsString::from("--"),
         ];
         call.extend_from_slice(argv);
-        let value = self.json(&call)?;
+        let out = self.run(&call)?;
+        // Rex ran the call and answered: an answer that is not JSON is no refusal, as the window may be open.
+        let value = parse(&call, &out).map_err(|err| match err {
+            RexError::Failed { message, .. } => RexError::Other(Failure::Rex(message)),
+            other => other,
+        })?;
         let window = index(&value, "window_id")?;
         let block = first(index(&value, "block_ids")?)?;
         Ok((text(window)?, text(block)?))
@@ -586,6 +583,20 @@ impl Rex {
             }
             pending.extend_from_slice(&chunk[..n as usize]);
         }
+    }
+}
+
+/// The JSON answer of the call `args`; text that is not JSON says to update Rex.
+fn parse(args: &[OsString], out: &str) -> Result<Value, RexError> {
+    match json::loads(out, json::Options::default()) {
+        Ok(value) => Ok(value),
+        Err(err) if err.is_value_error() => Err(RexError::failed(format!(
+            "`rex {}` returned non-JSON output — update Rex and retry",
+            args.first()
+                .map(|a| a.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ))),
+        Err(err) => Err(missing(err.class())),
     }
 }
 

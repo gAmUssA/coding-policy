@@ -102,6 +102,10 @@ pub struct State {
     /// Block -> its current status, in insertion order.
     pub statuses: Vec<(String, Value)>,
     pub fail_run: bool,
+    /// `rex run` opens the tab, then gets no answer within the call budget.
+    pub run_timeout: bool,
+    /// `rex run` opens the tab, then answers this text instead of its JSON.
+    pub run_answer: Option<String>,
     pub fail_label: bool,
     pub bad_ls: bool,
     pub bad_blocks: bool,
@@ -311,6 +315,13 @@ impl FakeRex {
                 if let Some(mut hook) = hook {
                     hook(self, &block);
                     self.on_launch.borrow_mut().get_or_insert(hook);
+                }
+                let st = self.state.borrow();
+                if st.run_timeout {
+                    return Err(CallError::TimedOut);
+                }
+                if let Some(answer) = st.run_answer.clone() {
+                    return ok(answer);
                 }
                 ok(format!(
                     r#"{{"window_id": "{}", "block_ids": ["{block}"], "revision": 2}}"#,

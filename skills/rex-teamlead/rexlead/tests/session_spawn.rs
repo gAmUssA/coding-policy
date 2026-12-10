@@ -2652,3 +2652,89 @@ fn test_a_close_that_fails_unreadably_keeps_the_model_cause_and_still_removes_th
     assert!(keys(at(&f.state(), &["workers"])).is_empty());
     assert!(!worktree(&f, "dev").exists());
 }
+
+/// A launch whose outcome is unknown: the tab may be running in the worktree.
+fn unknown_launch(
+    name: &str,
+    failure: impl FnOnce(&mut fake_rex::State),
+) -> (Fixture, fake_rex::Ran) {
+    let f = Fixture::new(name);
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    fake.with(failure);
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    (f, ran)
+}
+
+#[test]
+fn test_a_launch_with_no_answer_keeps_the_worktree_and_names_the_tab() {
+    let (f, ran) = unknown_launch("sp-launch-silent", |s| s.run_timeout = true);
+    assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
+    assert!(
+        ran.message().contains("did not answer within 30s"),
+        "{}",
+        ran.message()
+    );
+    assert!(
+        ran.message().contains("tab t1-dev may be running"),
+        "{}",
+        ran.message()
+    );
+    assert!(worktree(&f, "dev").exists());
+    assert!(git_out(&f.repo, &["branch", "--list", "team/t1-dev"]).contains("team/t1-dev"));
+    assert!(keys(at(&f.state(), &["workers"])).is_empty());
+}
+
+#[test]
+fn test_a_launch_answered_unreadably_keeps_the_worktree_and_names_the_tab() {
+    for answer in ["not json", "{}"] {
+        let (f, ran) = unknown_launch("sp-launch-garbled", |s| {
+            s.run_answer = Some(answer.to_string());
+        });
+        assert_eq!((ran.code, ran.code()), (1, "rex_failed"), "{answer}");
+        assert!(
+            ran.message().contains("tab t1-dev may be running"),
+            "{answer}: {}",
+            ran.message()
+        );
+        assert!(worktree(&f, "dev").exists(), "{answer}");
+    }
+}
+
+#[test]
+fn test_a_record_that_cannot_be_saved_after_the_launch_closes_the_tab() {
+    for close_fails in [false, true] {
+        let f = Rc::new(Fixture::new("sp-launch-unsaved"));
+        let fake = FakeRex::new();
+        up(&f, &fake);
+        let path = f.scratch.record_path("t1");
+        // The record turns unreadable while the tab starts.
+        fake.on_launch(move |_, _| std::fs::write(&path, "{").expect("corrupt"));
+        fake.with(|s| s.fail_close = close_fails);
+        let ran = spawn(&f, &fake, "dev", "claude", &[]);
+        assert_eq!(
+            (ran.code, ran.code()),
+            (1, "state_corrupt"),
+            "{close_fails}"
+        );
+        let closes = fake
+            .state
+            .borrow()
+            .calls
+            .iter()
+            .filter(|c| c[1] == "block")
+            .count();
+        assert_eq!(closes, 1, "{close_fails}");
+        if close_fails {
+            assert!(
+                ran.message().contains("tab t1-dev may be running"),
+                "{}",
+                ran.message()
+            );
+            assert!(worktree(&f, "dev").exists());
+        } else {
+            assert_eq!(fake.closed(), [FIRST_BLOCK]);
+            assert!(!worktree(&f, "dev").exists());
+        }
+    }
+}

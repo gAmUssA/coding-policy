@@ -452,8 +452,12 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let cwd = path.clone().into_os_string();
     let (window, block) = match team.rex.launch(&session, &label, &cwd, &argv) {
         Ok(launched) => launched,
-        Err(RexError::Other(failure)) => return Err(failure),
-        Err(err) => {
+        Err(
+            err @ RexError::Failed {
+                timed_out: false, ..
+            },
+        ) => {
+            // Refused: no tab opened, so what this call created goes.
             let message = err.message();
             if let Err(undo) = unprovision(&repo, &path, branch.as_deref(), created.0, created.1) {
                 // The launch failure stays the cause; the message names what is left behind.
@@ -463,6 +467,14 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
                 )));
             }
             return Err(err.into());
+        }
+        Err(err) => {
+            // No answer, or one that cannot be read: an allow-all tab may be running in the worktree, which stays.
+            return Err(Failure::Rex(format!(
+                "{} — {}",
+                err.cause(),
+                running_tab(&label, &session, &path)
+            )));
         }
     };
     let worker = object! {
@@ -479,7 +491,7 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         "dispatches" => Vec::<Value>::new(),
         "check" => Value::Null,
     };
-    let record = {
+    let seated = (|| -> Result<Object, Failure> {
         let lock = ctx.store.lock(&task, true)?;
         let mut record = ctx.store.load(&task, true)?;
         if records::workers(&record).contains_key(&role) {
@@ -493,7 +505,30 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         }
         workers_mut(&mut record)?.insert(role.as_str(), worker);
         ctx.store.save(&record, &lock)?;
-        record
+        Ok(record)
+    })();
+    let record = match seated {
+        Ok(record) => record,
+        Err(failure @ Failure::Team { .. }) if failure.code() == "role_taken" => {
+            return Err(failure);
+        }
+        Err(failure) => {
+            // The tab runs with no record: close it, and only then remove what this call created.
+            let undo = match team.rex.close(&session, &block) {
+                Ok(()) => unprovision(&repo, &path, branch.as_deref(), created.0, created.1)
+                    .err()
+                    .map(|undo| undo.message()),
+                Err(err) => Some(format!(
+                    "closing it failed ({}) — {}",
+                    err.cause(),
+                    running_tab(&label, &session, &path)
+                )),
+            };
+            return Err(match undo {
+                Some(undo) => with_note(failure, &format!("cleanup also failed: {undo}")),
+                None => failure,
+            });
+        }
     };
     // A terminal that spawns is leading a round, whether or not an earlier `down` released its marker.
     markers::mark_lead(ctx);
@@ -563,6 +598,34 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
 
 fn texts(argv: Vec<Text>) -> Value {
     Value::Array(argv.into_iter().map(Value::Str).collect())
+}
+
+/// What the lead does about a tab that may run with no record.
+fn running_tab(label: &str, session: &Text, path: &Path) -> String {
+    format!(
+        "tab {label} may be running in session {} with no record: close it by hand, then spawn again; its worktree {} is kept",
+        session.to_lossy(),
+        path.display()
+    )
+}
+
+/// `failure` with `note` added to the message it reports, its code kept.
+fn with_note(failure: Failure, note: &str) -> Failure {
+    match failure {
+        Failure::Team { code, message } => Failure::Team {
+            code,
+            message: format!("{message} ({note})"),
+        },
+        Failure::Rex(message) => Failure::Rex(format!("{message} ({note})")),
+        Failure::Usage(message) => Failure::Usage(format!("{message} ({note})")),
+        Failure::Io { class, strerror } => Failure::Io {
+            class,
+            strerror: format!("{strerror} ({note})"),
+        },
+        Failure::Internal { class } => Failure::Rex(format!(
+            "team failed unexpectedly ({class}) after the tab started ({note})"
+        )),
+    }
 }
 
 fn also_failed(failure: Failure, undo: &str) -> Failure {
