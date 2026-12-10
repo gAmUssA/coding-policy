@@ -217,9 +217,16 @@ impl Rex {
                 )));
             }
             Err(CallError::TimedOut) => {
+                // A bounded call names the bound it actually had, never the full call budget.
+                let shown = match budget {
+                    Some(budget) if budget < Duration::from_secs(CALL_TIMEOUT_SEC) => {
+                        format!("{:.1}", budget.as_secs_f64())
+                    }
+                    _ => CALL_TIMEOUT_SEC.to_string(),
+                };
                 return Err(RexError::Failed {
                     message: format!(
-                        "`rex {verb}` did not answer within {CALL_TIMEOUT_SEC}s — check the server with `rex whoami`"
+                        "`rex {verb}` did not answer within {shown}s — check the server with `rex whoami`"
                     ),
                     timed_out: true,
                 });
@@ -528,15 +535,10 @@ impl Rex {
                 pytext::float_repr(timeout_sec)
             ))
         };
-        // Each read gets what is left of the wait, never less than the floor: a silent Rex ends the wait on time.
+        // Each read gets what is left of the wait, never less than the floor: a silent Rex fails the wait on time.
         let read = || {
             let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
-            match self.status_within(session, block, left.map(|l| l.max(STATUS_READ_FLOOR))) {
-                Err(RexError::Failed {
-                    timed_out: true, ..
-                }) if deadline.is_some_and(|d| Instant::now() >= d) => Err(expired()),
-                other => other,
-            }
+            self.status_within(session, block, left.map(|l| l.max(STATUS_READ_FLOOR)))
         };
         let record = read()?;
         if accept(record.as_ref()) {
