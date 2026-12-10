@@ -29,25 +29,27 @@ Options considered:
 
 ## Decision
 
-The plugin carries `skills/rex-teamlead/rexlead-source.txt`, a plain-text bundle of the crate's build inputs: `Cargo.toml`, `Cargo.lock` and `src/`.
+The published plugin carries `skills/rex-teamlead/rexlead-source.txt`, a plain-text bundle of the crate's build inputs: `Cargo.toml`, `Cargo.lock` and `src/`. The publish workflow writes it into the checkout just before `tessl plugin publish`. It is never committed.
 
 | Part | Rule |
 | --- | --- |
 | Format | Line 1 `rexlead-source 1`; one `file <sha256> <bytes> <path>` line per file; a `data` line; then each file's bytes in index order |
-| Writer | `scripts/bundle-rexlead.sh`, from the crate; `--check` fails on a stale bundle |
-| Drift gate | `scripts/tests/test_bundle_rexlead.sh` runs `--check` on this repository in CI |
+| Writer | `scripts/bundle-rexlead.sh`, from the crate |
+| When | `.github/workflows/publish.yml`, the step before the publish, only when a version is published |
+| Git | Untracked and not ignored. `tessl plugin publish` packs an untracked file and skips a git-ignored one, tracked or not (checked with `--dry-run -v` on 2026-12-10) |
 | Reader | `build-rexlead.sh` uses `rexlead/` when it is there, else the bundle |
 | Verification | Every unpacked file matches its index digest; paths are limited to the build inputs; the bundle holds no byte the index does not account for |
 | Cache key | The bundle's digest and `BUILD_RECIPE` when the bundle is the source |
 | By hand | `build-rexlead.sh --unpack <dir>` writes the verified source without building |
 
-The crate stays in the repository as the source of record. The bundle is a generated file committed beside it (`rules/file-hygiene.md` platform-required compiled artifacts): the registry is the platform that cannot carry the source form.
+The crate stays the only source in the repository. Committing the bundle was considered and rejected: it is a generated file, and `rules/file-hygiene.md` Generated Files allows a committed one only for compiled output a platform reads directly.
 
 ## Consequences
 
 - A registry install can build the team lead; a clone builds as before.
-- A crate change that omits `bash scripts/bundle-rexlead.sh` fails CI.
+- The bundle cannot drift from the crate: it is written from the published commit's own tree.
+- A developer who runs the writer by hand gets an untracked file; adding its path to `.gitignore` would silently drop it from every later publish.
 - The package grows by the size of the crate's source, once more.
 - A damaged or truncated bundle is refused before cargo runs.
 - Whether the registry keeps a `.txt` file under `skills/` is confirmed only by a registry install of the published version; `hooks/session-start-hooks.txt` is the precedent.
-- If Tessl later serves every file type, the bundle and this ADR can be retired by a superseding ADR.
+- If Tessl later serves every file type, the bundle step and this ADR can be retired by a superseding ADR.

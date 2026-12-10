@@ -4,95 +4,122 @@
 #
 # The Tessl registry serves an installed plugin without .rs, .toml and .lock
 # files, so the crate under skills/rex-teamlead/rexlead never reaches a
-# registry install. This packs the crate's build inputs into one .txt file
-# beside build-rexlead.sh, which unpacks and verifies it before building.
+# registry install. This packs the crate's build inputs into one .txt file,
+# which build-rexlead.sh unpacks and verifies before building. The publish
+# workflow runs it just before `tessl plugin publish`; the bundle is never
+# committed, and must never be git-ignored (the publish client skips ignored
+# files).
 #
 # Contract:
 #   argv  : none: write skills/rex-teamlead/rexlead-source.txt from the crate.
-#           --check: write nothing; exit 1 when the committed bundle is
-#           missing or differs from what the crate would produce.
-#   stdout: {"bundle":"<path>","files":<n>,"changed":<bool>} on success;
-#           with --check, changed is always false.
-#   stderr: one {"error":{"code","message"}} line on failure.
-#   exit  : 0 written or current; 1 stale (--check) or a read or write
-#           failure; 2 usage_error.
+#           --output <file>: write there instead.
+#   stdout: {"bundle":"<path>","files":<n>} on success.
+#   stderr: one {"error":{"code","message"}} line on failure, nothing else.
+#   exit  : 0 written; 1 a read or write failure; 2 usage_error.
 #   format: line 1 `rexlead-source 1`; one `file <sha256> <bytes> <path>`
 #           line per build input (Cargo.toml, Cargo.lock, then src/ sorted in
 #           the C locale); a `data` line; then every file's bytes, in index
 #           order, with nothing between them.
-#   writes: only the bundle, replaced atomically.
+#   writes: the bundle, replaced atomically, and a temporary file beside it
+#           that is removed on every exit.
 # Runs under macOS /bin/bash 3.2 and Linux bash.
 set -euo pipefail
 
 readonly BUNDLE_FORMAT="rexlead-source 1"
 
+# <text> as a JSON string body: quote, backslash and every control byte
+# escaped. Bytes run in the C locale, so UTF-8 passes through unchanged.
+json_escape() { # <text>
+  local LC_ALL=C text="$1" out="" char code i
+  for (( i = 0; i < ${#text}; i++ )); do
+    char="${text:i:1}"
+    case "$char" in
+      '"') out+='\"' ;;
+      "\\") out+="\\\\" ;;
+      *)
+        printf -v code '%d' "'$char"
+        if (( code >= 0 && code < 32 || code == 127 )); then printf -v char '\\u%04x' "$code"; fi
+        out+="$char"
+        ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
 fail() { # <code> <message>
-  local message="${2//\\/\\\\}"
-  printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "${message//\"/\\\"}" >&2
+  printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$(json_escape "$2")" >&2
+}
+
+TMP_BUNDLE=""
+# Under `set -e` a failing rm here would end the trap with rm's status.
+cleanup() {
+  if [[ -n "$TMP_BUNDLE" ]]; then rm -f "$TMP_BUNDLE" 2>/dev/null || :; fi
+  return 0
 }
 
 main() {
-  local check=false
-  if (( $# == 1 )) && [[ "$1" == --check ]]; then
-    check=true
+  local output=""
+  if (( $# == 2 )) && [[ "$1" == --output && -n "$2" ]]; then
+    output="$2"
   elif (( $# > 0 )); then
-    fail usage_error "bundle-rexlead: takes no argument but --check — run it as \`bash scripts/bundle-rexlead.sh\` or \`bash scripts/bundle-rexlead.sh --check\`"
+    fail usage_error "bundle-rexlead: takes no argument but --output <file> — run it as \`bash scripts/bundle-rexlead.sh\` or \`bash scripts/bundle-rexlead.sh --output <file>\`"
     return 2
   fi
 
-  local root skill crate bundle
+  local root crate bundle
   if ! root="$(dirname "${BASH_SOURCE[0]}")" || ! root="$(cd "$root/.." 2>/dev/null && pwd)"; then
     fail setup_error "bundle-rexlead: cannot resolve the repository root — run it from a clone as \`bash scripts/bundle-rexlead.sh\`"
     return 1
   fi
-  skill="$root/skills/rex-teamlead"
-  crate="$skill/rexlead"
-  bundle="$skill/rexlead-source.txt"
+  crate="$root/skills/rex-teamlead/rexlead"
+  bundle="${output:-$root/skills/rex-teamlead/rexlead-source.txt}"
   if [[ ! -f "$crate/Cargo.toml" || ! -f "$crate/Cargo.lock" || ! -d "$crate/src" ]]; then
     fail setup_error "bundle-rexlead: the crate is missing from ${crate} — run it from a clone of gAmUssA/coding-policy"
     return 1
   fi
 
   local listing files f
-  if ! listing="$(cd "$crate" && find src -type f)"; then
-    fail setup_error "bundle-rexlead: cannot list ${crate}/src — check its permissions"
+  if ! listing="$(cd "$crate" 2>/dev/null && find src -type f 2>/dev/null)" || [[ -z "$listing" ]]; then
+    fail setup_error "bundle-rexlead: cannot list the sources under ${crate}/src — check its permissions"
     return 1
   fi
   files="$(printf '%s\n' Cargo.toml Cargo.lock; printf '%s\n' "$listing" | LC_ALL=C sort)"
 
-  local tmp
-  if ! tmp="$(mktemp "${bundle}.XXXXXX")"; then
-    fail setup_error "bundle-rexlead: cannot create a temporary file beside ${bundle} — check that ${skill} is writable"
+  trap cleanup EXIT
+  if ! TMP_BUNDLE="$(mktemp "${bundle}.XXXXXX" 2>/dev/null)"; then
+    fail setup_error "bundle-rexlead: cannot create a temporary file beside ${bundle} — check that its directory exists and is writable"
     return 1
   fi
-  # shellcheck disable=SC2064 # the path is fixed now, on purpose
-  trap "rm -f '$tmp'" EXIT
 
-  local sha bytes count=0
-  {
-    printf '%s\n' "$BUNDLE_FORMAT"
-    while IFS= read -r f; do
-      sha="$(shasum -a 256 < "$crate/$f")"
-      bytes="$(wc -c < "$crate/$f")"
-      printf 'file %s %s %s\n' "${sha%% *}" "$(( bytes ))" "$f"
-    done <<< "$files"
-    printf 'data\n'
-    while IFS= read -r f; do cat "$crate/$f"; done <<< "$files"
-  } > "$tmp"
-  count="$(printf '%s\n' "$files" | wc -l)"
-
-  local changed=true
-  if [[ -f "$bundle" ]] && cmp -s "$tmp" "$bundle"; then changed=false; fi
-  if [[ "$check" == true ]]; then
-    if [[ "$changed" == true ]]; then
-      fail stale_bundle "bundle-rexlead: ${bundle} does not match the crate — run \`bash scripts/bundle-rexlead.sh\` and commit the result"
+  local sha bytes count=0 index=""
+  while IFS= read -r f; do
+    # The braces carry the redirect: a failed `<` reports from the shell
+    # itself, outside the command's own 2>/dev/null.
+    if ! { sha="$(shasum -a 256 < "$crate/$f")" && bytes="$(wc -c < "$crate/$f")"; } 2>/dev/null; then
+      fail setup_error "bundle-rexlead: cannot read ${crate}/${f} — check its permissions"
       return 1
     fi
-  elif [[ "$changed" == true ]]; then
-    chmod 644 "$tmp"
-    mv -f "$tmp" "$bundle"
+    index+="file ${sha%% *} $(( bytes )) ${f}"$'\n'
+    count=$(( count + 1 ))
+  done <<< "$files"
+
+  if ! printf '%s\n%sdata\n' "$BUNDLE_FORMAT" "$index" > "$TMP_BUNDLE" 2>/dev/null; then
+    fail setup_error "bundle-rexlead: cannot write ${TMP_BUNDLE} — check free space and permissions"
+    return 1
   fi
-  printf '{"bundle":"%s","files":%s,"changed":%s}\n' "$bundle" "$(( count ))" "$([[ "$check" == true ]] && echo false || echo "$changed")"
+  while IFS= read -r f; do
+    if ! cat "$crate/$f" >> "$TMP_BUNDLE" 2>/dev/null; then
+      fail setup_error "bundle-rexlead: cannot copy ${crate}/${f} into ${TMP_BUNDLE} — check free space and permissions"
+      return 1
+    fi
+  done <<< "$files"
+
+  if ! chmod 644 "$TMP_BUNDLE" 2>/dev/null || ! mv -f "$TMP_BUNDLE" "$bundle" 2>/dev/null; then
+    fail setup_error "bundle-rexlead: cannot move the bundle into place at ${bundle} — check that it is writable"
+    return 1
+  fi
+  TMP_BUNDLE=""
+  printf '{"bundle":"%s","files":%s}\n' "$(json_escape "$bundle")" "$count"
 }
 
 # Entry-point guard (rules/file-hygiene.md Standalone Scripts).

@@ -9,7 +9,8 @@
 # clone, a local-source install), else the bundle rexlead-source.txt beside
 # it (docs/adr/0055-rexlead-source-bundle.md): the Tessl registry serves an
 # installed plugin without .rs, .toml and .lock files, so a registry install
-# carries the crate only as that bundle. scripts/bundle-rexlead.sh writes it.
+# carries the crate only as that bundle. The publish workflow writes it with
+# scripts/bundle-rexlead.sh; it is never committed.
 #
 # Contract:
 #   argv  : none; --unpack <dir>: write the crate's build inputs into the
@@ -49,7 +50,8 @@
 #           Every cache directory and the binary must belong to this user,
 #           be no symlink and be writable by nobody else; anything else is
 #           refused, never repaired or used.
-#   writes: only under the cache. The plugin directory may be read-only.
+#   writes: only under the cache, and with --unpack only under <dir>. The
+#           plugin directory may be read-only.
 #   env   : HOME locates the cache; PATH locates cargo. cargo runs from the
 #           cache with `env -i` and the variables CARGO_PASSTHROUGH names,
 #           so the calling project's .cargo/config.toml and

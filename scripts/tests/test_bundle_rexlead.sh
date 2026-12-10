@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 # Outcome-based tests for scripts/bundle-rexlead.sh.
 #
-# Cases 2-4 run a copy of the script against a copy of the crate in a temp
-# repo, so the working tree is never written. The harness drops `set -e` to
-# aggregate results; fixture setup is checked and aborts on failure
-# (rules/error-handling.md aggregate-reporting carve-out).
+# Every case writes into a temp directory; the working tree is never
+# written. Cases 3-6 run a copy of the script against a copy of the crate.
+# The harness drops `set -e` to aggregate results; fixture setup is checked
+# and aborts on failure (rules/error-handling.md aggregate-reporting
+# carve-out).
 #
 # Covers:
-#   1. This repository -> --check exits 0: the committed bundle matches the
-#                         crate. This is the drift gate CI runs.
-#   2. Stale           -> after a source edit, --check exits 1 stale_bundle
-#                         and writes nothing.
-#   3. Rewrite         -> a plain run reports changed true and --check then
-#                         passes; a second run reports changed false and
-#                         leaves the file's bytes alone.
-#   4. Missing bundle  -> --check exits 1; a plain run creates it.
-#   5. Usage           -> any other argument is usage_error, exit 2.
+#   1. Shape           -> the bundle starts with the format line, indexes
+#                         both manifests and every source file with its real
+#                         digest and size, and is exactly header + data long.
+#   2. Deterministic   -> two runs write identical bytes.
+#   3. Follows source  -> an edited source file changes the bundle.
+#   4. Unwritable      -> --output into a missing directory is one JSON
+#                         setup_error on stderr, exit 1, nothing left behind.
+#   5. Unreadable file -> an unreadable source file is one JSON setup_error
+#                         naming it, exit 1, no bundle and no temp file.
+#   6. Hostile path    -> an output path holding a quote, a backslash and a
+#                         space still yields valid JSON naming that path.
+#   7. Usage           -> any other argument is usage_error, exit 2.
 #
 # Run: bash scripts/tests/test_bundle_rexlead.sh
 set -uo pipefail
@@ -30,7 +34,13 @@ SCRIPT="$ROOT/scripts/bundle-rexlead.sh"
 die() { echo "fatal: $*" >&2; exit 2; }
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
-cleanup() { if [[ -n "${TMP:-}" ]]; then rm -rf "$TMP" || echo "warn: could not remove $TMP" >&2; fi; return 0; }
+cleanup() {
+  if [[ -n "${TMP:-}" ]]; then
+    chmod -R u+rw "$TMP" 2>/dev/null || echo "warn: could not make $TMP writable" >&2
+    rm -rf "$TMP" || echo "warn: could not remove $TMP" >&2
+  fi
+  return 0
+}
 
 run() { # <repo> [args...]
   local repo="$1"
@@ -39,54 +49,90 @@ run() { # <repo> [args...]
   ERR="$(cat "$TMP/err")"
 }
 
+one_error() { # <code> <text>
+  [[ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] \
+    && printf '%s' "$ERR" | jq -e --arg c "$1" --arg t "$2" '.error.code == $c and (.error.message | contains($t))' >/dev/null 2>&1
+}
+
 main() {
   command -v jq >/dev/null 2>&1 || die "jq is required — install it ('brew install jq' or 'apt install jq')"
   TMP="$(mktemp -d -t bundle-rexlead-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
   PASS=0; FAIL=0
+  local crate="$ROOT/skills/rex-teamlead/rexlead"
 
-  run "$ROOT" --check
-  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.changed == false and .files > 2' >/dev/null 2>&1; then
-    pass; else fail "this repository: the committed bundle is stale — run 'bash scripts/bundle-rexlead.sh' and commit it (rc=$RC err=$ERR)"; fi
+  # 1. Shape.
+  local b1="$TMP/b1.txt" n f line sha bytes total=0 bad=0 header
+  run "$ROOT" --output "$b1"
+  n="$(cd "$crate" && { printf '%s\n' Cargo.toml Cargo.lock; find src -type f; } | wc -l | tr -d ' ')" || die "could not count the crate's files"
+  [[ "$(head -n 1 "$b1")" == "rexlead-source 1" ]] || bad=1
+  header="$(grep -n '^data$' "$b1" | head -1 | cut -d: -f1)" || die "could not find the data marker"
+  [[ "$header" == "$((n + 2))" ]] || bad=1
+  while IFS= read -r line; do
+    read -r _ sha bytes f <<< "$line"
+    [[ "$(shasum -a 256 < "$crate/$f" | cut -d' ' -f1)" == "$sha" ]] || bad=1
+    [[ "$(wc -c < "$crate/$f" | tr -d ' ')" == "$bytes" ]] || bad=1
+    total=$((total + bytes))
+  done < <(sed -n "2,$((header - 1))p" "$b1")
+  local header_bytes size
+  header_bytes="$(head -n "$header" "$b1" | wc -c | tr -d ' ')" || die "could not size the header"
+  size="$(wc -c < "$b1" | tr -d ' ')" || die "could not size the bundle"
+  if [[ $RC -eq 0 && $bad -eq 0 && "$size" == "$((header_bytes + total))" ]] \
+    && printf '%s' "$OUT" | jq -e --arg b "$b1" --argjson n "$n" '.bundle == $b and .files == $n' >/dev/null 2>&1; then
+    pass; else fail "shape: expected $n indexed files with real digests and an exact length, got rc=$RC bad=$bad size=$size out=$OUT err=$ERR"; fi
 
-  local repo="$TMP/repo" bundle
+  # 2. Deterministic.
+  run "$ROOT" --output "$TMP/b2.txt"
+  if [[ $RC -eq 0 ]] && cmp -s "$b1" "$TMP/b2.txt"; then
+    pass; else fail "deterministic: two runs differ (rc=$RC)"; fi
+
+  # A copy of the script and the crate for the cases that change them.
+  local repo="$TMP/repo"
   mkdir -p "$repo/scripts" "$repo/skills/rex-teamlead/rexlead" || die "could not create $repo"
   cp "$SCRIPT" "$repo/scripts/" || die "could not copy the script"
-  cp "$ROOT/skills/rex-teamlead/rexlead/Cargo.toml" "$ROOT/skills/rex-teamlead/rexlead/Cargo.lock" "$repo/skills/rex-teamlead/rexlead/" || die "could not copy the manifests"
-  cp -R "$ROOT/skills/rex-teamlead/rexlead/src" "$repo/skills/rex-teamlead/rexlead/src" || die "could not copy the sources"
-  cp "$ROOT/skills/rex-teamlead/rexlead-source.txt" "$repo/skills/rex-teamlead/" || die "could not copy the bundle"
-  bundle="$repo/skills/rex-teamlead/rexlead-source.txt"
+  cp "$crate/Cargo.toml" "$crate/Cargo.lock" "$repo/skills/rex-teamlead/rexlead/" || die "could not copy the manifests"
+  cp -R "$crate/src" "$repo/skills/rex-teamlead/rexlead/src" || die "could not copy the sources"
 
+  # 3. Follows the source; the default target is beside the skill.
   printf '\n// edited by the test\n' >> "$repo/skills/rex-teamlead/rexlead/src/lib.rs" || die "could not edit a source file"
-  local before after
-  before="$(shasum -a 256 < "$bundle")" || die "could not hash the bundle"
-  run "$repo" --check
-  after="$(shasum -a 256 < "$bundle")" || die "could not hash the bundle"
-  if [[ $RC -eq 1 && -z "$OUT" && "$before" == "$after" ]] && printf '%s' "$ERR" | jq -e '.error.code == "stale_bundle"' >/dev/null 2>&1; then
-    pass; else fail "stale: expected exit 1 stale_bundle and an untouched bundle, got rc=$RC out=$OUT err=$ERR"; fi
-
   run "$repo"
-  local first_rc=$RC first_out="$OUT"
-  run "$repo" --check
-  if [[ $first_rc -eq 0 && $RC -eq 0 ]] && printf '%s' "$first_out" | jq -e '.changed == true' >/dev/null 2>&1; then
-    pass; else fail "rewrite: expected changed true then a passing --check, got rc=$first_rc/$RC out=$first_out err=$ERR"; fi
-  before="$(shasum -a 256 < "$bundle")" || die "could not hash the bundle"
-  run "$repo"
-  after="$(shasum -a 256 < "$bundle")" || die "could not hash the bundle"
-  if [[ $RC -eq 0 && "$before" == "$after" ]] && printf '%s' "$OUT" | jq -e '.changed == false' >/dev/null 2>&1 \
+  if [[ $RC -eq 0 && -f "$repo/skills/rex-teamlead/rexlead-source.txt" ]] && ! cmp -s "$b1" "$repo/skills/rex-teamlead/rexlead-source.txt" \
     && [[ -z "$(find "$repo/skills/rex-teamlead" -name 'rexlead-source.txt.*')" ]]; then
-    pass; else fail "idempotent: expected changed false, identical bytes and no temp file, got rc=$RC out=$OUT"; fi
+    pass; else fail "follows source: expected a different bundle at the default path and no temp file, got rc=$RC out=$OUT err=$ERR"; fi
 
-  rm -f "$bundle" || die "could not remove the bundle"
-  run "$repo" --check
-  local check_rc=$RC
-  run "$repo"
-  if [[ $check_rc -eq 1 && $RC -eq 0 && -f "$bundle" ]]; then
-    pass; else fail "missing bundle: expected --check 1 then a created bundle, got $check_rc/$RC"; fi
+  # 4. Unwritable target.
+  run "$repo" --output "$TMP/absent/bundle.txt"
+  if [[ $RC -eq 1 && -z "$OUT" && ! -e "$TMP/absent" ]] && one_error setup_error "temporary file"; then
+    pass; else fail "unwritable: expected one setup_error and nothing created, got rc=$RC out=$OUT err=$ERR"; fi
 
-  run "$repo" --bogus
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERR" | jq -e '.error.code == "usage_error"' >/dev/null 2>&1; then
-    pass; else fail "usage: expected exit 2 usage_error, got rc=$RC out=$OUT err=$ERR"; fi
+  # 5. Unreadable source file (skipped for root, which reads anything).
+  if [[ "$(id -u)" != 0 ]]; then
+    chmod 000 "$repo/skills/rex-teamlead/rexlead/src/lib.rs" || die "could not make a source file unreadable"
+    run "$repo" --output "$TMP/b5.txt"
+    chmod 644 "$repo/skills/rex-teamlead/rexlead/src/lib.rs" || die "could not restore the source file"
+    if [[ $RC -eq 1 && -z "$OUT" && ! -e "$TMP/b5.txt" ]] && one_error setup_error "src/lib.rs" \
+      && [[ -z "$(find "$TMP" -maxdepth 1 -name 'b5.txt.*')" ]]; then
+      pass; else fail "unreadable file: expected one setup_error naming it and no bundle, got rc=$RC out=$OUT err=$ERR"; fi
+  else
+    echo "note: skipped the unreadable-file case; it cannot fail for root" >&2
+  fi
+
+  # 6. Hostile output path.
+  local odd="$TMP/o\"d\\d dir"
+  mkdir -p "$odd" || die "could not create the odd directory"
+  run "$repo" --output "$odd/bundle.txt"
+  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e --arg b "$odd/bundle.txt" '.bundle == $b' >/dev/null 2>&1; then
+    pass; else fail "hostile path: expected valid JSON naming the path, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 7. Usage.
+  local args usage_bad=0
+  for args in --check "--output" "--output a b" now; do
+    # shellcheck disable=SC2086 # each case is a word list on purpose
+    run "$repo" $args
+    { [[ $RC -eq 2 && -z "$OUT" ]] && one_error usage_error "--output"; } || usage_bad=1
+  done
+  if (( usage_bad == 0 )); then
+    pass; else fail "usage: expected exit 2 usage_error for every bad argument list, last rc=$RC err=$ERR"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))

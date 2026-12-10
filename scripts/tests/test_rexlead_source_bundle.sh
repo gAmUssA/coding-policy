@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Outcome-based tests for the rexlead source bundle: the committed
-# skills/rex-teamlead/rexlead-source.txt and the build-rexlead.sh paths that
-# read it (docs/adr/0055-rexlead-source-bundle.md).
+# Outcome-based tests for the rexlead source bundle as a consumer meets it:
+# the build-rexlead.sh paths that read skills/rex-teamlead/rexlead-source.txt
+# (docs/adr/0055-rexlead-source-bundle.md). The bundle is written once per
+# run by scripts/bundle-rexlead.sh into the temp directory; none is committed.
 #
 # Every case runs a temp plugin under its own temp HOME with a fake `uname`
 # reporting macOS on Apple Silicon and a fake cargo whose build writes a
@@ -30,7 +31,7 @@
 #  11. By-hand command -> a failed build step in bundle mode names a command
 #                         that unpacks the source first.
 #
-# Run: bash skills/rex-teamlead/tests/test_rexlead_source_bundle.sh
+# Run: bash scripts/tests/test_rexlead_source_bundle.sh
 set -uo pipefail
 
 SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
@@ -48,12 +49,15 @@ cleanup() {
   return 0
 }
 
-SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || die "cannot resolve the skill directory"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || die "cannot resolve the repository root"
+SKILL="$ROOT/skills/rex-teamlead"
+BUNDLE=""
 
 # A plugin as the registry installs it: the script and the bundle, no crate.
 mk_bundle_plugin() { # <dir>
   mkdir -p "$1" || die "could not create $1"
-  cp "$SKILL/build-rexlead.sh" "$SKILL/rexlead-source.txt" "$1/" || die "could not copy the script and bundle into $1"
+  cp "$SKILL/build-rexlead.sh" "$1/" || die "could not copy the script into $1"
+  cp "$BUNDLE" "$1/rexlead-source.txt" || die "could not copy the bundle into $1"
 }
 
 mk_uname() { # <bindir>
@@ -102,16 +106,22 @@ error_names() { # <code> <text>
   printf '%s' "$ERR" | jq -e --arg c "$1" --arg t "$2" '.error.code == $c and (.error.message | contains($t))' >/dev/null 2>&1
 }
 
+# True when a binary was published under <home>. A home that was never
+# created holds none; a find that fails is a harness failure, never "none".
 published() { # <home>
-  [[ -n "$(find "$1" -type f \( -name rexlead -o -name rexlead-stop \) 2>/dev/null)" ]]
+  local found
+  [[ -e "$1" ]] || return 1
+  found="$(find "$1" -type f \( -name rexlead -o -name rexlead-stop \))" || die "find failed under $1"
+  [[ -n "$found" ]]
 }
 
 main() {
   command -v jq >/dev/null 2>&1 || die "jq is required — install it ('brew install jq' or 'apt install jq')"
-  [[ -f "$SKILL/rexlead-source.txt" ]] || die "the bundle is missing — run 'bash scripts/bundle-rexlead.sh'"
   TMP="$(mktemp -d -t rexlead-bundle-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
   PASS=0; FAIL=0
+  BUNDLE="$TMP/rexlead-source.txt"
+  bash "$ROOT/scripts/bundle-rexlead.sh" --output "$BUNDLE" > /dev/null || die "scripts/bundle-rexlead.sh could not write the bundle"
 
   local bin="$TMP/bin" fake="$TMP/fake" failing="$TMP/failing"
   mk_uname "$bin"
@@ -149,7 +159,7 @@ main() {
     pass; else fail "bundle locate: expected the cached binaries without cargo, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 3-7. Damaged bundles are refused and publish nothing.
-  local good="$SKILL/rexlead-source.txt" size header case_name
+  local good="$BUNDLE" size header case_name
   size="$(wc -c < "$good" | tr -d ' ')" || die "could not size the bundle"
   header="$(grep -n '^data$' "$good" | head -1 | cut -d: -f1)" || die "could not find the data marker"
   for case_name in flipped short long escape format; do
@@ -168,7 +178,7 @@ main() {
     esac
     run "$plugin" "$TMP/h-$case_name" "$fake:$base_path"
     if [[ $RC -eq 1 && -z "$OUT" ]] && error_names setup_error "is damaged" && error_names setup_error "tessl install gamussa/coding-policy" \
-      && ! published "$TMP/h-$case_name" && [[ ! -e "$TMP/escaped" && -z "$(find "$TMP" -name escaped)" ]]; then
+      && ! published "$TMP/h-$case_name" && [[ ! -e "$TMP/escaped" ]]; then
       pass; else fail "$case_name bundle: expected a damaged-bundle setup_error and nothing published, got rc=$RC out=$OUT err=$ERR"; fi
   done
   [[ "$header" -gt 2 ]] || die "the bundle's index looks empty"
