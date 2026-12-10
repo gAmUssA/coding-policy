@@ -88,7 +88,7 @@ jobs:
       - name: No release commit since the checked source
         env:
           GATED_SHA: ${{ needs.rust.outputs.sha }}
-        run: bash scripts/check-gated-tip.sh "$GATED_SHA"
+        run: bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$GITHUB_REF_NAME"
 
       - uses: tesslio/setup-tessl@v2
         with:
@@ -129,7 +129,7 @@ jobs:
         if: steps.assemble.outputs.assembled == 'true'
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
-        run: bash scripts/push-release.sh "$VERSION"
+        run: bash scripts/push-release.sh "$VERSION" origin "$GITHUB_REF_NAME"
 
       - name: Report no publication
         if: steps.assemble.outputs.publish != 'true'
