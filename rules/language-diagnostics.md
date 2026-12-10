@@ -31,7 +31,10 @@ alwaysApply: true
 ## Gate It Deterministically
 
 - CI runs the engine's headless form as a gate at zero findings, before tests, alongside format/lint (see `rules/code-formatting.md` CI Integration)
-- In this repo the gate is `scripts/run-diagnostics.sh`; `hooks/stop-handoff-hygiene.sh` runs shellcheck and pyright over the changed set before handoff
+- In this repo the gate is `scripts/run-diagnostics.sh`
+- `hooks/stop-handoff-hygiene.sh` runs shellcheck and pyright over the changed set before handoff
+- It runs `cargo fmt --check` and clippy on a changed `.rs` file only with `STOP_HYGIENE_RUST=1`, the statement that the repository is trusted
+- The agent's own run of the gate before handoff does not depend on that opt-in
 - "Don't ignore the warnings" enforced by memory is not a gate — a deterministic check nobody runs does not exist (see `rules/script-delegation.md`)
 - Before handoff, the agent runs the same gate command CI runs and clears every finding, scoped to the changed set only where the gate supports it
 - The Stop hook blocks the handoff on the engine's error and warning tiers only
