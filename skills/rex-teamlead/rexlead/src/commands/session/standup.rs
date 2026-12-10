@@ -1,7 +1,9 @@
 //! `team standup`: where every worker stands, and with `--ask`, a four-line
 //! answer from each ready worker (`team.py` `Team.standup`).
 
-use super::dispatch::{at_or_after, press_until_reacted, read_text, stamp, tail8};
+use super::dispatch::{
+    at_or_after, enter_failed, paste_unknown, press_until_reacted, read_text, stamp, tail8,
+};
 use super::rex::{FINISHED, READY, RexError};
 use super::round::path_text;
 use super::spawn::SUBMIT_VERIFIED_AGENTS;
@@ -109,38 +111,15 @@ fn ask(
     let text = Text::from(question(&report.to_lossy(), &nonce));
     let sent = ctx.now();
     let block = text_field(worker, "block")?;
-    match team.rex.paste(session, &block, &text) {
-        Ok(()) => {}
-        Err(RexError::Other(failure)) => return Err(failure),
-        Err(RexError::Failed {
-            timed_out: true, ..
-        }) => {
-            return Ok(Ask::Unconfirmed(
-                "`rex` did not answer the paste of the question".to_string(),
-            ));
-        }
-        // Nothing reached the worker.
-        Err(err) => return Ok(Ask::Refused(err.message())),
+    if let Err(err) = team.rex.paste(session, &block, &text) {
+        return Ok(match paste_unknown("the question", &err) {
+            Some(unknown) => Ask::Unconfirmed(unknown),
+            // Nothing reached the worker.
+            None => Ask::Refused(err.message()),
+        });
     }
-    match team.rex.keys(session, &block, &["enter"]) {
-        Ok(()) => {}
-        Err(RexError::Other(failure)) => return Err(failure),
-        Err(err) => {
-            let how = if matches!(
-                err,
-                RexError::Failed {
-                    timed_out: true,
-                    ..
-                }
-            ) {
-                "got no answer"
-            } else {
-                "was refused"
-            };
-            return Ok(Ask::Unconfirmed(format!(
-                "the question is pasted but Enter {how}"
-            )));
-        }
+    if let Err(err) = team.rex.keys(session, &block, &["enter"]) {
+        return Ok(Ask::Unconfirmed(enter_failed("the question", &err)));
     }
     Ok(Ask::Sent(Asked {
         nonce,

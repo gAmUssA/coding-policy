@@ -73,6 +73,8 @@ pub enum Fail {
     No,
     Refuse,
     Timeout,
+    /// An `OSError` reaching the call, so whether it took effect is unknown.
+    Io,
 }
 
 #[derive(Clone, Debug)]
@@ -359,6 +361,12 @@ impl FakeRex {
                 ok(json::dumps(&rexlead::object! { "records" => records }))
             }
             "api" if st.fail_paste == Fail::Timeout => Err(CallError::TimedOut),
+            "api" if st.fail_paste == Fail::Io => {
+                Err(CallError::Io(io::Error::from_raw_os_error(libc::EIO)))
+            }
+            "send-key" if st.fail_keys == Fail::Io => {
+                Err(CallError::Io(io::Error::from_raw_os_error(libc::EIO)))
+            }
             "api" if st.fail_paste == Fail::Refuse => refused(),
             "send-key" if st.fail_keys == Fail::Timeout => Err(CallError::TimedOut),
             "send-key" if st.fail_keys == Fail::Refuse => refused(),

@@ -2588,3 +2588,40 @@ fn test_a_repeated_spawn_cannot_move_a_worker_to_another_commit_or_kind() {
     let ran = spawn(&f, &fake, "review", "codex", &[]);
     assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
 }
+
+#[test]
+fn test_copilot_assign_whose_retried_enter_fails_unreadably_is_delivery_unconfirmed() {
+    let f = Fixture::new("sp-copilot-enter-io");
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake).code, 0);
+    assert_eq!(spawn(&f, &fake, "dev", "copilot", &[]).code, 0);
+    // The first Enter lands, the worker never reacts, and the retried Enter fails with an OSError.
+    fake.on_keys(FIRST_BLOCK, |fake, _| fake.with(|s| s.fail_keys = Fail::Io));
+    let brief = f.home().join("brief.md");
+    std::fs::write(&brief, "do it").expect("brief");
+    f.shorten(|t| t.submit_confirm_sec = 0.0);
+    let ran = f.cli(
+        &fake,
+        &[
+            "assign",
+            "--task",
+            "t1",
+            "--role",
+            "dev",
+            "--brief",
+            &brief.display().to_string(),
+        ],
+    );
+    assert_eq!(
+        (ran.code, ran.code()),
+        (1, "delivery_unconfirmed"),
+        "{:?}",
+        ran.err
+    );
+    let kinds: Vec<String> = at(&f.state(), &["attention"])
+        .as_array()
+        .map(|a| a.iter().map(|e| s(e, &["kind"]).to_string()).collect())
+        .unwrap_or_default();
+    assert_eq!(kinds, ["delivery_unconfirmed"]);
+    assert_eq!(dispatch_count(&f, "dev"), 1);
+}

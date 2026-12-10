@@ -1195,3 +1195,36 @@ fn a_standup_row_carries_the_check_verdict_of_its_worker() {
     assert_eq!(s(&row(&out), &["check"]), "pass");
     assert!(json::dumps(&out).contains("| pass "));
 }
+
+#[test]
+fn test_a_paste_or_enter_that_failed_unreadably_is_unconfirmed_and_opens_an_obligation() {
+    for (paste, keys) in [(Fail::Io, Fail::No), (Fail::No, Fail::Io)] {
+        let f = Fixture::new("sa-io");
+        let fake = FakeRex::new();
+        f.spawned(&fake, "dev", &[]);
+        fake.with(|s| {
+            s.fail_paste = paste;
+            s.fail_keys = keys;
+        });
+        let ran = ask(&f, &fake, "5");
+        assert_eq!(ran.code, 0, "{:?}", ran.err);
+        let r = row(&ran.out);
+        assert_eq!(s(&r, &["ask"]), "unconfirmed", "{paste:?} {keys:?}");
+        assert!(
+            s(&r, &["error"]).contains("Input/output error"),
+            "{}",
+            s(&r, &["error"])
+        );
+        assert_eq!(
+            attention(&f),
+            [("delivery_unconfirmed".to_string(), "dev".to_string())]
+        );
+        // The open obligation keeps a second standup from pasting over the prompt.
+        fake.with(|s| {
+            s.fail_paste = Fail::No;
+            s.fail_keys = Fail::No;
+        });
+        let again = row(&ask(&f, &fake, "5").out);
+        assert_eq!(s(&again, &["ask"]), "not_asked");
+    }
+}

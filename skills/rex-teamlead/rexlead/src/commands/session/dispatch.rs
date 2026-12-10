@@ -111,14 +111,37 @@ fn unconfirmed(ctx: &Ctx, task: &str, role: &str, what: &str) -> Failure {
     )
 }
 
-fn enter_failed(what: &str, err: &RexError) -> String {
-    let how = match err {
+/// What a Rex failure says about a write: an `OSError` or a malformed answer leaves its effect unknown.
+pub fn cause(err: &RexError) -> String {
+    match err {
+        RexError::Other(Failure::Io { strerror, .. }) => strerror.clone(),
+        RexError::Other(Failure::Internal { class }) => class.clone(),
+        other => other.message(),
+    }
+}
+
+pub fn enter_failed(what: &str, err: &RexError) -> String {
+    match err {
         RexError::Failed {
             timed_out: true, ..
-        } => "got no answer",
-        _ => "was refused",
-    };
-    format!("{what} is pasted but Enter {how}")
+        } => format!("{what} is pasted but Enter got no answer"),
+        RexError::Other(_) => format!("{what} is pasted but Enter failed ({})", cause(err)),
+        _ => format!("{what} is pasted but Enter was refused"),
+    }
+}
+
+/// Why a paste has no verdict: it got no answer, or failed in a way that leaves its effect unknown.
+pub fn paste_unknown(what: &str, err: &RexError) -> Option<String> {
+    match err {
+        RexError::Failed {
+            timed_out: true, ..
+        } => Some(format!("`rex` did not answer the paste of {what}")),
+        RexError::Other(_) => Some(format!(
+            "the paste of {what} failed with its effect unknown ({})",
+            cause(err)
+        )),
+        _ => None,
+    }
 }
 
 /// `team.py` `Team._press_until_reacted`: None once the worker's status moved
@@ -157,17 +180,14 @@ pub fn press_until_reacted(
                         "the --timeout budget ran out before {agent} reacted to {what}"
                     )));
                 }
-                match team.rex.keys(session, &block, &["enter"]) {
-                    Ok(()) => {}
-                    Err(RexError::Other(failure)) => return Err(failure),
-                    Err(err) => return Ok(Some(enter_failed(what, &err))),
+                if let Err(err) = team.rex.keys(session, &block, &["enter"]) {
+                    return Ok(Some(enter_failed(what, &err)));
                 }
             }
-            Err(RexError::Other(failure)) => return Err(failure),
             Err(err) => {
                 return Ok(Some(format!(
                     "`rex` could not confirm that {agent} reacted to {what} ({}); check that Rex is running and look at the worker's tab",
-                    err.message()
+                    cause(&err)
                 )));
             }
         }
@@ -310,37 +330,23 @@ pub fn assign(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     }
     push_dispatch(&mut record, &role, dispatch)?;
     ctx.store.save(&record, &lock)?;
-    match team.rex.paste(&session, &block, &text) {
-        Ok(()) => {}
-        Err(RexError::Other(failure)) => return Err(failure),
-        Err(RexError::Failed {
-            timed_out: true, ..
-        }) => {
-            return Err(unconfirmed(
-                ctx,
-                &task,
-                &role,
-                "`rex` did not answer the paste of the brief",
-            ));
+    if let Err(err) = team.rex.paste(&session, &block, &text) {
+        if let Some(unknown) = paste_unknown("the brief", &err) {
+            // The brief may sit in the worker's prompt: the dispatch stays counted and the obligation opens.
+            return Err(unconfirmed(ctx, &task, &role, &unknown));
         }
-        Err(err) => {
-            // Refused: nothing reached the worker, so the dispatch must not count as sent.
-            pop_dispatch(&mut record, &role)?;
-            ctx.store.save(&record, &lock)?;
-            return Err(err.into());
-        }
+        // Refused: nothing reached the worker, so the dispatch must not count as sent.
+        pop_dispatch(&mut record, &role)?;
+        ctx.store.save(&record, &lock)?;
+        return Err(err.into());
     }
-    match team.rex.keys(&session, &block, &["enter"]) {
-        Ok(()) => {}
-        Err(RexError::Other(failure)) => return Err(failure),
-        Err(err) => {
-            return Err(unconfirmed(
-                ctx,
-                &task,
-                &role,
-                &enter_failed("the brief", &err),
-            ));
-        }
+    if let Err(err) = team.rex.keys(&session, &block, &["enter"]) {
+        return Err(unconfirmed(
+            ctx,
+            &task,
+            &role,
+            &enter_failed("the brief", &err),
+        ));
     }
     if SUBMIT_VERIFIED_AGENTS.contains(&agent.as_str()) {
         let worker = records::worker(&record, &role)?.clone();
