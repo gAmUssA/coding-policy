@@ -23,6 +23,7 @@ Options considered:
 - `publish.yml` gains a `rust` job on `macos-15` that checks out the tip of `main`, records its SHA and runs `.github/actions/rust-checks`.
 - The `publish` job needs `rust` and checks out that SHA, so the tree that is assembled and published is the tree the checks ran on.
 - `scripts/check-gated-tip.sh` fails the `publish` job before it assembles when a `chore(release):` commit already sits between the pinned SHA and the remote tip, as after a re-run of only the failed jobs. Recovery is re-running ALL jobs, or dispatching the workflow, so the checks run on the new tip.
+- Only a `push` run pushes a release commit or publishes, which keeps every publication bound to its push event and merge commit. A `workflow_dispatch` is a dry run that pins its own branch, in its own concurrency group, so a change to this workflow can run end to end before it merges.
 - `scripts/push-release.sh` no longer rebases the runner checkout. A rejected push cherry-picks the release commit onto the new tip in a throwaway worktree and pushes from there, so the working tree the registry receives stays the gated source and `main` still records the release. A conflict fails with nothing pushed.
 - This supersedes the clause of [ADR 0003](0003-version-on-merge.md) that rebases once when a merge lands meanwhile. Everything else it decided still holds.
 

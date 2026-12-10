@@ -13,8 +13,9 @@ name: Publish Plugin
 #      tip's SHA on; the `publish` job checks out exactly that SHA, so what the
 #      registry receives is what the checks ran on (docs/adr/0057).
 #      scripts/check-gated-tip.sh fails the job when a release commit already sits
-#      after that SHA (an earlier attempt pushed it): re-run ALL jobs or dispatch
-#      the workflow, never only the failed ones. A merge that lands meanwhile is
+#      after that SHA (an earlier attempt pushed it): re-run ALL jobs of the push
+#      run, never only the failed ones. Only a push run pushes or publishes; a
+#      dispatch is a dry run. A merge that lands meanwhile is
 #      fine: push-release.sh lands the release commit on the new tip from a
 #      throwaway worktree, leaving the published checkout on the gated source.
 #   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
@@ -41,19 +42,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: >-
-          Run the whole path on the dispatched branch without pushing a release commit or
-          publishing. Only a dry run ever leaves main.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-plugin
+  # A dispatch is a dry run and never queues behind, or in front of, a real publication.
+  group: ${{ github.event_name == 'push' && 'publish-plugin' || format('publish-dry-run-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -67,9 +62,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # main, always; a dry-run dispatch pins its own branch so a change to this workflow can run
-          # end to end before it merges, with no push and no publication.
-          ref: ${{ inputs.dry_run && github.ref || 'main' }}
+          # main on a push; a dispatch is a dry run that pins its own branch, so a change to this
+          # workflow can run end to end before it merges, with no push and no publication.
+          ref: ${{ github.event_name == 'push' && 'main' || github.ref }}
       - name: Pin the source the checks run on
         id: pin
         run: |
@@ -95,7 +90,7 @@ jobs:
       - name: No release commit since the checked source
         env:
           GATED_SHA: ${{ needs.rust.outputs.sha }}
-          BRANCH: ${{ inputs.dry_run && github.ref_name || 'main' }}
+          BRANCH: ${{ github.event_name == 'push' && 'main' || github.ref_name }}
         run: bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$BRANCH"
 
       - uses: tesslio/setup-tessl@v2
@@ -134,7 +129,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Commit and push the release
-        if: steps.assemble.outputs.assembled == 'true' && !inputs.dry_run
+        if: steps.assemble.outputs.assembled == 'true' && github.event_name == 'push'
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
         run: bash scripts/push-release.sh "$VERSION"
@@ -147,5 +142,5 @@ jobs:
         run: echo "::notice::No pending changelog fragments and manifest ${VERSION} is not ahead of the registry (${REGISTRY}) — nothing to publish"
 
       - name: Publish
-        if: steps.assemble.outputs.publish == 'true' && !inputs.dry_run
+        if: steps.assemble.outputs.publish == 'true' && github.event_name == 'push'
         run: tessl plugin publish

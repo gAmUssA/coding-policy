@@ -11,7 +11,7 @@
 #   remote default origin; branch default main
 # Out:   one JSON object on stdout: {"ok": true, "sha": "<gated>", "tip": "<remote tip>"}.
 # Exit:  0 no `chore(release):` commit sits between the gated commit and the remote tip; 1 one does
-#        (actionable stderr: re-run ALL jobs or dispatch the workflow); 2 usage error, git or jq
+#        (actionable stderr: re-run ALL jobs of the push run); 2 usage error, git or jq
 #        missing, or the remote tip could not be read or is not a descendant of the gated commit.
 set -euo pipefail
 
@@ -48,7 +48,7 @@ main() {
     return 2
   fi
   if (( grc == 0 )); then
-    echo "error: a release commit landed on ${remote}/${branch} after the gated ${gated} — an earlier attempt already pushed it; re-run ALL jobs (or dispatch the workflow) so the checks and the assembly run on the new tip" >&2
+    echo "error: a release commit landed on ${remote}/${branch} after the gated ${gated} — an earlier attempt already pushed it; re-run ALL jobs so the checks and the assembly run on the new tip" >&2
     return 1
   fi
   jq -n --arg s "$gated" --arg t "$tip" '{ok: true, sha: $s, tip: $t}'
