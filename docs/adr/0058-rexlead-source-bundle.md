@@ -51,5 +51,7 @@ The crate stays the only source in the repository. Committing the bundle was con
 - A developer who runs the writer by hand gets an untracked file; adding its path to `.gitignore` would silently drop it from every later publish.
 - The package grows by the size of the crate's source, once more.
 - A damaged or truncated bundle is refused before cargo runs.
+- The bundle writer refuses a source path the reader would refuse, so a file name outside letters, digits, `_`, `.`, `-` and `/` fails the publish instead of every later install.
+- `rust-toolchain.toml` is not bundled: a consumer build never read it (`skills/rex-teamlead/build-rexlead.sh` header), from a clone or from the bundle.
 - Whether the registry keeps a `.txt` file under `skills/` is confirmed only by a registry install of the published version; `hooks/session-start-hooks.txt` is the precedent.
 - If Tessl later serves every file type, the bundle step and this ADR can be retired by a superseding ADR.

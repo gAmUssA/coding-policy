@@ -317,7 +317,10 @@ main() {
         fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged or ${unpack_to} is not writable — reinstall the plugin with \`tessl install gamussa/coding-policy\`, then rerun"
         return 1
       fi
-      count="$(bundle_index "$bundle" | wc -l)"
+      if ! count="$(bundle_index "$bundle" | wc -l)"; then
+        fail setup_error "build-rexlead: cannot count the files of the Rust source bundle ${bundle} — check that it is readable, then rerun"
+        return 1
+      fi
     else
       while IFS= read -r f; do
         if ! mkdir -p "$unpack_to/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$unpack_to/$f" 2>/dev/null; then
@@ -325,7 +328,10 @@ main() {
           return 1
         fi
       done <<< "$files"
-      count="$(printf '%s\n' "$files" | wc -l)"
+      if ! count="$(printf '%s\n' "$files" | wc -l)"; then
+        fail setup_error "build-rexlead: cannot count the files copied into ${unpack_to} — check that \`wc\` is on PATH, then rerun"
+        return 1
+      fi
     fi
     printf '{"unpacked":"%s","files":%s}\n' "$(json_escape "$unpack_to")" "$(( count ))"
     return 0

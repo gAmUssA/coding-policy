@@ -23,6 +23,9 @@
 #   8. Cleanup failure -> a temp file the exit cleanup cannot remove keeps the
 #                         failure's exit and envelope and adds one
 #                         cleanup_failed warning naming it.
+#   9. Refused path    -> a source file whose name the bundle reader would
+#                         refuse is one setup_error naming it, exit 1, no
+#                         bundle; the same crate without it bundles.
 #
 # Run: bash scripts/tests/test_bundle_rexlead.sh
 set -uo pipefail
@@ -149,6 +152,16 @@ main() {
     && printf '%s\n' "$ERR" | sed -n 1p | jq -e '.error.code == "setup_error"' >/dev/null 2>&1 \
     && printf '%s\n' "$ERR" | sed -n 2p | jq -e '.warning.code == "cleanup_failed" and (.warning.message | contains("b8.txt."))' >/dev/null 2>&1; then
     pass; else fail "cleanup failure: expected the move error then one cleanup_failed warning, got rc=$RC out=$OUT err=$ERR"; fi
+
+  # 9. A path the reader would refuse stops the writer; without it the crate bundles.
+  local odd_src="$repo/skills/rex-teamlead/rexlead/src/a b+c.rs" refused=0
+  printf '// odd name\n' > "$odd_src" || die "could not write the odd source file"
+  run "$repo" --output "$TMP/b9.txt"
+  { [[ $RC -eq 1 && -z "$OUT" && ! -e "$TMP/b9.txt" ]] && one_error setup_error "src/a b+c.rs"; } || refused=1
+  rm -f "$odd_src" || die "could not remove the odd source file"
+  run "$repo" --output "$TMP/b9.txt"
+  if [[ $refused -eq 0 && $RC -eq 0 && -s "$TMP/b9.txt" ]]; then
+    pass; else fail "refused path: expected setup_error naming the odd file and then a bundle without it, got refused=$refused rc=$RC out=$OUT err=$ERR"; fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))

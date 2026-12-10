@@ -18,7 +18,8 @@
 #           file the exit cleanup cannot remove adds one
 #           {"warning":{"code":"cleanup_failed","message"}} line naming it,
 #           on success or failure; it never changes the exit status.
-#   exit  : 0 written; 1 a read or write failure; 2 usage_error.
+#   exit  : 0 written; 1 a read or write failure, or a source path
+#           build-rexlead.sh would refuse; 2 usage_error.
 #   format: line 1 `rexlead-source 1`; one `file <sha256> <bytes> <path>`
 #           line per build input (Cargo.toml, Cargo.lock, then src/ sorted in
 #           the C locale); a `data` line; then every file's bytes, in index
@@ -29,6 +30,8 @@
 set -euo pipefail
 
 readonly BUNDLE_FORMAT="rexlead-source 1"
+#: A path skills/rex-teamlead/build-rexlead.sh accepts in an index line.
+readonly BUNDLE_PATH='^(Cargo\.toml|Cargo\.lock|src/[A-Za-z0-9_./-]+)$'
 
 # <text> as a JSON string body: quote, backslash and every control byte
 # escaped. Bytes run in the C locale, so UTF-8 passes through unchanged.
@@ -92,7 +95,17 @@ main() {
     fail setup_error "bundle-rexlead: cannot list the sources under ${crate}/src — check its permissions"
     return 1
   fi
-  files="$(printf '%s\n' Cargo.toml Cargo.lock; printf '%s\n' "$listing" | LC_ALL=C sort)"
+  if ! listing="$(printf '%s\n' "$listing" | LC_ALL=C sort)"; then
+    fail setup_error "bundle-rexlead: cannot sort the source listing of ${crate}/src — check that \`sort\` is on PATH, then rerun"
+    return 1
+  fi
+  files="Cargo.toml"$'\n'"Cargo.lock"$'\n'"$listing"
+  while IFS= read -r f; do
+    if [[ ! "$f" =~ $BUNDLE_PATH || "$f" == *..* ]]; then
+      fail setup_error "bundle-rexlead: the source path ${f} holds a character build-rexlead.sh refuses in a bundle — rename it to letters, digits, \`_\`, \`.\`, \`-\` and \`/\` only, then rerun"
+      return 1
+    fi
+  done <<< "$files"
 
   trap cleanup EXIT
   if ! TMP_BUNDLE="$(mktemp "${bundle}.XXXXXX" 2>/dev/null)"; then
