@@ -120,7 +120,92 @@ run_hook() {
   RC=$?
 }
 
+# mk_fake_rex <dir> <session> <live-block|none>: a `rex` on PATH that lists one session and its blocks.
+# It stands in for the Rex server, the process boundary the hook asks whether a worker is live.
+mk_fake_rex() {
+  local dir="$1" session="$2" live="$3"
+  mkdir -p "$dir" || die "mk_fake_rex: mkdir failed"
+  cat > "$dir/rex" <<FAKE || die "mk_fake_rex: write failed"
+#!/usr/bin/env bash
+set -euo pipefail
+cat >/dev/null
+case "\$*" in
+  "ls --json") printf '{"sessions":[{"session_id":"${session}"}]}\n' ;;
+  "do -s ${session} -e return rex.session.list_blocks{}") if [[ "${live}" == none ]]; then printf '{"blocks":[]}\n'; else printf '{"blocks":[{"block_id":"${live}"}]}\n'; fi ;;
+  *) exit 2 ;;
+esac
+FAKE
+  chmod +x "$dir/rex" || die "mk_fake_rex: chmod failed"
+}
+
 FAIL=0; PASS=0
+# write_fixed_rex <dir> <ls-json> <do-json>: a `rex` that answers `ls` and `do` with fixed text.
+write_fixed_rex() {
+  local dir="$1" ls_json="$2" do_json="$3"
+  cat > "$dir/rex" <<FAKE || die "write_fixed_rex: write failed"
+#!/usr/bin/env bash
+set -euo pipefail
+cat >/dev/null
+case "\$1" in
+  ls) printf '%s' '${ls_json}' ;;
+  *) printf '%s' '${do_json}' ;;
+esac
+FAKE
+}
+
+# live_case <name> <record> <rex> [budget]: a fresh origin, clone, worktrees ($name-wt-dev, $name-wt-test, spent),
+# Rex home and fake rex per scenario. <record> is "ok", "forgotten", "ok-via-symlink", "ok-unenterable",
+# "symlinked-record", "unlistable-dir" or "raw:<json>". Sets RC, OUT and ERRFILE.
+live_case() {
+  local name="$1" record="$2" rexkind="$3" budget="${4:-5}" n repo rexbin home dev test wtdev wttest
+  n=$((LIVE_N+1)); LIVE_N=$n
+  local id="${name}-${n}"
+  LIVE_ID="$id"
+  mk_origin "o-${id}"; repo="$TMP/${id}"; clone_from "$BARE" "$repo"
+  dev="$TMP/${id}-wt-dev"; test="$TMP/${id}-wt-test"
+  g -C "$repo" worktree add -q "$dev" -b "team/${id}-dev" || die "${id} dev add failed"
+  g -C "$repo" worktree add -q "$test" -b "team/${id}-test" || die "${id} test add failed"
+  g -C "$repo" worktree add -q "$TMP/${id}-spent" -b "review/${id}-spent" || die "${id} spent add failed"
+  home="$TMP/${id}-home"; mkdir -p "$home" || die "${id} home failed"
+  wtdev="$dev"; wttest="$test"
+  [[ "$record" != ok-via-symlink ]] || { ln -s "$TMP" "$TMP/${id}-link" || die "${id} link failed"; wtdev="$TMP/${id}-link/${id}-wt-dev"; wttest="$TMP/${id}-link/${id}-wt-test"; }
+  case "$record" in
+    forgotten) printf '{"schema_version":13,"task":"live","session":"session:s1","workers":{}}\n' > "$home/live.json" || die "${id} record failed" ;;
+    raw:*) printf '%s\n' "${record#raw:}" > "$home/live.json" || die "${id} raw record failed" ;;
+    symlinked-record|unlistable-dir) printf '{"schema_version":13,"task":"real","session":"session:s1","workers":{}}\n' > "$TMP/${id}-real.json" || die "${id} real record failed"
+      [[ "$record" != symlinked-record ]] || ln -s "$TMP/${id}-real.json" "$home/linked.json" || die "${id} record link failed" ;;
+    *) printf '{"schema_version":13,"task":"live","session":"session:s1","workers":{"dev":{"worktree":"%s","block":"block:b1"},"test":{"worktree":"%s","block":"block:b1"}}}\n' "$wtdev" "$wttest" > "$home/live.json" || die "${id} record failed" ;;
+  esac
+  [[ "$record" != ok-home-link ]] || { mv "$home" "${home}-real" || die "${id} home move failed"; ln -s "${home}-real" "$home" || die "${id} home link failed"; }
+  [[ "$record" != ok-unenterable ]] || chmod 000 "$dev" || die "${id} chmod worktree failed"
+  [[ "$record" != unlistable-dir ]] || chmod 000 "$home" || die "${id} chmod home failed"
+  rexbin="$TMP/${id}-rexbin"; mkdir -p "$rexbin" || die "${id} rexbin failed"
+  case "$rexkind" in
+    rex_live) mk_fake_rex "$rexbin" "session:s1" "block:b1" ;;
+    rex_gone) mk_fake_rex "$rexbin" "session:s1" "none" ;;
+    rex_badsessions) write_fixed_rex "$rexbin" '{"sessions":["session:s1"]}' '{"blocks":[]}' ;;
+    rex_badblocks) write_fixed_rex "$rexbin" '{"sessions":[{"session_id":"session:s1"}]}' '{"blocks":["block:b1"]}' ;;
+    rex_hang) printf '#!/usr/bin/env bash\nset -euo pipefail\nsleep 30\n' > "$rexbin/rex" || die "${id} hang rex failed" ;;
+    rex_absent) : ;;
+  esac
+  [[ "$rexkind" == rex_absent ]] || chmod +x "$rexbin/rex" || die "${id} rex chmod failed"
+  ERRFILE="$TMP/${id}.err"
+  local path="$rexbin:$PATH"
+  if [[ "$rexkind" == rex_absent ]]; then
+    path="$rexbin"
+    for tool in git jq bash find cat dirname env mktemp rm sed grep awk sort head tail tr wc cut uniq ls; do
+      p="$(command -v "$tool" 2>/dev/null)" || die "${id} needs ${tool} on PATH"
+      ln -sf "$p" "$rexbin/$tool" || die "${id} could not link ${tool}"
+    done
+  fi
+  OUT="$(cd "$repo" && printf '%s' '{"stop_hook_active":false}' | REX_TEAM_HOME="$home" STOP_HYGIENE_REX_BUDGET_SEC="$budget" PATH="$path" bash "$HOOK" 2>"$ERRFILE")"; RC=$?
+  [[ "$record" != ok-unenterable ]] || chmod 755 "$dev" || die "${id} chmod worktree restore failed"
+  [[ "$record" != unlistable-dir ]] || chmod 755 "$home" || die "${id} chmod home restore failed"
+}
+no_removal() { ! printf '%s' "$OUT" | grep -q "Orphaned worktrees"; }
+err_has() { grep -q "$1" "$ERRFILE"; }
+LIVE_N=0; LIVE_ID=""
+
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 reason_has() { printf '%s' "$OUT" | jq -e --arg re "$1" '.reason | test($re)' >/dev/null 2>&1; }
@@ -131,8 +216,11 @@ main() {
   [[ -f "$HOOK" && -r "$HOOK" ]] || die "hook not found/readable at $HOOK"
 
   TMP="$(mktemp -d -t stop-hygiene-test.XXXXXX)" || die "mktemp failed"
-  TMP="$(cd "$TMP" && pwd -P)" || die "could not resolve fixture root"
   trap cleanup EXIT
+  TMP="$(cd "$TMP" && pwd -P)" || die "could not resolve fixture root"
+  # No scenario reads the machine's own Rex team records.
+  export REX_TEAM_HOME="$TMP/rex-home"
+  mkdir -p "$REX_TEAM_HOME" || die "could not create the Rex home fixture"
   export HOME="$TMP/home"; mkdir -p "$HOME" || die "could not create isolated HOME"
   export GIT_CONFIG_NOSYSTEM=1
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -178,6 +266,88 @@ main() {
   run_hook "$TMP/r4a" '{"stop_hook_active":false}'
   if [[ $RC -eq 0 ]] && reason_has "Orphaned worktrees" && reason_has "r4a-review"; then
     pass; else fail "never-pushed worktree: expected an orphaned report, got RC=$RC OUT=$OUT"; fi
+
+  # 4c. A worktree a Rex worker record lists is protected only while Rex still shows the worker.
+  # Each case builds its own origin, clone, worktrees, Rex home and fake rex, so order never matters.
+  live_case live-ok  "ok"    rex_live
+  if [[ $RC -eq 0 ]] && reason_has "spent" && ! reason_has "${LIVE_ID}-wt-dev" && ! reason_has "${LIVE_ID}-wt-test"; then
+    pass; else fail "live worker worktrees: expected only the spent one reported, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-gone "ok"   rex_gone
+  if [[ $RC -eq 0 ]] && reason_has "${LIVE_ID}-wt-dev" && reason_has "spent"; then
+    pass; else fail "stale record: expected both worktrees reported, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-badsess "ok" rex_badsessions
+  if [[ $RC -eq 0 ]] && no_removal && err_has "could not confirm with Rex"; then
+    pass; else fail "malformed rex sessions: expected no removal offered, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-badblk "ok" rex_badblocks
+  if [[ $RC -eq 0 ]] && no_removal && err_has "could not confirm with Rex"; then
+    pass; else fail "malformed rex blocks: expected no removal offered, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-hang "ok"   rex_hang 1
+  if [[ $RC -eq 0 ]] && no_removal && err_has "could not confirm with Rex"; then
+    pass; else fail "hanging rex: expected no removal offered after the deadline, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-norex "ok"  rex_absent
+  if [[ $RC -eq 0 ]] && no_removal && err_has "could not confirm with Rex"; then
+    pass; else fail "rex unavailable: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-forgot "forgotten" rex_live
+  if [[ $RC -eq 0 ]] && reason_has "${LIVE_ID}-wt-dev" && reason_has "spent"; then
+    pass; else fail "forgotten worker worktree: expected both reported, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-link "ok-via-symlink" rex_live
+  if [[ $RC -eq 0 ]] && reason_has "spent" && ! reason_has "${LIVE_ID}-wt-dev"; then
+    pass; else fail "symlinked record path: expected the live worktree kept, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-homelink "ok-home-link" rex_live
+  if [[ $RC -eq 0 ]] && reason_has "spent" && ! reason_has "${LIVE_ID}-wt-dev"; then
+    pass; else fail "symlinked records home: expected the live worktree kept, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-nocd "ok-unenterable" rex_live
+  if [[ $RC -eq 0 ]] && no_removal && err_has "could not enter the recorded worktree ${TMP}/${LIVE_ID}-wt-dev"; then
+    pass; else fail "unsearchable recorded worktree: expected a warning and no removal, got RC=$RC OUT=$OUT"; fi
+
+  for sv in '"schema_version":14,' '"schema_version":12,' '"schema_version":0,' ''; do
+    live_case "live-sv" "raw:{${sv}\"task\":\"live\",\"workers\":{}}" rex_live
+    if [[ $RC -eq 0 ]] && no_removal && err_has "not schema_version 13"; then
+      pass; else fail "schema '${sv}': expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
+  done
+
+  for body in '"schema_version":1.5,"task":"live","workers":{}' '"schema_version":13,"task":"live"' '"schema_version":13,"task":"live","workers":null' \
+              '"schema_version":13,"task":"live","session":"session:s1","workers":{"dev":{"worktree":"relative/path"}}' \
+              '"schema_version":13,"task":"live","session":"session:s1","workers":{"dev":{"worktree":7}}' '"schema_version":13,"task":"live","session":"session:s1","workers":{"dev":{}}'; do
+    live_case "live-shape" "raw:{${body}}" rex_live
+    if [[ $RC -eq 0 ]] && no_removal && err_has "live worker worktrees are unknown"; then
+      pass; else fail "malformed record {${body}}: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
+  done
+
+  live_case live-corrupt "raw:not json" rex_live
+  if [[ $RC -eq 0 ]] && no_removal && err_has "live worker worktrees are unknown"; then
+    pass; else fail "unreadable record: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-linkrec "symlinked-record" rex_live
+  if [[ $RC -eq 0 ]] && no_removal && err_has "symlink or not a regular file"; then
+    pass; else fail "symlinked record: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
+
+  live_case live-nodir "unlistable-dir" rex_live
+  if [[ $RC -eq 0 ]] && no_removal && err_has "could not list the Rex team records"; then
+    pass; else fail "unlistable records directory: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
+
+  # A repository with no linked worktrees never asks Rex.
+  mk_origin o4N; clone_from "$BARE" "$TMP/r4N"
+  mkdir -p "$TMP/rexbin-spy" || die "r4N spy dir failed"
+  cat > "$TMP/rexbin-spy/rex" <<FAKE || die "r4N spy write failed"
+#!/usr/bin/env bash
+set -euo pipefail
+touch "$TMP/rex-was-called"
+exit 2
+FAKE
+  chmod +x "$TMP/rexbin-spy/rex" || die "r4N spy chmod failed"
+  run_hook "$TMP/r4N" '{"stop_hook_active":false}' "$TMP/rexbin-spy:$PATH"
+  if [[ $RC -eq 0 && ! -e "$TMP/rex-was-called" ]]; then
+    pass; else fail "no linked worktrees: expected rex never called, got RC=$RC called=$([[ -e "$TMP/rex-was-called" ]] && echo yes || echo no)"; fi
 
   # A detached worktree is reported on stderr, never offered for removal.
   mk_origin o4b; clone_from "$BARE" "$TMP/r4b"

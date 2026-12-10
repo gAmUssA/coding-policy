@@ -3,7 +3,7 @@
 Owner: the Rust `rexlead` binary in `skills/rex-teamlead/rexlead` (the `team` command,
 run through `rex-team.sh`; docs/adr/0049-rexlead-cutover-to-rust.md). It is the
 only writer. It is the only reader that migrates; `rexlead-stop`
-(the Stop gate, `skills/rex-teamlead/rexlead/src/hook.rs`, run by `hooks/rex-team-stop.sh`), `rexlead --session-start-status` (Session-Start Reader, below) and the `board` command
+(the Stop gate, `skills/rex-teamlead/rexlead/src/hook.rs`, run by `hooks/rex-team-stop.sh`), `rexlead --session-start-status` (Session-Start Reader, below), `hooks/stop-handoff-hygiene.sh` (Worktree Reader, below) and the `board` command
 (`skills/rex-teamlead/rexlead/src/board.rs`) are non-owner readers, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`),
@@ -301,6 +301,19 @@ cannot be listed (only a missing one holds no records), and a `rexlead-stop` tha
 reaches no verdict (a thread that cannot start or panics, or a verdict it cannot
 write) exits non-zero, which the wrapper answers the same way. A stowed note must be
 strictly newer than the assignment or obligation it covers.
+
+## Worktree Reader
+
+`hooks/stop-handoff-hygiene.sh` is a non-owner reader. It reads every `$REX_TEAM_HOME/*.json`
+and never locks, migrates or writes one. A record needs exactly the current `schema_version`
+(`LIVE_RECORD_SCHEMA` in the hook, 13, raised with `SCHEMA_VERSION`; an older or newer record is
+no usable state), a non-empty `session`, an object `workers`, and a non-empty `block` and an
+absolute `worktree` on every worker. It then asks the live Rex server whether each worker's
+`block` is still in its `session` (`rex ls --json`, then `rex do ... list_blocks`, each under
+`hooks/bounded-run.sh`): a live block keeps its worktree off the removal report, a block or
+session Rex no longer shows protects nothing, and the record alone proves nothing. Any other
+record, a symlink or non-regular `*.json` entry, an unlistable directory, or a Rex that cannot
+answer in time makes live worktrees unknown: it warns and offers no worktree for removal.
 
 ## Session-Start Reader
 
