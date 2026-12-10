@@ -293,8 +293,10 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait -
 ```
 
 `wait` returns by its default budget, `DEFAULT_WAIT_TIMEOUT_SEC` in
-`skills/rex-teamlead/rexlead/src/cli.rs`; give the shell call a longer time
-limit than that budget.
+`skills/rex-teamlead/rexlead/src/cli.rs`. Run it as a background command, never in the
+foreground and never detached with its output discarded, then yield until the host
+reports it finished, so a worker's `done` or `blocked` wakes the lead. A `state: timeout`
+means the worker is still working: run this step again.
 
 - `delivered: true` — read the report in full
 - After reading it, proceed immediately to Step 9
