@@ -52,7 +52,7 @@ skills/rex-teamlead/state-schema.md
 | `down` | `--task`, optional `--role` | `session` (the task's Rex session id), `closed`, `worktrees_removed`, `worktrees_kept`, `workers_left` (workers still recorded), `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers, never closes a session; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
 | `board` | optional `--project`, `--width` (bounds and default: `MIN_WIDTH`, `MAX_WIDTH`, `DEFAULT_WIDTH` in `skills/rex-teamlead/rexlead/src/board.rs`); no `--task` | `schema_version`, `generated_at`, `projects[]` (`repo`, `name`, `settings`, `columns`, `tasks[]` with `stage`, `column`, `stage_at`, `reason`, `open_attention`, `check`, `review`, `test`, `error`), `usage` (each agent kind's usage), `markdown` (plain text no wider than `--width`, a usage line per kind last) | None: reads every record without locking or migrating, each project's `.rex-team/board.json`, and `openusage` once, whose failure leaves usage `unknown`; exit 1 `board_unreadable` or `project_unresolved` |
 
-Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are.
+Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are. Relay too each `{"warning":…}` line the launcher writes to stderr (`cleanup_failed`, `lead_session_unknown`); `lead_session_unknown` means the round is not bound to this terminal, so the operator exports `REX_SESSION` from `rex whoami --json` (`session_id`) and the command runs again.
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
 `agent_failed`, `not_independent`, `model_mismatch`, `worker_busy`, `role_taken`,
 `worktree_conflict`, `check_mismatch`, `check_unsupported`, `check_dirty`, `check_interrupted`, `rex_failed`, `git_failed` or `state_corrupt`, with the fix in its `message`; exit 2 is `usage_error`.
@@ -79,8 +79,9 @@ bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh stow -
 
 ## Step 1 — Confirm the Round
 
-A round needs a Rex terminal (`REX_SESSION` set), a git repository and an
-explicit request for a team round. Without all three, do the task directly
+A round needs a Rex terminal (`REX_SESSION` or `REX_BLOCK` set), a git repository and an
+explicit request for a team round. A terminal that exports only `REX_BLOCK` gets its session from
+`rex whoami --json` (`skills/rex-teamlead/rex-session.sh`). Without all three, do the task directly
 and finish here. An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 

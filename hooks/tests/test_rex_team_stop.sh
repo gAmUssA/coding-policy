@@ -30,6 +30,8 @@
 #  12. A gate with no verdict (exit 70, rexlead-stop's NO_VERDICT_EXIT), a
 #      marked lead -> one block naming the exit; stop_hook_active -> silent.
 #  13. A marker that exists but cannot be read, no ready gate -> one block.
+#  14. REX_SESSION unset, REX_BLOCK set -> the session `rex whoami --json` names
+#      binds the gate; a Rex that names none -> silent, warning.
 #
 # Run: bash hooks/tests/test_rex_team_stop.sh
 set -uo pipefail
@@ -57,7 +59,8 @@ mk_plugin() { # <dir>
   mkdir -p "$1/hooks" "$1/skills/rex-teamlead/$CRATE/src" || die "cannot create $1"
   cp "$repo/hooks/rex-team-stop.sh" "$1/hooks/" || die "cannot copy the hook"
   chmod 644 "$1/hooks/rex-team-stop.sh" || die "cannot chmod the hook"
-  cp "$repo/skills/rex-teamlead/build-rexlead.sh" "$1/skills/rex-teamlead/" || die "cannot copy the bootstrap"
+  cp "$repo/skills/rex-teamlead/build-rexlead.sh" "$repo/skills/rex-teamlead/rex-session.sh" "$1/skills/rex-teamlead/" || die "cannot copy the bootstrap and rex-session.sh"
+  cp "$repo/hooks/bounded-run.sh" "$1/hooks/" || die "cannot copy bounded-run.sh"
   printf '[package]\nname = "rexlead"\n' > "$1/skills/rex-teamlead/$CRATE/Cargo.toml" || die "cannot write Cargo.toml"
   printf 'version = 4\n' > "$1/skills/rex-teamlead/$CRATE/Cargo.lock" || die "cannot write Cargo.lock"
   printf '// minimal\n' > "$1/skills/rex-teamlead/$CRATE/src/lib.rs" || die "cannot write lib.rs"
@@ -224,6 +227,59 @@ main() {
   chmod 644 "$marker" || die "cannot restore the marker"
   expect_block 13 'no ready rexlead could be located'
   [[ "$ERR" == *'holding as for a lead'* ]] || fail "13: expected the marker warning on stderr (err=$ERR)"
+
+  echo "== 14. REX_SESSION unset in a Rex terminal =="
+  cat > "$TMP/rex-whoami" <<FAKE || die "cannot write the fake rex"
+#!/usr/bin/env bash
+set -euo pipefail
+printf '{"session_id": "${LEAD}"}\n'
+FAKE
+  chmod +x "$TMP/rex-whoami" || die "cannot chmod the fake rex"
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/marked" "" "" '{"session_id": "x"}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-whoami"
+  expect_block "14 resolved" 'gate says open'
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nprintf "{}"\n' > "$TMP/rex-silent" || die "cannot write the silent fake rex"
+  chmod +x "$TMP/rex-silent" || die "cannot chmod the silent fake rex"
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/marked" "" "" '{}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-silent"
+  expect_silent "14 unresolved"
+  [[ "$ERR" == *'named no session'* && ! -s "$log" ]] || fail "14: expected the warning and no gate run (err=$ERR)"
+
+  echo "== 14. a worker marked by REX_TEAM_TASK alone never resolves a session =="
+  rm -f "$TMP/rex-was-called" || die "cannot reset the spy marker"
+  printf '#!/usr/bin/env bash\nset -euo pipefail\ntouch "%s/rex-was-called"\nprintf "{}"\n' "$TMP" > "$TMP/rex-spy" || die "cannot write the spy rex"
+  chmod +x "$TMP/rex-spy" || die "cannot chmod the spy rex"
+  run_hook "$ready" "$TMP/marked" "" "" '{}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_TASK=t1 REX_TEAM_REX_BIN="$TMP/rex-spy"
+  expect_silent "14 task-only worker"
+  [[ ! -e "$TMP/rex-was-called" && -z "$ERR" ]] || fail "14: a task-only worker asked rex or warned (err=$ERR)"
+
+  echo "== 14. a worker marked by REX_TEAM_TASK alone, with an inherited REX_SESSION, is never held =="
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=block REX_TEAM_TASK=t1
+  expect_silent "14 task-only worker with a session"
+  [[ ! -s "$log" ]] || fail "14: the gate ran for a task-only worker"
+
+  echo "== 14. an empty REX_TEAM_TASK still marks a worker =="
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/marked" "$LEAD" "" '{}' FAKE_GATE=block REX_TEAM_TASK=
+  expect_silent "14 empty task marker"
+  [[ ! -s "$log" ]] || fail "14: the gate ran for a worker with an empty REX_TEAM_TASK"
+
+  echo "== 14. no lead marker anywhere: rex is never asked =="
+  printf '#!/usr/bin/env bash\nset -euo pipefail\ntouch "%s/rex-was-called"\nprintf "{}"\n' "$TMP" > "$TMP/rex-spy" || die "cannot write the spy rex"
+  chmod +x "$TMP/rex-spy" || die "cannot chmod the spy rex"
+  run_hook "$ready" "$TMP/unmarked" "" "" '{}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-spy"
+  expect_silent "14 no marker"
+  [[ ! -e "$TMP/rex-was-called" ]] || fail "14: rex was asked although no lead marker exists"
+
+  echo "== 14. an unlistable lead marker directory is warned about and resolved anyway =="
+  write_record "$TMP/locked" yes
+  chmod 000 "$TMP/locked/leads" || die "cannot lock the marker directory"
+  : > "$log" || die "cannot reset the gate log"
+  run_hook "$ready" "$TMP/locked" "" "" '{"session_id": "x"}' FAKE_GATE=block REX_BLOCK=block:b1 REX_TEAM_REX_BIN="$TMP/rex-whoami"
+  chmod 755 "$TMP/locked/leads" || die "cannot unlock the marker directory"
+  expect_block "14 unlistable" 'gate says open'
+  [[ "$ERR" == *'could not list'* ]] || fail "14: expected the listing warning (err=$ERR)"
 
   echo "== 11. nothing written into the plugin or the cache =="
   if [[ "$(tree_state "$plugin")" == "$plugin_before" && "$(tree_state "$ready")" == "$cache_before" && ! -s "$TOOLS/cargo.log" ]]; then

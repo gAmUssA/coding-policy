@@ -6,8 +6,10 @@
 # skills/rex-teamlead/rexlead/src/hook.rs. This hook only locates the binary
 # (`build-rexlead.sh --locate`): it never builds, fetches or waits on a lock.
 #
-# A terminal with no REX_SESSION, or a worker's (REX_TEAM_ROLE set), is never a
-# lead and is allowed at once. When the gate cannot run (no ready binary, or it
+# A worker (REX_TEAM_ROLE non-empty, or REX_TEAM_TASK set at all) is never a lead and is allowed at once.
+# Any other terminal first resolves its session: REX_SESSION, else, when REX_BLOCK is set and some lead
+# marker exists, the session_id of `rex whoami --json` (skills/rex-teamlead/rex-session.sh). With no
+# session it is allowed at once. When the gate cannot run (no ready binary, or it
 # exits non-zero) it cannot tell whether this terminal is bound, so a terminal
 # that `team up` marked as a lead (leads/<session id> beside the task records;
 # REX_SESSION alone marks nothing) and that is not a worker is held once with a
@@ -45,10 +47,38 @@ hold_once() {
   return 0
 }
 
+# any_lead_marker: 0 when `team up` left a lead marker, or when the directory cannot be listed (resolve rather
+# than guess); 1 when there is no marker directory or it is empty.
+any_lead_marker() {
+  local leads="${REX_TEAM_HOME:-${HOME:-}/.rex-team}/leads" listing rc=0
+  [[ -d "$leads" ]] || return 1
+  listing="$(ls -A "$leads" 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then
+    echo "rex-team-stop: could not list ${leads} — restore access to it; resolving the lead session anyway" >&2
+    return 0
+  fi
+  [[ -n "$listing" ]]
+}
+
 main() {
   local plugin_root input located stop out rc=0
   # Only a Rex terminal that is not a worker can be a lead (rexlead/src/hook.rs evaluate).
-  local bare="${REX_SESSION:-}"
+  # A resumed terminal may export REX_BLOCK but no REX_SESSION: rex-session.sh names the session,
+  # but only when some lead marker exists.
+  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK+x}" ]]; then
+    return 0
+  fi
+  local bare="${REX_SESSION:-}" resolved here
+  if [[ -z "$bare" && -n "${REX_BLOCK:-}" ]] && any_lead_marker; then
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || { echo 'rex-team-stop: the hook cannot resolve its own directory — the stop is allowed' >&2; return 0; }
+    if resolved="$(bash "${here}/../skills/rex-teamlead/rex-session.sh" 2>/dev/null)" \
+       && [[ "$resolved" =~ \"session\":\"([^\"\\]*)\" ]]; then
+      export REX_SESSION="${BASH_REMATCH[1]}"
+    else
+      echo 'rex-team-stop: REX_SESSION is not exported and rex whoami --json named no session, so lead supervision is off for this stop — export REX_SESSION from its session_id' >&2
+    fi
+  fi
+  bare="${REX_SESSION:-}"
   bare="${bare#session:}"
   if [[ -z "$bare" || -n "${REX_TEAM_ROLE:-}" ]]; then
     return 0
