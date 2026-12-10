@@ -494,6 +494,8 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         "dispatches" => Vec::<Value>::new(),
         "check" => Value::Null,
     };
+    // Only a save can fail with the record already naming this worker; a failed lock or load wrote nothing.
+    let mut saving = false;
     let seated = (|| -> Result<Object, Failure> {
         let lock = ctx.store.lock(&task, true)?;
         let mut record = ctx.store.load(&task, true)?;
@@ -507,6 +509,7 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             ));
         }
         workers_mut(&mut record)?.insert(role.as_str(), worker);
+        saving = true;
         ctx.store.save(&record, &lock)?;
         Ok(record)
     })();
@@ -516,21 +519,36 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             return Err(failure);
         }
         Err(failure) => {
-            // A save can fail after its rename landed: a record that names this launch keeps its tab and worktree.
-            let published = ctx.store.load(&task, true).is_ok_and(|record| {
-                records::workers(&record)
-                    .get(role.as_str())
-                    .and_then(Value::as_object)
-                    .and_then(|w| w.get("block"))
-                    == Some(&Value::Str(block.clone()))
-            });
-            if published {
-                return Err(with_note(
-                    failure,
-                    &format!(
-                        "the record names this worker: tab {label} and its worktree stay — `team status --task {task}` shows it"
-                    ),
-                ));
+            // A save can fail after its rename landed: only a record read back without this launch lets it go.
+            if saving {
+                match ctx.store.load(&task, true) {
+                    Ok(record)
+                        if records::workers(&record)
+                            .get(role.as_str())
+                            .and_then(Value::as_object)
+                            .and_then(|w| w.get("block"))
+                            == Some(&Value::Str(block.clone())) =>
+                    {
+                        return Err(with_note(
+                            failure,
+                            &format!(
+                                "the record names this worker: tab {label} and its worktree stay — `team status --task {task}` shows it"
+                            ),
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(reload) => {
+                        return Err(with_note(
+                            failure,
+                            &format!(
+                                "the record could not be read back ({}), so whether it names this worker is unknown: tab {label} in session {} and its worktree {} stay — once `team status --task {task}` reads, `team down --task {task} --role {role}` closes a recorded worker; otherwise close the tab by hand",
+                                Failure::from(reload).message(),
+                                session.to_lossy(),
+                                path.display()
+                            ),
+                        ));
+                    }
+                }
             }
             // The tab runs with no record: close it, and only then remove what this call created.
             let undo = match team.rex.close(&session, &block) {

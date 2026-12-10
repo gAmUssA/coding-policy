@@ -2747,6 +2747,76 @@ fn test_a_record_that_cannot_be_saved_after_the_launch_closes_the_tab() {
     }
 }
 
+thread_local! {
+    /// The record the `directory_sync` seam acts on, and the bytes it writes back there.
+    static SEAT: std::cell::RefCell<Option<(PathBuf, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A save fails after its rename, then the record is put back without this worker.
+fn seat_rolled_back(_: &std::fs::File) -> std::io::Result<()> {
+    SEAT.with_borrow(|seat| {
+        let (path, before) = seat.as_ref().expect("the seat under test");
+        std::fs::write(path, before).expect("roll the record back");
+    });
+    Err(std::io::Error::from_raw_os_error(libc::EIO))
+}
+
+/// A save fails after its rename, and the record can no longer be read back.
+fn seat_unreadable(_: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    SEAT.with_borrow(|seat| {
+        let (path, _) = seat.as_ref().expect("the seat under test");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    });
+    Err(std::io::Error::from_raw_os_error(libc::EIO))
+}
+
+/// A failed seat save whose record, read back, proves this worker absent closes the tab and removes the worktree.
+#[test]
+fn test_a_seat_save_that_failed_with_the_worker_absent_closes_the_tab_and_worktree() {
+    let f = Fixture::new("sp-seat-absent");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let path = f.scratch.record_path("t1");
+    let before = std::fs::read_to_string(&path).expect("record");
+    SEAT.with_borrow_mut(|seat| *seat = Some((path, before)));
+    f.directory_sync.set(Some(seat_rolled_back));
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    SEAT.with_borrow_mut(|seat| *seat = None);
+    assert_eq!((ran.code, ran.code()), (1, "io_failed"), "{:?}", ran.err);
+    assert!(at(&f.state(), &["workers", "dev"]).is_null());
+    assert_eq!(fake.closed(), [FIRST_BLOCK]);
+    assert!(!worktree(&f, "dev").exists());
+}
+
+/// A failed seat save whose record cannot be read back leaves it unknown whether the
+/// record names this worker: the tab and the worktree stay, and the error names both.
+#[test]
+fn test_a_seat_save_that_failed_with_the_record_unreadable_keeps_the_tab_and_worktree() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("sp-seat-unreadable");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let path = f.scratch.record_path("t1");
+    SEAT.with_borrow_mut(|seat| *seat = Some((path.clone(), String::new())));
+    f.directory_sync.set(Some(seat_unreadable));
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    SEAT.with_borrow_mut(|seat| *seat = None);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
+    assert_eq!((ran.code, ran.code()), (1, "io_failed"), "{:?}", ran.err);
+    let message = ran.message();
+    let kept = worktree(&f, "dev");
+    for piece in [
+        "tab t1-dev",
+        &kept.display().to_string(),
+        "`team down --task t1 --role dev`",
+    ] {
+        assert!(message.contains(piece), "{piece}: {message}");
+    }
+    assert!(fake.closed().is_empty());
+    assert!(kept.exists());
+}
+
 #[test]
 fn test_a_seat_saved_but_not_flushed_keeps_the_tab_and_worktree_the_record_names() {
     let f = Fixture::new("sp-seat-unflushed");
