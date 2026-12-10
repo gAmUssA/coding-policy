@@ -501,6 +501,7 @@ mod named_file_tests {
         assert!(
             matches!(missing, Err(ReadError::Os(ref e)) if e.kind() == io::ErrorKind::NotFound)
         );
+        remove(&dir);
     }
 
     #[test]
