@@ -31,7 +31,7 @@
 #     every review, test and judge seat -- which pin a tip and report to a file,
 #     and never push -- was invisible to it (#433). Detached worktrees are read
 #     the same way, against their HEAD.
-#   - Diagnostics findings in the CHANGED set only (uncommitted .sh/.py):
+#   - Diagnostics findings in the CHANGED set only (uncommitted .sh/.py/.rs):
 #     lint the .sh with shellcheck at warning severity and above (info/style
 #     notes are report-only), the .py with pyright. Skipped when nothing
 #     lintable changed, so a clean handoff costs nothing. An absent engine is
@@ -43,6 +43,12 @@
 #     pyright when installed; otherwise use PATH. With no environment, retain
 #     Pyright's own configuration/default interpreter resolution. Import errors
 #     remain blocking; an environment correction never suppresses diagnostics.
+#     STOP_HYGIENE_RUST=1, the operator's statement that the repository is trusted, puts the crate of
+#     each changed .rs file's nearest Cargo.toml through `cargo fmt --check` and `cargo clippy --all-targets
+#     --locked -- -D warnings`. Both can run repository-controlled code (cargo aliases, build scripts,
+#     toolchain paths), so without the opt-in a changed .rs file is reported on stderr and left to CI.
+#     Each cargo call runs in the crate's directory with RUSTUP_AUTO_INSTALL=0 under hooks/bounded-run.sh,
+#     within RUST_CALL_BUDGET_SEC each and RUST_TOTAL_BUDGET_SEC together; a missed deadline is a note.
 # Report-only (never blocks on its own): a dirty working tree — often intentional
 #   work-in-progress, surfaced to the user but not trapped.
 #
@@ -82,7 +88,17 @@ is_rex_worker() {
 LIVE_RECORD_SCHEMA=13
 # Seconds each `rex` call may take before the hook reads Rex as unreadable (STOP_HYGIENE_REX_BUDGET_SEC overrides, for tests).
 REX_CALL_BUDGET_SEC="${STOP_HYGIENE_REX_BUDGET_SEC:-5}"
-HOOK_DIR="${BASH_SOURCE[0]%/*}"
+HOOK_DIR="${STOP_HYGIENE_HOOK_DIR:-${BASH_SOURCE[0]%/*}}"
+[[ "$HOOK_DIR" != "${BASH_SOURCE[0]}" ]] || HOOK_DIR="."
+if ! HOOK_DIR="$(cd "$HOOK_DIR" && pwd)"; then
+  warn "cannot resolve the hook's own directory — the stop is allowed; reinstall the plugin if this repeats"
+  exit 0
+fi
+# Seconds each cargo call may take, and all of them together; the kill grace adds a few seconds, so the
+# hook's host (60 s) is not reached in the normal case
+# (STOP_HYGIENE_RUST_BUDGET_SEC and STOP_HYGIENE_RUST_TOTAL_SEC override, for tests).
+RUST_CALL_BUDGET_SEC="${STOP_HYGIENE_RUST_BUDGET_SEC:-15}"
+RUST_TOTAL_BUDGET_SEC="${STOP_HYGIENE_RUST_TOTAL_SEC:-25}"
 
 # bounded_rex <rex args...>: rex under a deadline; 124 is the deadline, any other status is rex's own.
 bounded_rex() {
@@ -473,9 +489,9 @@ build_branch_findings() {
   return 0
 }
 
-# Diagnostics on the CHANGED set only: uncommitted .sh/.py files. Skips silently
+# Diagnostics on the CHANGED set only: uncommitted .sh/.py/.rs files. Skips silently
 # when nothing lintable changed. shellcheck the .sh at warning severity and
-# above (info/style notes are report-only), pyright the .py; findings block. A
+# above (info/style notes are report-only), pyright the .py, cargo fmt and clippy the .rs crates; findings block. A
 # required engine being absent is also blocking (rules/language-
 # diagnostics.md Install, Don't Skip — the gate cannot clear findings without it).
 run_changed_diagnostics() {
@@ -492,11 +508,12 @@ run_changed_diagnostics() {
   (( ${#changed[@]} > 0 )) || return 0
 
   local f out
-  local -a sh_files=() py_files=()
+  local -a sh_files=() py_files=() rs_files=()
   for f in "${changed[@]}"; do
     case "$f" in
       *.sh) sh_files+=("$f") ;;
       *.py) py_files+=("$f") ;;
+      *.rs) rs_files+=("$f") ;;
     esac
   done
 
@@ -572,10 +589,78 @@ run_changed_diagnostics() {
       blocking+=("pyright is not installed but changed .py files need checking — install pyright to clear the pre-handoff diagnostics gate (rules/language-diagnostics.md).")
     fi
   fi
+
+  if (( ${#rs_files[@]} > 0 )); then
+    run_rust_diagnostics "${rs_files[@]}"
+  fi
   return 0
 }
 
-# Populate `changed` with uncommitted .sh/.py files: tracked changes vs HEAD (or
+# Walks up from <file> to the nearest Cargo.toml inside the repository; prints its path.
+nearest_manifest() { # <file>
+  local dir="${1%/*}"
+  [[ "$dir" != "$1" ]] || dir="."
+  while :; do
+    if [[ -f "${dir}/Cargo.toml" ]]; then printf '%s\n' "${dir}/Cargo.toml"; return 0; fi
+    [[ "$dir" != "." ]] || return 1
+    if [[ "$dir" == */* ]]; then dir="${dir%/*}"; else dir="."; fi
+  done
+}
+
+# cargo_bounded <budget> <crate dir> <args...>: cargo in the crate's directory (its rust-toolchain.toml and
+# config apply), under the deadline, stdout and stderr together; 124 is the deadline.
+cargo_bounded() {
+  local budget="$1" dir="$2"; shift 2
+  (cd "$dir" && RUSTUP_AUTO_INSTALL=0 bash "${HOOK_DIR}/bounded-run.sh" "$budget" cargo "$@" 2>&1 </dev/null)
+}
+
+# run_rust_diagnostics <.rs files...>: fmt and clippy per crate that holds a changed file, inside one total budget.
+run_rust_diagnostics() {
+  local f manifest dir out rc left started=$SECONDS step
+  local -a manifests=()
+  if [[ "${STOP_HYGIENE_RUST:-}" != 1 ]]; then
+    warn "$# changed .rs file(s) were not checked (${*}): cargo fmt and clippy can run the repository's own code, so run the diagnostics gate by hand, or set STOP_HYGIENE_RUST=1 for a trusted repository"
+    return 0
+  fi
+  for f in "$@"; do
+    if manifest="$(nearest_manifest "$f")"; then
+      in_list "$manifest" ${manifests[@]+"${manifests[@]}"} || manifests+=("$manifest")
+    else
+      warn "no Cargo.toml above ${f} — add the crate manifest or run rustfmt and clippy by hand; the Rust checks skipped it"
+    fi
+  done
+  (( ${#manifests[@]} > 0 )) || return 0
+  if ! command -v cargo >/dev/null 2>&1; then
+    blocking+=("cargo is not installed but changed .rs files need checking — install Rust (https://rustup.rs) to clear the pre-handoff diagnostics gate (rules/language-diagnostics.md).")
+    return 0
+  fi
+  for manifest in "${manifests[@]}"; do
+    dir="${manifest%/*}"
+    [[ "$dir" != "$manifest" ]] || dir="."
+    for step in fmt clippy; do
+      left=$(( RUST_TOTAL_BUDGET_SEC - (SECONDS - started) ))
+      if (( left < 1 )); then
+        warn "the ${RUST_TOTAL_BUDGET_SEC}s Rust budget is spent — cargo ${step} on ${manifest} did not run; run it by hand before handoff"
+        continue
+      fi
+      (( left <= RUST_CALL_BUDGET_SEC )) || left="$RUST_CALL_BUDGET_SEC"
+      rc=0
+      if [[ "$step" == fmt ]]; then
+        out="$(cargo_bounded "$left" "$dir" fmt --check --manifest-path Cargo.toml -- --color never)" || rc=$?
+      else
+        out="$(cargo_bounded "$left" "$dir" clippy --all-targets --locked --quiet --color never --manifest-path Cargo.toml -- -D warnings)" || rc=$?
+      fi
+      if (( rc == 124 )); then
+        warn "cargo ${step} on ${manifest} passed its ${left}s deadline — run it by hand before handoff"
+      elif (( rc != 0 )); then
+        blocking+=("cargo ${step} findings for ${manifest} — fix before handoff:"$'\n'"${out}")
+      fi
+    done
+  done
+  return 0
+}
+
+# Populate `changed` with uncommitted .sh/.py/.rs files: tracked changes vs HEAD (or
 # the index in an unborn repo) plus untracked files, NUL-safe.
 collect_changed_lintable() {
   # NUL-safe capture via a temp file so the producer's exit status stays
@@ -586,15 +671,15 @@ collect_changed_lintable() {
 
   rc=0
   if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
-    git diff --name-only -z --diff-filter=ACMR HEAD -- '*.sh' '*.py' > "$tmp" || rc=$?
+    git diff --name-only -z --diff-filter=ACMR HEAD -- '*.sh' '*.py' '*.rs' > "$tmp" || rc=$?
   else
-    git diff --name-only -z --diff-filter=ACMR --cached -- '*.sh' '*.py' > "$tmp" || rc=$?
+    git diff --name-only -z --diff-filter=ACMR --cached -- '*.sh' '*.py' '*.rs' > "$tmp" || rc=$?
   fi
   (( rc == 0 )) || warn "git diff failed (exit ${rc}) — changed-set diagnostics may be incomplete"
   while IFS= read -r -d '' f; do changed+=("$f"); done < "$tmp"
 
   rc=0
-  git ls-files -z --others --exclude-standard -- '*.sh' '*.py' > "$tmp" || rc=$?
+  git ls-files -z --others --exclude-standard -- '*.sh' '*.py' '*.rs' > "$tmp" || rc=$?
   (( rc == 0 )) || warn "git ls-files failed (exit ${rc}) — untracked changes may be missed"
   while IFS= read -r -d '' f; do changed+=("$f"); done < "$tmp"
 
