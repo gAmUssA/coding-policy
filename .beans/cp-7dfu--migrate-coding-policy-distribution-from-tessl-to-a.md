@@ -5,7 +5,7 @@ status: draft
 type: epic
 priority: low
 created_at: 2026-12-11T16:59:11Z
-updated_at: 2026-12-11T18:07:50Z
+updated_at: 2026-12-11T19:28:10Z
 ---
 
 Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agentic-context-registry) (pre-alpha, Apache-2.0, `acr` CLI; reads `agent-plugin.yaml` plus a GitHub Release; agents: claude-code, codex, cursor, grok). Read-only research so far; nothing installed, nothing published to or from ACR. Sources: ACR README, `docs/migration-producer.md`, `docs/package-manifest.md`.
@@ -43,3 +43,15 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - `.github/workflows/publish.yml` and `tests.yml` are "not the recognized standalone publisher": reviewed input cannot edit workflows, so the publish path is a manual migration.
 - Default dual mode refuses on two checks, in this order: `invalid_source` (the manifest repository `https://github.com/gAmUssA/coding-policy` must equal `https://github.com/gamussa/coding-policy`, a case-sensitive compare against the Tessl name; lowercasing it in the scratch copy passed that check), then `agent_widening`: `nativeHooks` for `hooks/rex-team-stop.sh` run on claude-code and codex, and converting would also fire on cursor. The entry must move into consensus `hooks` before conversion.
 - Reading: the cheapest first PR is manifest-only (lowercase repository, move `rex-team-stop.sh` into consensus hooks or accept widening), then dual-publish. The 99 owned-reference blockers are mostly historical prose (ADRs, CHANGELOG, beans) and need reviewed conversion input or archiving.
+
+## Update 2026-12-11: Tessl is sunset, no dual mode
+- Operator: Tessl is sunsetting today; dual publishing is not needed. The plan is the clean `--acr-only` conversion. Tessl publish failures ("Out of credits") stop mattering; releases 3.4.2 and earlier are already on the registry.
+- Clean dry-run on `main` at e68fd12 (acr 0.14.0): `unsupported_semantic_conversion`, 181 blockers. By area: skills 56, docs 33, rules 26, hooks 20, scripts 18, evals 16, `.beans` 6, `.github` 2.
+- Stop-hook decision revisited: `agent_widening` on `hooks/rex-team-stop.sh` is also a blocker in clean mode, so "keep" (claude-code and codex only) cannot convert. With Tessl gone the cost of widening is that the hook is registered for cursor too; it exits silently outside a Rex lead's terminal. Needs the operator's call: widen, or hand-write the manifest.
+- Work breakdown for the clean path (each its own PR):
+  - [ ] Replace `.github/workflows/publish.yml` and the Tessl steps of `tests.yml` (not the recognized standalone publisher; manual migration): tag-triggered `acr publish` or the ACR reusable workflow
+  - [ ] Rewrite or retire the Tessl hooks: `check-tessl-latest.sh`, `check-policy-freshness.sh`, the Tessl-environment reads in `session-start.sh`, `check-git-sync.sh`, `codex-session-start.sh`; ACR equivalent is `acr freshness run`
+  - [ ] Replace `.codex-plugin/RULES.md` and the Tessl wording in `README.md`, `docs/consumer-setup.md`, `skills/onboard-repo`
+  - [ ] Release skill and `rules/ci-safety.md`: the GitHub-release form (`verify-github-release.sh`) replaces the Tessl registry steps; ADR superseding the Tessl publication contract
+  - [ ] 99 historical owned references (ADRs, CHANGELOG, beans): reviewed conversion input or the converter's archive
+  - [ ] Decide the Stop-hook widening, then run `acr migrate tessl-plugin . --acr-only --repository https://github.com/gamussa/coding-policy` for real in a branch
