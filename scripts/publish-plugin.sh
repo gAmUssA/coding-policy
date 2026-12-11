@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publish the plugin with the rexlead source bundle in it
-# (docs/adr/0058-rexlead-source-bundle.md).
+# (docs/adr/0060-rexlead-source-bundle.md).
 #
 # The bundle is never committed, so a publish that skips the bundle step
 # ships a plugin no registry install can build. This is the one entry point

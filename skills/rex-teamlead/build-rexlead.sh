@@ -7,7 +7,7 @@
 #
 # Source: the crate under rexlead/ beside this script when it is there (a
 # clone, a local-source install), else the bundle rexlead-source.txt beside
-# it (docs/adr/0058-rexlead-source-bundle.md): the Tessl registry serves an
+# it (docs/adr/0060-rexlead-source-bundle.md): the Tessl registry serves an
 # installed plugin without .rs, .toml and .lock files, so a registry install
 # carries the crate only as that bundle. The publish workflow writes it with
 # scripts/bundle-rexlead.sh; it is never committed.
@@ -77,7 +77,7 @@ readonly BUILD_RECIPE=2
 #: The only platform rexlead builds on (ADR 0047): macOS on Apple Silicon.
 readonly SUPPORTED_ARCH=arm64
 readonly CARGO_TARGET_TRIPLE=aarch64-apple-darwin
-#: First line of a source bundle this script reads (ADR 0058).
+#: First line of a source bundle this script reads (ADR 0060).
 readonly BUNDLE_FORMAT="rexlead-source 1"
 #: One index line: `file <sha256> <bytes> <path>`, the path a build input.
 readonly BUNDLE_INDEX_LINE='^file [0-9a-f]{64} (0|[1-9][0-9]{0,11}) (Cargo\.toml|Cargo\.lock|src/[A-Za-z0-9_./-]+)$'

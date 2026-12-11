@@ -29,7 +29,7 @@ name: Publish Plugin
 #      workflow's GITHUB_TOKEN does not trigger new workflow runs, so the
 #      release commit cannot loop back into this workflow.
 #   5. scripts/publish-plugin.sh writes the rexlead source bundle into the
-#      checkout (ADR 0058) and runs
+#      checkout (ADR 0060) and runs
 #      `tessl plugin publish`, only when the manifest version is strictly ahead
 #      of the registry (assemble-release.sh's `publish` field). A merge with no
 #      fragments assigns no version and publishes nothing new; re-running a run whose publish failed
@@ -142,7 +142,7 @@ jobs:
           REGISTRY: ${{ steps.assemble.outputs.registry }}
         run: echo "::notice::No pending changelog fragments and manifest ${VERSION} is not ahead of the registry (${REGISTRY}) — nothing to publish"
 
-      # Writes the untracked rexlead source bundle, then publishes (docs/adr/0058-rexlead-source-bundle.md).
+      # Writes the untracked rexlead source bundle, then publishes (docs/adr/0060-rexlead-source-bundle.md).
       # The publish client skips a git-ignored file: keep the bundle's path out of .gitignore.
       - name: Publish
         if: steps.assemble.outputs.publish == 'true' && github.event_name == 'push'

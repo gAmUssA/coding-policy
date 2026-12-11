@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Outcome-based tests for the rexlead source bundle as a consumer meets it:
 # the build-rexlead.sh paths that read skills/rex-teamlead/rexlead-source.txt
-# (docs/adr/0058-rexlead-source-bundle.md). The bundle is written once per
+# (docs/adr/0060-rexlead-source-bundle.md). The bundle is written once per
 # run by scripts/bundle-rexlead.sh into the temp directory; none is committed.
 #
 # Every case runs a temp plugin under its own temp HOME with a fake `uname`

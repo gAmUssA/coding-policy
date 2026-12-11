@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Write the rexlead source bundle the published plugin carries
-# (docs/adr/0058-rexlead-source-bundle.md).
+# (docs/adr/0060-rexlead-source-bundle.md).
 #
 # The Tessl registry serves an installed plugin without .rs, .toml and .lock
 # files, so the crate under skills/rex-teamlead/rexlead never reaches a

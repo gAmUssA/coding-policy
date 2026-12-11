@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that nothing in the repository keeps the rexlead source bundle out
-# of a publish (docs/adr/0058-rexlead-source-bundle.md). The bundle is never
+# of a publish (docs/adr/0060-rexlead-source-bundle.md). The bundle is never
 # committed; scripts/tests/test_publish_plugin.sh covers the entry point that
 # writes it before publishing.
 #
