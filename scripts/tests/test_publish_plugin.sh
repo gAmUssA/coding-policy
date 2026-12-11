@@ -123,6 +123,15 @@ main() {
     && printf '%s' "$OUT" | jq -e '.published == false and .files > 2' >/dev/null 2>&1; then
     pass; else fail "dry run: expected one 'plugin publish --dry-run' call with the bundle present, got rc=$RC out=$OUT log=$(cat "$TMP/tessl.log") err=$ERR"; fi
 
+  # 7. A publish whose answer cannot be written is reported as published but unreported.
+  repo="$TMP/r7"; mk_repo "$repo"
+  : > "$TMP/tessl.log" || die "could not reset the log"
+  RC=0
+  TESSL_LOG="$TMP/tessl.log" TESSL_EXIT=0 PATH="$fake:$base_path" bash "$repo/scripts/publish-plugin.sh" 2>"$TMP/err" 1</dev/null || RC=$?
+  ERR="$(cat "$TMP/err")"
+  if [[ $RC -eq 1 && "$(cat "$TMP/tessl.log")" == "plugin publish|$real_tmp/r7|present" ]] && last_error publish_unreported "do not rerun"; then
+    pass; else fail "unwritable stdout: expected publish_unreported after one publish, got rc=$RC log=$(cat "$TMP/tessl.log") err=$ERR"; fi
+
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))
 }

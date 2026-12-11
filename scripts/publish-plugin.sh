@@ -15,7 +15,9 @@
 #   stderr: everything scripts/bundle-rexlead.sh and `tessl plugin publish`
 #           print, then one {"error":{"code","message"}} line on failure.
 #   exit  : 0 published, or the dry run passed; 1 the bundle was not written (tessl is never run),
-#           tessl is missing, or the publish failed; 2 usage_error.
+#           tessl is missing, the publish failed, or it succeeded and stdout
+#           cannot be written (publish_unreported: never rerun the publish);
+#           2 usage_error.
 #   writes: skills/rex-teamlead/rexlead-source.txt, through
 #           scripts/bundle-rexlead.sh; whatever `tessl plugin publish` sends.
 # Runs under macOS /bin/bash 3.2 and Linux bash.
@@ -58,7 +60,11 @@ main() {
     fail publish_failed "publish-plugin: tessl ${publish_args[*]} exited ${rc}, so the version is not confirmed published — read its output above, then rerun the publish"
     return 1
   fi
-  printf '{"published":%s,%s\n' "$published" "${out#\{}"
+  # In a subshell: a printf that fails leaves its text in this shell's buffer, to surface in the error below.
+  if ! ( printf '{"published":%s,%s\n' "$published" "${out#\{}" ) 2>/dev/null; then
+    fail publish_unreported "publish-plugin: tessl ${publish_args[*]} exited 0 but the answer cannot be written to stdout — do not rerun the publish; read the registry version to confirm it"
+    return 1
+  fi
 }
 
 # Entry-point guard (rules/file-hygiene.md Standalone Scripts).

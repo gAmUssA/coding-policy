@@ -275,12 +275,12 @@ main() {
     pass; else fail "unpack partial: expected a setup_error leaving the directory empty, then a clean rerun, got partial_ok=$partial_ok rc=$RC out=$OUT err=$ERR"; fi
 
   # 17. An --unpack that cannot write its answer fails and leaves the directory empty.
-  mkdir -p "$TMP/mute" || die "could not create the closed-stdout fixture"
+  mkdir -p "$TMP/mute" || die "could not create the unwritable-stdout fixture"
   RC=0
-  env HOME="$TMP/h17" PATH="$base_path" bash "$TMP/p1/build-rexlead.sh" --unpack "$TMP/mute" 2>"$TMP/err" >&- || RC=$?
+  env HOME="$TMP/h17" PATH="$base_path" bash "$TMP/p1/build-rexlead.sh" --unpack "$TMP/mute" 2>"$TMP/err" 1</dev/null || RC=$?
   ERR="$(cat "$TMP/err")"
   if [[ $RC -eq 1 ]] && none_found "$TMP/mute" -mindepth 1 && error_names setup_error "stdout"; then
-    pass; else fail "unpack closed stdout: expected setup_error and an empty directory, got rc=$RC err=$ERR"; fi
+    pass; else fail "unpack unwritable stdout: expected setup_error and an empty directory, got rc=$RC err=$ERR"; fi
 
   # 10. --unpack to a missing directory.
   plugin="$TMP/p1"

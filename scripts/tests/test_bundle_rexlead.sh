@@ -184,6 +184,13 @@ main() {
   if [[ $RC -eq 1 && -z "$OUT" ]] && none_found "$TMP/outdir" -mindepth 1 && one_error setup_error "is a directory"; then
     pass; else fail "directory target: expected one setup_error and an empty directory, got rc=$RC out=$OUT err=$ERR"; fi
 
+  # 11. A stdout that cannot be written fails with one error, the bundle in place.
+  RC=0
+  bash "$repo/scripts/bundle-rexlead.sh" --output "$TMP/b11.txt" 2>"$TMP/err" 1</dev/null || RC=$?
+  ERR="$(cat "$TMP/err")"
+  if [[ $RC -eq 1 && -s "$TMP/b11.txt" ]] && one_error setup_error "stdout"; then
+    pass; else fail "unwritable stdout: expected one setup_error and the bundle written, got rc=$RC err=$ERR"; fi
+
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
   (( FAIL == 0 ))
 }

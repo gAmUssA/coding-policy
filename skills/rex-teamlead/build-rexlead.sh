@@ -374,10 +374,10 @@ main() {
         return 2
       fi
     fi
-    # Probed first: a printf that fails leaves its text in bash's buffer, to surface in a later write.
+    # In a subshell: a printf that fails leaves its text in this shell's buffer, to surface in the error below.
     local answer_line
     printf -v answer_line '{"unpacked":"%s","files":%s}' "$(json_escape "$unpack_to")" "$(( count ))"
-    if [[ ! -e /dev/fd/1 ]] || ! printf '%s\n' "$answer_line" 2>/dev/null; then
+    if ! ( printf '%s\n' "$answer_line" ) 2>/dev/null; then
       fail setup_error "build-rexlead: cannot write the answer to stdout, so the unpack is not confirmed and a directory it filled was emptied again — rerun with stdout open"
       return 1
     fi

@@ -18,7 +18,8 @@
 #           file the exit cleanup cannot remove adds one
 #           {"warning":{"code":"cleanup_failed","message"}} line naming it,
 #           on success or failure; it never changes the exit status.
-#   exit  : 0 written; 1 a read or write failure, or a source path
+#   exit  : 0 written; 1 a read or write failure (a stdout that cannot be
+#           written included, the bundle then in place), or a source path
 #           build-rexlead.sh would refuse; 2 usage_error.
 #   format: line 1 `rexlead-source 1`; one `file <sha256> <bytes> <path>`
 #           line per build input (Cargo.toml, Cargo.lock, then src/ sorted in
@@ -146,7 +147,13 @@ main() {
     return 1
   fi
   TMP_BUNDLE=""
-  printf '{"bundle":"%s","files":%s}\n' "$(json_escape "$bundle")" "$count"
+  # In a subshell: a printf that fails leaves its text in this shell's buffer, to surface in the error below.
+  local answer_line
+  printf -v answer_line '{"bundle":"%s","files":%s}' "$(json_escape "$bundle")" "$count"
+  if ! ( printf '%s\n' "$answer_line" ) 2>/dev/null; then
+    fail setup_error "bundle-rexlead: wrote ${bundle} but cannot write the answer to stdout — rerun with stdout open"
+    return 1
+  fi
 }
 
 # Entry-point guard (rules/file-hygiene.md Standalone Scripts).
