@@ -166,6 +166,16 @@ chmod 000 "$TMP/secret" || die "cannot lock $TMP/secret"
 check_run "cold, a records directory under an unsearchable parent" "$COLD" run "$TMP/secret/records"
 check_run "cold, a missing directory under an unsearchable parent" "$COLD" run "$TMP/secret/missing/records"
 chmod 700 "$TMP/secret" || die "cannot unlock $TMP/secret"
+# A directory the parent lists but nobody may stat (macOS deny-readattr ACL) is not absent.
+if [[ "$(uname -s)" == Darwin ]]; then
+  mkdir "$TMP/acl-records" || die "cannot create $TMP/acl-records"
+  echo '{}' > "$TMP/acl-records/alpha.json" || die "cannot write an ACL record"
+  chmod +a "$(id -un) deny readattr" "$TMP/acl-records" || die "cannot set the readattr ACL on $TMP/acl-records"
+  check_run "cold, a records directory hidden by a deny-readattr ACL" "$COLD" run "$TMP/acl-records"
+  chmod -N "$TMP/acl-records" || die "cannot clear the ACL on $TMP/acl-records"
+else
+  echo "skipped: the deny-readattr ACL case needs macOS (uname -s is $(uname -s))"
+fi
 check_run "cold, a missing directory under a missing parent" "" run "$TMP/absent/deeper/records"
 check_run "cold, a missing directory under a regular file" "" run "$TMP/file-home/records"
 

@@ -55,22 +55,28 @@ records_dir() {
 }
 
 # True when <path> provably does not exist: its nearest existing ancestor
-# stats and is a searchable directory, or no directory at all, so the next
-# component is missing. An ancestor that exists but cannot be searched, or a
-# symlink whose target cannot be stat'd, proves nothing.
+# stats, is a searchable directory that does not list the next component, or
+# is no directory at all. An ancestor that cannot be searched or listed, a
+# symlink whose target cannot be stat'd, or a component the ancestor lists
+# although it cannot be stat'd (a macOS deny-readattr ACL) proves nothing.
 proven_absent() { # <path>
-  local path="$1"
+  local path="$1" child="" listed
   while [[ ! -e "$path" && ! -L "$path" ]]; do
     if [[ "$path" == / || "$path" == . ]]; then
       return 1
     fi
+    child="$path"
     case "$path" in
       */*) path="${path%/*}"; path="${path:-/}" ;;
       *) path=. ;;
     esac
   done
   [[ -e "$path" ]] || return 1
-  [[ ! -d "$path" || -x "$path" ]]
+  [[ ! -d "$path" ]] && return 0
+  [[ -x "$path" && -r "$path" && -n "$child" ]] || return 1
+  # An exit-status failure of find means the listing is unknown, never absent.
+  listed="$(find -H "$path" -mindepth 1 -maxdepth 1 -exec sh -c 'for f; do if [ "${f##*/}" = "$0" ]; then echo listed; fi; done' "${child##*/}" {} + 2>/dev/null)" || return 1
+  [[ -z "$listed" ]]
 }
 
 # True unless the records directory provably does not exist or provably
