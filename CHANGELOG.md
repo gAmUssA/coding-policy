@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.4.2 — 2026-12-11
+
+### Fixed
+
+- **`hooks/rex-team-status.sh` no longer reads a records directory it cannot stat as absent** (#205). With a macOS `deny readattr` ACL on `~/.rex-team` and no built rexlead, `proven_absent` stopped at the readable parent and the cold path stayed silent. It now lists that parent and treats a listed name, or a listing error, as unknown, so the hook prints "state unknown". A macOS test sets the ACL and failed before the change; it skips on other hosts.
+
 ## 3.4.1 — 2026-12-11
 
 ### Changed
