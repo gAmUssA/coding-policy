@@ -67,6 +67,9 @@ fn spawn(
 fn set_version(f: &Fixture, version: i64) {
     f.edit_state(|r| {
         set(r, &["schema_version"], Value::int(version));
+        if version < 14 {
+            support::del(r, &["title"]);
+        }
         if version < 13 {
             let roles: Vec<String> = at(r, &["workers"])
                 .as_object()
@@ -180,9 +183,10 @@ fn test_a_version_6_record_is_migrated_with_no_lead_bound_through_status() {
         set(r, &["schema_version"], Value::int(6));
         support::del(r, &["retros"]);
         support::del(r, &["lead_session"]);
+        support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
     assert_eq!(at(&f.state(), &["lead_session"]), &Value::Null);
 }
 
@@ -196,9 +200,80 @@ fn test_up_opens_one_session_and_records_the_base() {
     );
     assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
     let record = f.state();
-    assert_eq!(at(&record, &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&record, &["schema_version"]), &Value::int(14));
     assert_eq!(s(&record, &["base"]), s(&ran.out, &["base"]));
     assert_eq!(s(&record, &["base"]), head(&f.repo));
+}
+
+fn up_title(f: &Fixture, fake: &Rc<FakeRex>, title: &str) -> fake_rex::Ran {
+    let repo = f.repo_str();
+    f.cli(
+        fake,
+        &["up", "--task", "t1", "--repo", &repo, "--title", title],
+    )
+}
+
+/// `up --title` stores the trimmed title, a later `--title` replaces it, and one without leaves it.
+#[test]
+fn test_up_stores_a_trimmed_title_and_a_later_up_keeps_or_replaces_it() {
+    let f = Fixture::new("up-title");
+    let fake = FakeRex::new();
+    let ran = up_title(&f, &fake, "  Ship the gate  ");
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert_eq!(s(&ran.out, &["title"]), "Ship the gate");
+    assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
+    assert_eq!(s(&f.state(), &["title"]), "Ship the gate");
+    let again = up_title(&f, &fake, "Retitle");
+    assert_eq!(
+        (again.code, again.out(&["reused"])),
+        (0, &Value::from(true))
+    );
+    assert_eq!(s(&again.out, &["title"]), "Retitle");
+    assert_eq!(s(&f.state(), &["title"]), "Retitle");
+    let kept = up(&f, &fake);
+    assert_eq!(kept.code, 0, "{:?}", kept.err);
+    assert_eq!(s(&kept.out, &["title"]), "Retitle");
+    assert_eq!(s(&f.state(), &["title"]), "Retitle");
+}
+
+/// `up` with no `--title` records null and still names the field.
+#[test]
+fn test_up_without_a_title_records_null() {
+    let f = Fixture::new("up-no-title");
+    let ran = up(&f, &FakeRex::new());
+    assert_eq!(ran.code, 0, "{:?}", ran.err);
+    assert!(ran.out.as_object().is_some_and(|o| o.contains_key("title")));
+    assert_eq!(at(&ran.out, &["title"]), &Value::Null);
+    let record = f.state();
+    assert!(record.as_object().is_some_and(|o| o.contains_key("title")));
+    assert_eq!(at(&record, &["title"]), &Value::Null);
+}
+
+/// An empty, over-long or multi-line title is a usage error that names the limit.
+#[test]
+fn test_an_invalid_title_is_a_usage_error_naming_the_limit() {
+    let f = Fixture::new("up-bad-title");
+    let fake = FakeRex::new();
+    let repo = f.repo_str();
+    let long = "x".repeat(81);
+    let cases = ["", "   ", long.as_str(), "bad\ntitle", "bad\u{0001}title"];
+    for title in cases {
+        let ran = f.cli(
+            &fake,
+            &["up", "--task", "t1", "--repo", &repo, "--title", title],
+        );
+        assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{title:?}");
+        assert!(
+            ran.message().contains("1 to 80"),
+            "{title:?} {}",
+            ran.message()
+        );
+    }
+    let boundary = up_title(&f, &fake, &"y".repeat(80));
+    assert_eq!(boundary.code, 0, "{:?}", boundary.err);
+    assert_eq!(s(&f.state(), &["title"]).chars().count(), 80);
+    let one = up_title(&f, &fake, "Z");
+    assert_eq!((one.code, s(&f.state(), &["title"])), (0, "Z"));
 }
 
 #[test]
@@ -549,6 +624,7 @@ fn legacy_claude(f: &Fixture, fake: &Rc<FakeRex>) {
         set(r, &["schema_version"], Value::int(12));
         set(r, &["workers", "w", "allow_all"], Value::from(false));
         support::del(r, &["workers", "w", "launch_mode"]);
+        support::del(r, &["title"]);
     });
 }
 
@@ -560,7 +636,7 @@ fn test_a_version_12_prompted_worker_reconnects_with_no_permission_flags() {
     let ran = spawn(&f, &fake, "w", "claude", &[]);
     assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
     assert_eq!(strs(ran.out(&["launch"])), ["claude"]);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
     assert_eq!(s(&f.state(), &["workers", "w", "launch_mode"]), "legacy");
     assert_eq!(
         at(&f.state(), &["workers", "w", "allow_all"]),
@@ -806,9 +882,10 @@ fn test_a_version_8_record_migrates_its_workers_to_prompted() {
         set(r, &["schema_version"], Value::int(8));
         support::del(r, &["workers", "dev", "allow_all"]);
         support::del(r, &["workers", "dev", "launch_mode"]);
+        support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(13));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
     assert_eq!(
         at(&f.state(), &["workers", "dev", "allow_all"]),
         &Value::from(false)
@@ -834,6 +911,7 @@ fn test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9() {
             set(r, &["schema_version"], Value::int(version));
             set(r, &["workers", "dev", "allow_all"], value.clone());
             support::del(r, &["workers", "dev", "launch_mode"]);
+            support::del(r, &["title"]);
         });
         let ran = f.cli(&fake, &["status", "--task", "t1"]);
         if ok {
@@ -2509,4 +2587,252 @@ fn test_a_repeated_spawn_cannot_move_a_worker_to_another_commit_or_kind() {
     assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
     let ran = spawn(&f, &fake, "review", "codex", &[]);
     assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"));
+}
+
+#[test]
+fn test_copilot_assign_whose_retried_enter_fails_unreadably_is_delivery_unconfirmed() {
+    let f = Fixture::new("sp-copilot-enter-io");
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake).code, 0);
+    assert_eq!(spawn(&f, &fake, "dev", "copilot", &[]).code, 0);
+    // The first Enter lands, the worker never reacts, and the retried Enter fails with an OSError.
+    fake.on_keys(FIRST_BLOCK, |fake, _| fake.with(|s| s.fail_keys = Fail::Io));
+    let brief = f.home().join("brief.md");
+    std::fs::write(&brief, "do it").expect("brief");
+    f.shorten(|t| t.submit_confirm_sec = 0.0);
+    let ran = f.cli(
+        &fake,
+        &[
+            "assign",
+            "--task",
+            "t1",
+            "--role",
+            "dev",
+            "--brief",
+            &brief.display().to_string(),
+        ],
+    );
+    assert_eq!(
+        (ran.code, ran.code()),
+        (1, "delivery_unconfirmed"),
+        "{:?}",
+        ran.err
+    );
+    let kinds: Vec<String> = at(&f.state(), &["attention"])
+        .as_array()
+        .map(|a| a.iter().map(|e| s(e, &["kind"]).to_string()).collect())
+        .unwrap_or_default();
+    assert_eq!(kinds, ["delivery_unconfirmed"]);
+    assert_eq!(dispatch_count(&f, "dev"), 1);
+}
+
+#[test]
+fn test_a_close_that_fails_unreadably_keeps_the_model_cause_and_still_removes_the_worker() {
+    let f = Fixture::new("sp-pi-close-io");
+    let fake = FakeRex::new();
+    fake.with(|s| s.close_io = true);
+    no_model_wait(&f);
+    let ran = pi_spawn(&f, &fake, "rec/flint", &[]);
+    assert_eq!(
+        (ran.code, ran.code()),
+        (1, "model_mismatch"),
+        "{:?}",
+        ran.err
+    );
+    assert!(
+        ran.message().contains("cleanup also failed"),
+        "{}",
+        ran.message()
+    );
+    assert!(
+        ran.message().contains("Input/output error"),
+        "{}",
+        ran.message()
+    );
+    assert!(keys(at(&f.state(), &["workers"])).is_empty());
+    assert!(!worktree(&f, "dev").exists());
+}
+
+/// A launch whose outcome is unknown: the tab may be running in the worktree.
+fn unknown_launch(
+    name: &str,
+    failure: impl FnOnce(&mut fake_rex::State),
+) -> (Fixture, Rc<FakeRex>, fake_rex::Ran) {
+    let f = Fixture::new(name);
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    fake.with(failure);
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    (f, fake, ran)
+}
+
+#[test]
+fn test_a_launch_with_no_answer_keeps_the_worktree_and_names_the_tab() {
+    let (f, fake, ran) = unknown_launch("sp-launch-silent", |s| s.run_timeout = true);
+    assert_eq!((ran.code, ran.code()), (1, "rex_failed"));
+    assert!(
+        ran.message().contains("did not answer within 30s"),
+        "{}",
+        ran.message()
+    );
+    assert!(
+        ran.message().contains("tab t1-dev may be running"),
+        "{}",
+        ran.message()
+    );
+    assert!(worktree(&f, "dev").exists());
+    assert!(git_out(&f.repo, &["branch", "--list", "team/t1-dev"]).contains("team/t1-dev"));
+    assert!(keys(at(&f.state(), &["workers"])).is_empty());
+    // Spawning again, as the message says, seats the worker on the kept worktree.
+    fake.with(|s| s.run_timeout = false);
+    let again = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!(again.code, 0, "{:?}", again.err);
+    assert_eq!(
+        s(&again.out, &["worktree"]),
+        worktree(&f, "dev").display().to_string()
+    );
+}
+
+#[test]
+fn test_a_launch_answered_unreadably_keeps_the_worktree_and_names_the_tab() {
+    for answer in ["not json", "{}"] {
+        let (f, _, ran) = unknown_launch("sp-launch-garbled", |s| {
+            s.run_answer = Some(answer.to_string());
+        });
+        assert_eq!((ran.code, ran.code()), (1, "rex_failed"), "{answer}");
+        assert!(
+            ran.message().contains("tab t1-dev may be running"),
+            "{answer}: {}",
+            ran.message()
+        );
+        assert!(worktree(&f, "dev").exists(), "{answer}");
+    }
+}
+
+#[test]
+fn test_a_record_that_cannot_be_saved_after_the_launch_closes_the_tab() {
+    for close_fails in [false, true] {
+        let f = Rc::new(Fixture::new("sp-launch-unsaved"));
+        let fake = FakeRex::new();
+        up(&f, &fake);
+        let path = f.scratch.record_path("t1");
+        // The record turns unreadable while the tab starts.
+        fake.on_launch(move |_, _| std::fs::write(&path, "{").expect("corrupt"));
+        fake.with(|s| s.fail_close = close_fails);
+        let ran = spawn(&f, &fake, "dev", "claude", &[]);
+        assert_eq!(
+            (ran.code, ran.code()),
+            (1, "state_corrupt"),
+            "{close_fails}"
+        );
+        let closes = fake
+            .state
+            .borrow()
+            .calls
+            .iter()
+            .filter(|c| c[1] == "block")
+            .count();
+        assert_eq!(closes, 1, "{close_fails}");
+        if close_fails {
+            assert!(
+                ran.message().contains("tab t1-dev may be running"),
+                "{}",
+                ran.message()
+            );
+            assert!(worktree(&f, "dev").exists());
+        } else {
+            assert_eq!(fake.closed(), [FIRST_BLOCK]);
+            assert!(!worktree(&f, "dev").exists());
+        }
+    }
+}
+
+thread_local! {
+    /// The record the `directory_sync` seam acts on, and the bytes it writes back there.
+    static SEAT: std::cell::RefCell<Option<(PathBuf, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A save fails after its rename, then the record is put back without this worker.
+fn seat_rolled_back(_: &std::fs::File) -> std::io::Result<()> {
+    SEAT.with_borrow(|seat| {
+        let (path, before) = seat.as_ref().expect("the seat under test");
+        std::fs::write(path, before).expect("roll the record back");
+    });
+    Err(std::io::Error::from_raw_os_error(libc::EIO))
+}
+
+/// A save fails after its rename, and the record can no longer be read back.
+fn seat_unreadable(_: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    SEAT.with_borrow(|seat| {
+        let (path, _) = seat.as_ref().expect("the seat under test");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    });
+    Err(std::io::Error::from_raw_os_error(libc::EIO))
+}
+
+/// A failed seat save whose record, read back, proves this worker absent closes the tab and removes the worktree.
+#[test]
+fn test_a_seat_save_that_failed_with_the_worker_absent_closes_the_tab_and_worktree() {
+    let f = Fixture::new("sp-seat-absent");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let path = f.scratch.record_path("t1");
+    let before = std::fs::read_to_string(&path).expect("record");
+    SEAT.with_borrow_mut(|seat| *seat = Some((path, before)));
+    f.directory_sync.set(Some(seat_rolled_back));
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    SEAT.with_borrow_mut(|seat| *seat = None);
+    assert_eq!((ran.code, ran.code()), (1, "io_failed"), "{:?}", ran.err);
+    assert!(at(&f.state(), &["workers", "dev"]).is_null());
+    assert_eq!(fake.closed(), [FIRST_BLOCK]);
+    assert!(!worktree(&f, "dev").exists());
+}
+
+/// A failed seat save whose record cannot be read back leaves it unknown whether the
+/// record names this worker: the tab and the worktree stay, and the error names both.
+#[test]
+fn test_a_seat_save_that_failed_with_the_record_unreadable_keeps_the_tab_and_worktree() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new("sp-seat-unreadable");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    let path = f.scratch.record_path("t1");
+    SEAT.with_borrow_mut(|seat| *seat = Some((path.clone(), String::new())));
+    f.directory_sync.set(Some(seat_unreadable));
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    SEAT.with_borrow_mut(|seat| *seat = None);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod back");
+    assert_eq!((ran.code, ran.code()), (1, "io_failed"), "{:?}", ran.err);
+    let message = ran.message();
+    let kept = worktree(&f, "dev");
+    for piece in [
+        "tab t1-dev",
+        &kept.display().to_string(),
+        "`team down --task t1 --role dev`",
+    ] {
+        assert!(message.contains(piece), "{piece}: {message}");
+    }
+    assert!(fake.closed().is_empty());
+    assert!(kept.exists());
+}
+
+#[test]
+fn test_a_seat_saved_but_not_flushed_keeps_the_tab_and_worktree_the_record_names() {
+    let f = Fixture::new("sp-seat-unflushed");
+    let fake = FakeRex::new();
+    up(&f, &fake);
+    // The rename lands, the directory flush fails: the record already names the worker.
+    f.directory_sync
+        .set(Some(|_| Err(std::io::Error::from_raw_os_error(libc::EIO))));
+    let ran = spawn(&f, &fake, "dev", "claude", &[]);
+    assert_eq!((ran.code, ran.code()), (1, "io_failed"), "{:?}", ran.err);
+    assert!(
+        ran.message().contains("the record names this worker"),
+        "{}",
+        ran.message()
+    );
+    assert_eq!(s(&f.state(), &["workers", "dev", "block"]), FIRST_BLOCK);
+    assert!(fake.closed().is_empty());
+    assert!(worktree(&f, "dev").exists());
 }

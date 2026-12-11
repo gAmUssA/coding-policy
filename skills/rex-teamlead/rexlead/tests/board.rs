@@ -67,7 +67,7 @@ struct Rec {
 impl Default for Rec {
     fn default() -> Rec {
         Rec {
-            version: 13,
+            version: 14,
             workers: j("{}"),
             attention: vec![],
             ledger: vec![],
@@ -98,6 +98,9 @@ fn record(task: &str, repo: &str, spec: Rec) -> Value {
     support::set(&mut r, &["workers"], w);
     support::set(&mut r, &["attention"], Value::Array(spec.attention));
     support::set(&mut r, &["ledger"], Value::Array(spec.ledger));
+    if spec.version >= 14 {
+        support::set(&mut r, &["title"], Value::Null);
+    }
     if spec.version < 8 {
         support::del(&mut r, &["retros"]);
     }
@@ -478,20 +481,37 @@ fn dev(dispatches: &[u32]) -> Rec {
 fn test_only_the_current_version_reads() {
     let b = Board::new("b7");
     b.put(&record("current", &b.main_repo, dev(&[1])));
-    assert_eq!(rexlead::schema::SCHEMA_VERSION, 13);
+    assert_eq!(rexlead::schema::SCHEMA_VERSION, 14);
     let row = b.row(&b.board(&[]), "current");
     assert_eq!(at(&row, &["error"]), &Value::Null);
     assert_eq!(
         (at(&row, &["stage"]), at(&row, &["record_schema_version"])),
-        (&s("develop"), &Value::int(13))
+        (&s("develop"), &Value::int(14))
     );
+}
+
+/// A task row carries `title`: the record's string, or null when `up` stored none.
+#[test]
+fn test_a_board_task_row_carries_title() {
+    let b = Board::new("b-title");
+    b.put(&record("bare", &b.main_repo, Rec::default()));
+    let mut titled = record("titled", &b.main_repo, Rec::default());
+    support::set(&mut titled, &["title"], Value::str("Ship the gate"));
+    b.put(&titled);
+    let bare = b.row(&b.board(&[]), "bare");
+    let titled_row = b.row(&b.board(&[]), "titled");
+    assert_eq!(at(&bare, &["error"]), &Value::Null);
+    assert!(bare.as_object().is_some_and(|o| o.contains_key("title")));
+    assert_eq!(at(&bare, &["title"]), &Value::Null);
+    assert_eq!(at(&titled_row, &["error"]), &Value::Null);
+    assert_eq!(at(&titled_row, &["title"]), &Value::str("Ship the gate"));
 }
 
 /// test_board.py Records.test_every_older_version_is_unknown_until_its_owner_migrates_it
 #[test]
 fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
     let b = Board::new("b8");
-    for version in 1..13 {
+    for version in 1..14 {
         b.put(&record(
             &format!("v{version}"),
             &b.main_repo,
@@ -502,7 +522,7 @@ fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
         ));
     }
     let rows = b.tasks(&b.board(&[]));
-    assert_eq!(rows.len(), 12);
+    assert_eq!(rows.len(), 13);
     for (task, row) in rows {
         assert_eq!(
             (at(&row, &["stage"]), error_code(&row)),
@@ -515,7 +535,7 @@ fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
         );
         assert_eq!(at(&row, &["session"]), &Value::Null);
         let expected = format!(
-            "older than the current 13 — run `team status --task {task}` once so its owner migrates it"
+            "older than the current 14 — run `team status --task {task}` once so its owner migrates it"
         );
         assert!(
             at(&row, &["error", "message"])
@@ -547,7 +567,7 @@ fn test_an_older_record_reads_once_its_owner_has_migrated_it() {
     assert_eq!(at(&row, &["error"]), &Value::Null);
     assert_eq!(
         (at(&row, &["stage"]), at(&row, &["record_schema_version"])),
-        (&s("develop"), &Value::int(13))
+        (&s("develop"), &Value::int(14))
     );
 }
 
@@ -598,7 +618,7 @@ fn test_bad_records_become_unknown_beside_valid_ones() {
         "newer",
         &b.main_repo,
         Rec {
-            version: 14,
+            version: 15,
             ..Rec::default()
         },
     ));
@@ -651,7 +671,7 @@ fn test_bad_records_become_unknown_beside_valid_ones() {
         );
     }
     let newer = b.row(&result, "newer");
-    assert_eq!(at(&newer, &["record_schema_version"]), &Value::int(14));
+    assert_eq!(at(&newer, &["record_schema_version"]), &Value::int(15));
     assert!(
         at(&newer, &["error", "message"])
             .as_str()
@@ -738,6 +758,16 @@ fn test_a_file_name_that_is_not_a_task_id_is_unknown() {
         error_code(&b.row(&b.board(&[]), "Bad Name")),
         s("name_invalid")
     );
+}
+
+/// A record from before `up` refused a `lead-` id is still a schema 14 task the board lists.
+#[test]
+fn test_an_existing_record_in_the_lead_lock_namespace_is_listed() {
+    let b = Board::new("b14-lead");
+    b.put(&record("lead-x", &b.main_repo, dev(&[1])));
+    let row = b.row(&b.board(&[]), "lead-x");
+    assert_eq!(at(&row, &["error"]), &Value::Null);
+    assert_eq!(at(&row, &["stage"]), &s("develop"));
 }
 
 fn snapshot(root: &Path) -> Vec<(PathBuf, u64, i128)> {

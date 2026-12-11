@@ -90,6 +90,8 @@ pub struct Seams {
     pub transport: Rc<dyn Transport>,
     pub which: Rc<dyn Fn(&str) -> bool>,
     pub timings: Timings,
+    /// How a record save flushes the records directory; `None` is `File::sync_all`.
+    pub directory_sync: Option<crate::store::DirectorySync>,
 }
 
 impl Seams {
@@ -99,6 +101,7 @@ impl Seams {
             transport: Rc::new(ProcessTransport::default()),
             which: Rc::new(|name| which(name, std::env::var_os("PATH").as_deref())),
             timings: Timings::default(),
+            directory_sync: None,
         }
     }
 }
@@ -148,8 +151,8 @@ impl<'a> Team<'a> {
         }
     }
 
-    /// `team.py` `Team._label`: name the worker's tab `<role> · <agent>[ · <suffix>]`.
-    /// Cosmetic: a Rex failure, or a `rex` that cannot start, is reported in the result.
+    /// Names the worker tab `<role> · <agent>[ · <suffix>]`.
+    /// A record title prefixes it: `<title> · <role> · <agent>[ · <suffix>]`.
     pub fn label(
         &self,
         record: &Object,
@@ -157,10 +160,14 @@ impl<'a> Team<'a> {
         suffix: Option<&str>,
     ) -> Result<Vec<(&'static str, Value)>, Failure> {
         let worker = records::worker(record, role)?;
-        let mut parts = vec![
-            Text::from(role),
-            pytext_str(worker.get("agent").unwrap_or(&Value::Null)),
-        ];
+        let mut parts = Vec::new();
+        if let Some(title) = record.get("title").and_then(Value::as_text)
+            && title.as_str().is_some_and(|text| !text.is_empty())
+        {
+            parts.push(title.clone());
+        }
+        parts.push(Text::from(role));
+        parts.push(pytext_str(worker.get("agent").unwrap_or(&Value::Null)));
         // Python's `[suffix] if suffix else []`: an empty suffix adds nothing.
         if let Some(suffix) = suffix.filter(|s| !s.is_empty()) {
             parts.push(Text::from(suffix));

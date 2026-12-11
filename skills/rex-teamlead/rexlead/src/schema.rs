@@ -6,7 +6,7 @@ use crate::isotime::Stamp;
 use crate::json::{Object, Text, Value};
 use crate::pytext;
 
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 /// Fix rounds after the first developer dispatch before `assign` refuses another.
 pub const FIX_ALLOWANCE: i64 = 5;
 pub const CHECK_VERDICTS: [&str; 3] = ["pass", "fail", "invalid"];
@@ -39,6 +39,10 @@ pub const LAUNCH_ALLOW_ALL: &str = "allow-all";
 pub const LAUNCH_ASK_FIRST: &str = "ask-first";
 pub const LAUNCH_LEGACY: &str = "legacy";
 pub const LAUNCH_MODES: [&str; 3] = [LAUNCH_ALLOW_ALL, LAUNCH_ASK_FIRST, LAUNCH_LEGACY];
+/// The most characters a round title may carry after trimming.
+pub const TITLE_MAX: usize = 80;
+pub const TITLE_USAGE: &str =
+    "title must be one line of 1 to 80 characters after trimming, with no control characters";
 
 /// The type a ledger field holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +132,9 @@ pub fn valid_name(text: &str) -> bool {
             .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The prefix of the lead-marker lock names: a task id starting with it would share their `<name>.lock`.
+pub const LEAD_LOCK_PREFIX: &str = "lead-";
+
 /// `<letter>[0-9]+`, the whole text: ATTENTION_ID, STOW_ID and RETRO_ID.
 pub fn numbered_id(text: &Text, letter: char) -> bool {
     text.as_str().is_some_and(|s| {
@@ -180,6 +187,50 @@ pub fn model_ok(agent: &str, model: &Text) -> bool {
 
 fn is_str(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Str(_)))
+}
+
+fn forbidden_in_title(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+fn title_chars_ok(text: &str) -> bool {
+    let n = text.chars().count();
+    (1..=TITLE_MAX).contains(&n) && !text.chars().any(forbidden_in_title)
+}
+
+/// The trimmed title, or `None` when it is empty, too long, a control, or not UTF-8.
+pub fn normalize_title(raw: &Text) -> Option<Text> {
+    let trimmed = pytext::strip(raw.as_str()?);
+    if !title_chars_ok(trimmed) {
+        return None;
+    }
+    Some(Text::from(trimmed))
+}
+
+fn stored_title_ok(text: &Text) -> bool {
+    let Some(s) = text.as_str() else {
+        return false;
+    };
+    s == pytext::strip(s) && title_chars_ok(s)
+}
+
+fn title_problem(record: &Object, version: i64) -> Option<String> {
+    if record.contains_key("title") && version < 14 {
+        return Some("field title predates schema_version 14".to_string());
+    }
+    if version >= 14 {
+        match record.get("title") {
+            Some(Value::Null) => {}
+            Some(Value::Str(text)) if stored_title_ok(text) => {}
+            _ => {
+                return Some(
+                    "field title is neither null nor one line of 1 to 80 characters with no control characters"
+                        .to_string(),
+                );
+            }
+        }
+    }
+    None
 }
 
 fn display(text: &Text) -> String {
@@ -318,6 +369,9 @@ pub fn invalid(record: &Object, version: i64) -> Option<String> {
         }
     }
     if let Some(problem) = diagnoses_problem(record, version, &empty) {
+        return Some(problem);
+    }
+    if let Some(problem) = title_problem(record, version) {
         return Some(problem);
     }
     let Some(Value::Object(workers)) = record.get("workers") else {

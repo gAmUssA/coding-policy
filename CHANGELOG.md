@@ -5,6 +5,28 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.2.0 — 2026-12-10
+
+### Added
+
+- **A Rex round can carry a title in its tab names** (ADR 0059). `up --title` stores `title` on the task record at `schema_version` 14, and `spawn` and `assign` prefix the worker tab with it. A record below 14 migrates to `title: null`. `board` tasks include `title`.
+
+## 3.1.0 — 2026-12-10
+
+### Changed
+
+- **The Codex policy reviewer is told to keep severity proportionate** (`AGENTS.md` Proportion). Style, comment length and test-harness shell style are advisory unless they change behavior; a fix answers a finding with its smallest change, never a new subsystem, ADR, schema bump or live-system check; and a re-review reports only what the new commits introduced or left unfixed.
+
+## 3.0.0 — 2026-12-10
+
+### Changed
+
+- **The README names Trellis as the live board.** A request for a board of every task is `rex-team.sh board` (`skills/rex-teamlead/references/board.md`), or Trellis.
+
+### Removed
+
+- **The `rex-board` skill and `skills/rex-teamlead/board-view.sh` are retired** (ADR 0058). [Trellis](https://github.com/gAmUssA/trellis) is the live board: it follows each agent's status per bean, and reads `rex-team.sh board`. That command and its JSON contract stay, so the operator's own tools and Trellis keep working. The `watch` terminal view, its tests, the `board_terminal` Rust test and the `rules/script-delegation.md` carve-out for `board-view.sh` go with it. A consumer that installed the skill loses it; update with `tessl update --force` or reinstall.
+
 ## 2.11.2 — 2026-12-10
 
 ### Fixed

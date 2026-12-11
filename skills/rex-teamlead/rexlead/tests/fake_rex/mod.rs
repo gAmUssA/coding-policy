@@ -73,6 +73,8 @@ pub enum Fail {
     No,
     Refuse,
     Timeout,
+    /// An `OSError` reaching the call, so whether it took effect is unknown.
+    Io,
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +102,10 @@ pub struct State {
     /// Block -> its current status, in insertion order.
     pub statuses: Vec<(String, Value)>,
     pub fail_run: bool,
+    /// `rex run` opens the tab, then gets no answer within the call budget.
+    pub run_timeout: bool,
+    /// `rex run` opens the tab, then answers this text instead of its JSON.
+    pub run_answer: Option<String>,
     pub fail_label: bool,
     pub bad_ls: bool,
     pub bad_blocks: bool,
@@ -119,6 +125,8 @@ pub struct State {
     pub next_block: usize,
     pub fail_capture: bool,
     pub fail_close: bool,
+    /// `rex block close` fails with an OSError.
+    pub close_io: bool,
     /// Block -> the last screen line `rex capture` returns.
     pub footers: HashMap<String, String>,
     /// Every argv the fake was called with, binary first.
@@ -308,6 +316,13 @@ impl FakeRex {
                     hook(self, &block);
                     self.on_launch.borrow_mut().get_or_insert(hook);
                 }
+                let st = self.state.borrow();
+                if st.run_timeout {
+                    return Err(CallError::TimedOut);
+                }
+                if let Some(answer) = st.run_answer.clone() {
+                    return ok(answer);
+                }
                 ok(format!(
                     r#"{{"window_id": "{}", "block_ids": ["{block}"], "revision": 2}}"#,
                     block.replace("block:", "window:")
@@ -359,6 +374,12 @@ impl FakeRex {
                 ok(json::dumps(&rexlead::object! { "records" => records }))
             }
             "api" if st.fail_paste == Fail::Timeout => Err(CallError::TimedOut),
+            "api" if st.fail_paste == Fail::Io => {
+                Err(CallError::Io(io::Error::from_raw_os_error(libc::EIO)))
+            }
+            "send-key" if st.fail_keys == Fail::Io => {
+                Err(CallError::Io(io::Error::from_raw_os_error(libc::EIO)))
+            }
             "api" if st.fail_paste == Fail::Refuse => refused(),
             "send-key" if st.fail_keys == Fail::Timeout => Err(CallError::TimedOut),
             "send-key" if st.fail_keys == Fail::Refuse => refused(),
@@ -399,6 +420,7 @@ impl FakeRex {
                 ok(String::new())
             }
             "block" if st.fail_close => refused(),
+            "block" if st.close_io => Err(CallError::Io(io::Error::from_raw_os_error(libc::EIO))),
             "block" => {
                 let block = argv[argv.len() - 1].clone();
                 st.closed.push(block.clone());
@@ -581,6 +603,8 @@ pub struct Fixture {
     pub offset: Rc<Cell<f64>>,
     pub timings: Cell<Timings>,
     pub which: RefCell<Which>,
+    /// How each command's record saves flush the records directory; `None` is the real flush.
+    pub directory_sync: Cell<Option<rexlead::store::DirectorySync>>,
     pub expects_retro_refusal: Cell<bool>,
     unchecked: RefCell<Vec<Vec<String>>>,
 }
@@ -619,6 +643,7 @@ impl Fixture {
             nonces: Rc::new(Cell::new(0xA11CE)),
             offset: Rc::new(Cell::new(0.0)),
             timings: Cell::new(Timings::default()),
+            directory_sync: Cell::new(None),
             which: RefCell::new(Rc::new(|_: &str| true)),
             expects_retro_refusal: Cell::new(false),
             unchecked: RefCell::new(Vec::new()),
@@ -662,6 +687,7 @@ impl Fixture {
             transport: Rc::new(FakeTransport(fake.clone())),
             which: self.which.borrow().clone(),
             timings: self.timings.get(),
+            directory_sync: self.directory_sync.get(),
         };
         let _only = exclusive();
         let outcome = rexlead::run_with_seams(

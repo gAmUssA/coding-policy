@@ -1,6 +1,6 @@
 {
   "name": "gamussa/coding-policy",
-  "version": "2.11.2",
+  "version": "3.2.0",
   "description": "Coding policy for Viktor Gamov's AI agents: language-agnostic quality rules, autonomous shipping discipline, and stack defaults for JVM, Swift, TypeScript, Python, and Rust",
   "private": false,
   "repository": "https://github.com/gAmUssA/coding-policy",
@@ -12,8 +12,7 @@
   "skills": [
     "skills/release",
     "skills/onboard-repo",
-    "skills/rex-teamlead",
-    "skills/rex-board"
+    "skills/rex-teamlead"
   ],
   "rules": [
     "rules/commit-conventions.md",

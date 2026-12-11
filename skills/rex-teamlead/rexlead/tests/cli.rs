@@ -51,7 +51,11 @@ fn assert_outcome(output: &Output, code: i32, stdout: &str, stderr: &str, argv: 
 
 /// Every subcommand with every option it takes, and the options it requires.
 const COMMANDS: &[(&str, &[&str], &str)] = &[
-    ("up", &["--task", "t1", "--repo", "/r"], "--task, --repo"),
+    (
+        "up",
+        &["--task", "t1", "--repo", "/r", "--title", "Round"],
+        "--task, --repo",
+    ),
     (
         "spawn",
         &[
@@ -268,6 +272,34 @@ fn task_ids_are_validated() {
     assert!(written.is_empty(), "a refused task wrote {written:?}");
 }
 
+/// `up` creates the record, so only `up` refuses a `lead-` task id; a refused `up` writes nothing.
+#[test]
+fn a_new_task_id_in_the_lead_marker_lock_namespace_is_refused_naming_why() {
+    let scratch = Scratch::new("lead-task");
+    let expected = envelope(
+        "usage_error",
+        "a new task must not start with `lead-`: the lead-marker locks use `lead-<session>.lock` in REX_TEAM_HOME; pick another task id",
+    );
+    let argv = ["up", "--task", "lead-x", "--repo", "/r"];
+    assert_outcome(&rexlead(&scratch.0, &argv), 2, "", &expected, &argv);
+    let written: Vec<_> = fs::read_dir(&scratch.0)
+        .expect("list the scratch directory")
+        .collect();
+    assert!(written.is_empty(), "a refused task wrote {written:?}");
+    // Every other command still takes a `lead-` id, and only the prefix is reserved for `up`.
+    for argv in [
+        &["status", "--task", "lead-x"][..],
+        &["up", "--task", "leader", "--repo", "/r"][..],
+    ] {
+        let ran = rexlead(&scratch.0, argv);
+        assert!(
+            !String::from_utf8_lossy(&ran.stderr).contains("usage_error"),
+            "{argv:?}: {:?}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+}
+
 #[test]
 fn a_command_line_without_a_command_is_a_usage_error() {
     let scratch = Scratch::new("no-command");
@@ -404,4 +436,152 @@ fn the_session_start_status_is_one_private_argument_outside_the_team_parser() {
         .expect("list the scratch directory")
         .collect();
     assert!(written.is_empty(), "the status mode wrote {written:?}");
+}
+
+/// `rexlead up` in a fresh repo with `rex` the script `body`, which reaches the
+/// test on fd 3; the test's copy of that pipe's write end is closed once spawned.
+/// `ignored` starts with SIG_IGN, as under `nohup` or a shell without job control.
+fn up_with_rex(
+    scratch: &Scratch,
+    body: &str,
+    ignored: Option<i32>,
+) -> (std::process::Child, std::io::PipeReader) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    let repo = scratch.0.join("repo");
+    fs::create_dir_all(&repo).expect("repo");
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .status()
+        .expect("git init");
+    assert!(init.success());
+    let rex = scratch.0.join("rex");
+    fs::write(&rex, format!("#!/bin/sh\n{body}\n")).expect("fake rex");
+    fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    let fd = writer.as_raw_fd();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rexlead"));
+    command
+        .args(["up", "--task", "t1", "--repo"])
+        .arg(&repo)
+        .env_clear()
+        .env("HOME", scratch.0.join("home"))
+        .env("REX_TEAM_HOME", scratch.0.join("state"))
+        .env("REX_TEAM_REX_BIN", &rex)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .current_dir(&scratch.0)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: dup2 and signal are async-signal-safe and touch only this child's own state.
+    // Set dispositions: a test run under `nohup` or as a background job would otherwise ignore the signal.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(fd, 3) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            for (signal, _) in SIGNALS {
+                let disposition = if Some(signal) == ignored {
+                    libc::SIG_IGN
+                } else {
+                    libc::SIG_DFL
+                };
+                if libc::signal(signal, disposition) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn().expect("rexlead");
+    drop(writer);
+    (child, reader)
+}
+
+const SIGNALS: [(i32, &str); 3] = [
+    (libc::SIGINT, "INT"),
+    (libc::SIGTERM, "TERM"),
+    (libc::SIGHUP, "HUP"),
+];
+
+/// A signal that ends `rexlead` outside `check` ends the `rex` call it was waiting on first:
+/// that call runs in its own process group, which the terminal's signal never reaches.
+#[test]
+fn a_signal_that_ends_rexlead_ends_the_rex_call_it_was_waiting_on() {
+    use std::io::BufRead;
+    use std::os::unix::process::ExitStatusExt;
+    for (signal, name) in SIGNALS {
+        let scratch = Scratch::new(&format!("signal-{name}"));
+        // The fake writes its pid once it runs: the read returns then, or at EOF if rexlead never ran it.
+        let (mut child, reader) = up_with_rex(&scratch, "echo $$ >&3\nexec sleep 30 3>&-", None);
+        let mut line = String::new();
+        std::io::BufReader::new(reader)
+            .read_line(&mut line)
+            .expect("read the fake's pid");
+        let Ok(hung) = line.trim().parse::<i32>() else {
+            let _killed = child.kill();
+            panic!("{name}: the fake rex never ran: {line:?}");
+        };
+        let pid = i32::try_from(child.id()).expect("pid");
+        // SAFETY: kill has no memory preconditions; the target is the rexlead child this test spawned.
+        unsafe { libc::kill(pid, signal) };
+        let status = child.wait().expect("rexlead exits");
+        // rexlead reaps its direct child before raising the signal, so the fake is gone by now.
+        // SAFETY: kill with signal 0 only checks that `hung` exists.
+        let alive = unsafe { libc::kill(hung, 0) } == 0;
+        if alive {
+            // SAFETY: kill has no memory preconditions; this is the test's own fake rex.
+            unsafe { libc::kill(hung, libc::SIGKILL) };
+        }
+        assert!(!alive, "{name}: the rex call {hung} outlived rexlead");
+        // The command still dies of the signal: no caller reads a cancelled call as an answer.
+        assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
+    }
+}
+
+/// A signal caught while the `rex` call finishes is not lost: the wait returns the
+/// finished call, then rexlead dies of the signal instead of going on with the command.
+#[test]
+fn a_signal_caught_as_the_rex_call_finishes_still_ends_rexlead() {
+    use std::os::unix::process::ExitStatusExt;
+    for (signal, name) in SIGNALS {
+        let scratch = Scratch::new(&format!("finished-{name}"));
+        // The fake signals rexlead, its parent, and exits at once: the wait sees a finished child.
+        let (mut child, reader) =
+            up_with_rex(&scratch, &format!("kill -{name} $PPID\nexit 0"), None);
+        drop(reader);
+        let status = child.wait().expect("rexlead exits");
+        assert_eq!(status.signal(), Some(signal), "{name}: {status:?}");
+    }
+}
+
+/// A signal rexlead was started ignoring stays ignored: the `rex` call it lands on
+/// finishes, and the command ends as it does with no signal at all.
+#[test]
+fn a_signal_rexlead_was_started_ignoring_never_cancels_a_rex_call() {
+    use std::io::Read;
+    for (signal, name) in SIGNALS {
+        // Only the first call signals: rexlead, then itself, whose disposition it inherited.
+        let first = |kills: &str| {
+            format!(
+                "if [ ! -e \"$0.ran\" ]; then\n: > \"$0.ran\"\n{kills}echo finished >&3\nfi\nexit 0"
+            )
+        };
+        let control = Scratch::new(&format!("ignored-control-{name}"));
+        let (mut child, mut reader) = up_with_rex(&control, &first(""), Some(signal));
+        let mut said = String::new();
+        reader.read_to_string(&mut said).expect("read the control");
+        let expected = child.wait().expect("rexlead exits");
+        assert_eq!(said, "finished\n", "{name}: the control call");
+        let scratch = Scratch::new(&format!("ignored-{name}"));
+        let kills = format!("kill -{name} $PPID\nkill -{name} $$\n");
+        let (mut child, mut reader) = up_with_rex(&scratch, &first(&kills), Some(signal));
+        let mut said = String::new();
+        reader.read_to_string(&mut said).expect("read the fake");
+        let status = child.wait().expect("rexlead exits");
+        // The fake outlives its own signal only with the SIG_IGN rexlead was started with.
+        assert_eq!(said, "finished\n", "{name}: the rex call did not finish");
+        assert_eq!(status, expected, "{name}: {status:?} against {expected:?}");
+    }
 }

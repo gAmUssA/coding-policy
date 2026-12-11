@@ -1229,6 +1229,7 @@ fn test_check_keeps_its_temporary_index_out_of_the_worktree_whatever_tmpdir_says
 /// test_team.py EntryPointTest.test_interrupting_check_kills_its_command_and_background_process
 #[test]
 fn test_interrupting_check_kills_its_command_and_background_process() {
+    use std::os::unix::process::CommandExt;
     let c = Checked::new("interrupt");
     for (signal, name) in [
         (libc::SIGINT, "SIGINT"),
@@ -1240,22 +1241,31 @@ fn test_interrupting_check_kills_its_command_and_background_process() {
             "sleep 300 & printf '%s %s\\n' \"$$\" \"$!\" > {}; wait",
             quote(&pidfile.display().to_string())
         );
-        let mut child = c
-            .round
-            .binary(
-                &[
-                    "check",
-                    "--task",
-                    "t1",
-                    "--role",
-                    "dev",
-                    "--candidate",
-                    &c.tip,
-                    "--run",
-                    &command,
-                ],
-                &[],
-            )
+        let mut binary = c.round.binary(
+            &[
+                "check",
+                "--task",
+                "t1",
+                "--role",
+                "dev",
+                "--candidate",
+                &c.tip,
+                "--run",
+                &command,
+            ],
+            &[],
+        );
+        // SAFETY: signal is async-signal-safe and touches only this child's own state.
+        // Default dispositions: a test run under `nohup` or as a background job would otherwise ignore the signal.
+        unsafe {
+            binary.pre_exec(move || {
+                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = binary
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()

@@ -746,6 +746,46 @@ fn test_the_session_s_own_shell_tab_names_the_repository() {
 }
 
 #[test]
+fn test_a_title_prefixes_the_spawn_and_assign_labels() {
+    let f = Fixture::new("tab-title");
+    let fake = FakeRex::new();
+    let repo = f.repo_str();
+    let opened = f.cli(
+        &fake,
+        &[
+            "up",
+            "--task",
+            "t1",
+            "--repo",
+            &repo,
+            "--title",
+            "Ship the gate",
+        ],
+    );
+    assert_eq!(opened.code, 0, "{:?}", opened.err);
+    let spawned = f.spawned(&fake, "dev", &[]);
+    assert_eq!(spawned.code, 0, "{:?}", spawned.err);
+    let block = s(&spawned.out, &["block"]).to_string();
+    assert_eq!(
+        (s(&spawned.out, &["tab_label"]), tab(&fake, &block).as_str()),
+        (
+            "Ship the gate · dev · claude",
+            "Ship the gate · dev · claude"
+        )
+    );
+    assert_eq!(s(&f.state(), &["title"]), "Ship the gate");
+    let sent = assign(&f, &fake, &[]);
+    assert_eq!(sent.code, 0, "{:?}", sent.err);
+    assert_eq!(
+        (s(&sent.out, &["tab_label"]), tab(&fake, &block).as_str()),
+        (
+            "Ship the gate · dev · claude · #1",
+            "Ship the gate · dev · claude · #1"
+        )
+    );
+}
+
+#[test]
 fn test_the_tab_names_role_and_agent_then_the_dispatch_and_its_outcome() {
     let f = Fixture::new("tab-outcome");
     let fake = FakeRex::new();
@@ -933,4 +973,38 @@ fn a_wait_whose_timeout_is_beyond_the_clock_still_waits_and_answers() {
         "{:?}",
         ran.err
     );
+}
+
+#[test]
+fn test_a_fix_round_whose_paste_or_enter_failed_unreadably_stays_counted_as_unconfirmed() {
+    for (name, paste, keys) in [
+        ("fx-paste-io", Fail::Io, Fail::No),
+        ("fx-enter-io", Fail::No, Fail::Io),
+    ] {
+        let (code, error, sent) = failed_delivery(name, |s| {
+            s.fail_paste = paste;
+            s.fail_keys = keys;
+        });
+        assert_eq!(
+            (code, error.as_str(), sent.len()),
+            (1, "delivery_unconfirmed", 1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn test_an_unreadable_paste_failure_opens_the_obligation_that_stops_a_repeat() {
+    let f = Fixture::new("at-paste-io");
+    let fake = FakeRex::new();
+    fake.with(|s| s.fail_paste = Fail::Io);
+    let block = s(&f.spawned(&fake, "dev", &[]).out, &["block"]).to_string();
+    fake.set_status(&block, status("done", BEFORE));
+    let ran = assign(&f, &fake, &[]);
+    assert!(
+        ran.message().contains("Input/output error"),
+        "{}",
+        ran.message()
+    );
+    assert_eq!(kinds(&open_entries(&f, &fake)), ["delivery_unconfirmed"]);
 }

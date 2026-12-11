@@ -588,6 +588,11 @@ mod tests {
             status_hint(b"alpha", " to migrate it"),
             "run `team status --task alpha` to migrate it"
         );
+        // A record saved before `up` refused the `lead-` prefix is still a task `status` reads.
+        assert_eq!(
+            status_hint(b"lead-x", " to migrate it"),
+            "run `team status --task lead-x` to migrate it"
+        );
         assert_eq!(
             status_hint(b"x;rm -rf ~", " to migrate it"),
             "its name is no task name, so inspect or remove it by hand"

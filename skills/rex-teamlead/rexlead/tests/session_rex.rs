@@ -386,3 +386,67 @@ fn a_process_event_stream_is_read_and_its_process_terminated_and_reaped() {
         .to_string();
     assert!(!alive(&pid), "the event stream {pid} was left running");
 }
+
+/// The wait budget under test; a silent status read is still cut to at least a second.
+const WAIT_BUDGET_SEC: f64 = 0.5;
+/// The upper bound on the wait: 4x the budget and the one-second read floor, plus fixed slack, well under the 30 s call budget.
+const WAIT_ELAPSED_BOUND: Duration = Duration::from_millis(4 * (500 + 1_000) + 8_000);
+
+#[test]
+fn a_wait_whose_status_reads_go_unanswered_fails_within_its_own_budget_naming_the_bound() {
+    let scratch = Scratch::new("proc-silent");
+    // Rex accepts the stream and every status read, and answers none of them.
+    let rex = script(&scratch.0, "rex", "exec sleep 30");
+    let client = Rex::new(rex.into_os_string(), Rc::new(ProcessTransport::default()));
+    let started = Instant::now();
+    let outcome = client.wait_status(&t(SESSION), &t(LEAD), &mut |_| false, WAIT_BUDGET_SEC);
+    let elapsed = started.elapsed();
+    // A silent Rex is a Rex failure, never a worker that did not reach the state in time.
+    let Err(
+        err @ RexError::Failed {
+            timed_out: true, ..
+        },
+    ) = outcome
+    else {
+        panic!("after {elapsed:?}: {:?}", outcome.err());
+    };
+    assert!(
+        message(err).contains("`rex do` did not answer within 1.0s"),
+        "after {elapsed:?}"
+    );
+    assert!(elapsed < WAIT_ELAPSED_BOUND, "{elapsed:?}");
+}
+
+/// A transport that answers every status read `done` and records the budget each read is handed.
+struct Budgets(std::cell::RefCell<Vec<Duration>>);
+
+impl Transport for Budgets {
+    fn run(&self, argv: &[OsString]) -> Result<Done, CallError> {
+        panic!("an unbounded call inside a wait: {argv:?}");
+    }
+
+    fn run_within(&self, _argv: &[OsString], budget: Duration) -> Result<Done, CallError> {
+        self.0.borrow_mut().push(budget);
+        done(
+            0,
+            &json::dumps(&rexlead::object! { "records" => vec![status("done", fake_rex::AFTER)] }),
+        )
+    }
+
+    fn events(&self, _argv: &[OsString]) -> io::Result<Box<dyn EventStream>> {
+        never()()
+    }
+}
+
+#[test]
+fn a_wait_with_no_budget_left_still_gives_its_status_read_the_floor() {
+    let budgets = Rc::new(Budgets(std::cell::RefCell::new(Vec::new())));
+    let client = Rex::new(OsString::from("rex"), budgets.clone());
+    let record = client
+        .wait_status(&t(SESSION), &t(LEAD), &mut state_is("done"), 0.0)
+        .expect("the last look answers")
+        .unwrap_or_default();
+    assert_eq!(record.get("state").and_then(Value::as_str), Some("done"));
+    // The one-second floor (`STATUS_READ_FLOOR`), never the zero the wait had left.
+    assert_eq!(*budgets.0.borrow(), [Duration::from_secs(1)]);
+}

@@ -427,7 +427,10 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             Ok(at) => commit = at,
             Err(failure) => {
                 if let Err(undo) = unprovision(&repo, &path, branch.as_deref(), created.0, false) {
-                    return Err(also_failed(failure, &undo.message()));
+                    return Err(with_note(
+                        failure,
+                        &format!("cleanup also failed: {}", undo.message()),
+                    ));
                 }
                 return Err(failure);
             }
@@ -452,8 +455,12 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let cwd = path.clone().into_os_string();
     let (window, block) = match team.rex.launch(&session, &label, &cwd, &argv) {
         Ok(launched) => launched,
-        Err(RexError::Other(failure)) => return Err(failure),
-        Err(err) => {
+        Err(
+            err @ RexError::Failed {
+                timed_out: false, ..
+            },
+        ) => {
+            // Refused: no tab opened, so what this call created goes.
             let message = err.message();
             if let Err(undo) = unprovision(&repo, &path, branch.as_deref(), created.0, created.1) {
                 // The launch failure stays the cause; the message names what is left behind.
@@ -463,6 +470,14 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
                 )));
             }
             return Err(err.into());
+        }
+        Err(err) => {
+            // No answer, or one that cannot be read: an allow-all tab may be running in the worktree, which stays.
+            return Err(Failure::Rex(format!(
+                "{} — {}",
+                err.cause(),
+                running_tab(&label, &session, &path)
+            )));
         }
     };
     let worker = object! {
@@ -479,7 +494,9 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         "dispatches" => Vec::<Value>::new(),
         "check" => Value::Null,
     };
-    let record = {
+    // Only a save can fail with the record already naming this worker; a failed lock or load wrote nothing.
+    let mut saving = false;
+    let seated = (|| -> Result<Object, Failure> {
         let lock = ctx.store.lock(&task, true)?;
         let mut record = ctx.store.load(&task, true)?;
         if records::workers(&record).contains_key(&role) {
@@ -492,8 +509,63 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             ));
         }
         workers_mut(&mut record)?.insert(role.as_str(), worker);
+        saving = true;
         ctx.store.save(&record, &lock)?;
-        record
+        Ok(record)
+    })();
+    let record = match seated {
+        Ok(record) => record,
+        Err(failure @ Failure::Team { .. }) if failure.code() == "role_taken" => {
+            return Err(failure);
+        }
+        Err(failure) => {
+            // A save can fail after its rename landed: only a record read back without this launch lets it go.
+            if saving {
+                match ctx.store.load(&task, true) {
+                    Ok(record)
+                        if records::workers(&record)
+                            .get(role.as_str())
+                            .and_then(Value::as_object)
+                            .and_then(|w| w.get("block"))
+                            == Some(&Value::Str(block.clone())) =>
+                    {
+                        return Err(with_note(
+                            failure,
+                            &format!(
+                                "the record names this worker: tab {label} and its worktree stay — `team status --task {task}` shows it"
+                            ),
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(reload) => {
+                        return Err(with_note(
+                            failure,
+                            &format!(
+                                "the record could not be read back ({}), so whether it names this worker is unknown: tab {label} in session {} and its worktree {} stay — once `team status --task {task}` reads, `team down --task {task} --role {role}` closes a recorded worker; otherwise close the tab by hand",
+                                Failure::from(reload).message(),
+                                session.to_lossy(),
+                                path.display()
+                            ),
+                        ));
+                    }
+                }
+            }
+            // The tab runs with no record: close it, and only then remove what this call created.
+            let undo = match team.rex.close(&session, &block) {
+                Ok(()) => unprovision(&repo, &path, branch.as_deref(), created.0, created.1)
+                    .err()
+                    .map(|undo| undo.message()),
+                Err(err) => Some(format!(
+                    "closing it failed ({}) — {}",
+                    err.cause(),
+                    running_tab(&label, &session, &path)
+                )),
+            };
+            return Err(match undo {
+                Some(undo) => with_note(failure, &format!("cleanup also failed: {undo}")),
+                None => failure,
+            });
+        }
     };
     // A terminal that spawns is leading a round, whether or not an earlier `down` released its marker.
     markers::mark_lead(ctx);
@@ -565,13 +637,32 @@ fn texts(argv: Vec<Text>) -> Value {
     Value::Array(argv.into_iter().map(Value::Str).collect())
 }
 
-fn also_failed(failure: Failure, undo: &str) -> Failure {
+/// What the lead does about a tab that may run with no record.
+fn running_tab(label: &str, session: &Text, path: &Path) -> String {
+    format!(
+        "tab {label} may be running in session {} with no record: close it by hand, then spawn again; its worktree {} is kept",
+        session.to_lossy(),
+        path.display()
+    )
+}
+
+/// `failure` with `note` added to the message it reports, its code kept.
+fn with_note(failure: Failure, note: &str) -> Failure {
     match failure {
         Failure::Team { code, message } => Failure::Team {
             code,
-            message: format!("{message} (cleanup also failed: {undo})"),
+            message: format!("{message} ({note})"),
         },
-        other => other,
+        Failure::Rex(message) => Failure::Rex(format!("{message} ({note})")),
+        Failure::Usage(message) => Failure::Usage(format!("{message} ({note})")),
+        Failure::Io { class, strerror } => Failure::Io {
+            class,
+            strerror: format!("{strerror} ({note})"),
+        },
+        // The class is the only text an internal failure carries; its code and advice stay.
+        Failure::Internal { class } => Failure::Internal {
+            class: format!("{class}; {note}"),
+        },
     }
 }
 
@@ -593,10 +684,9 @@ fn unseat(
     failure: Failure,
 ) -> Failure {
     let mut failures: Vec<String> = Vec::new();
-    match team.rex.close(session, block) {
-        Ok(()) => {}
-        Err(RexError::Other(other)) => return other,
-        Err(err) => failures.push(err.message()),
+    // No undo step replaces `failure`: each one that fails is named beside it.
+    if let Err(err) = team.rex.close(session, block) {
+        failures.push(format!("closing tab {task}-{role}: {}", err.cause()));
     }
     // Whether the recorded worker is still this call's: a `down` and a new `spawn` may have replaced it.
     let seated = (|| -> Result<bool, Failure> {
@@ -619,18 +709,22 @@ fn unseat(
             failures.push(err.message());
             true
         }
-        Err(other) => return other,
+        // A record that cannot be read for another reason: what it seats is unknown, so its worktree stays.
+        Err(other) => {
+            failures.push(other.message());
+            false
+        }
     };
     if seated && let Err(undo) = unprovision(repo, path, branch.as_deref(), created.0, created.1) {
-        match undo {
-            Failure::Team { message, .. } => failures.push(message),
-            other => return other,
-        }
+        failures.push(undo.message());
     }
     if failures.is_empty() {
         failure
     } else {
-        also_failed(failure, &failures.join("; "))
+        with_note(
+            failure,
+            &format!("cleanup also failed: {}", failures.join("; ")),
+        )
     }
 }
 
@@ -1027,6 +1121,16 @@ pub fn worktree_path(ctx: &Ctx, repo: &Path, task: &str, role: &str) -> PathBuf 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_keeps_an_internal_failure_internal_with_its_advice() {
+        let noted = with_note(Failure::internal("KeyError"), "cleanup also failed: x");
+        assert_eq!(noted.code(), "internal_error");
+        assert_eq!(
+            noted.message(),
+            "team failed unexpectedly (KeyError; cleanup also failed: x) — rerun the same command; if it repeats, report it with the command"
+        );
+    }
 
     #[test]
     fn a_trailing_parenthetical_is_dropped_as_the_regex_drops_it() {

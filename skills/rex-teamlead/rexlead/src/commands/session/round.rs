@@ -14,7 +14,7 @@ use crate::json::{Object, Text, Value};
 use crate::markers;
 use crate::object;
 use crate::records;
-use crate::schema::SCHEMA_VERSION;
+use crate::schema::{self, SCHEMA_VERSION};
 use crate::store::LoadError;
 use crate::usage::{Reader, Reason, Usage};
 use std::ffi::OsString;
@@ -38,9 +38,65 @@ fn lead_value(ctx: &Ctx) -> Value {
         .map_or(Value::Null, |t| Value::Str(t.clone()))
 }
 
+fn title_of(record: &Object) -> Value {
+    record.get("title").cloned().unwrap_or(Value::Null)
+}
+
+/// `Some` replaces `title`. `None` leaves one already stored and fills null on a record that has none.
+fn apply_title(record: &mut Object, title: Option<&Text>) {
+    match title {
+        Some(title) => {
+            record.insert("title", Value::Str(title.clone()));
+        }
+        None => {
+            record.setdefault("title", Value::Null);
+        }
+    }
+}
+
+fn new_lead_task() -> String {
+    format!(
+        "a new task must not start with `{}`: the lead-marker locks use `lead-<session>.lock` in REX_TEAM_HOME; pick another task id",
+        schema::LEAD_LOCK_PREFIX
+    )
+}
+
+/// Why `up` refuses the `lead-*` task `task`; `None` for a regular-file record that loads,
+/// which predates the refusal and keeps working.
+fn lead_task_refusal(ctx: &Ctx, task: &str) -> Option<String> {
+    let path = ctx.store.path(task);
+    let why = match std::fs::symlink_metadata(&path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some(new_lead_task()),
+        Err(err) => format!("cannot be inspected ({err})"),
+        Ok(info) if info.file_type().is_symlink() => "a symlink".to_string(),
+        Ok(info) if !info.is_file() => "not a regular file".to_string(),
+        Ok(_) => match ctx.store.read(task) {
+            Ok(_) => return None,
+            Err(failure) => format!("not a record that loads ({})", failure.code()),
+        },
+    };
+    Some(format!(
+        "task {task} starts with `{}`, which only an existing record keeps: {} is {why} — restore the record, or pick another task id",
+        schema::LEAD_LOCK_PREFIX,
+        path.display()
+    ))
+}
+
 /// `team up`: open the round's session, or reuse a live one; bind the lead.
 pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
+    let title = match option_text(invocation, "--title") {
+        Some(raw) => Some(
+            schema::normalize_title(&raw)
+                .ok_or_else(|| Failure::Usage(schema::TITLE_USAGE.to_string()))?,
+        ),
+        None => None,
+    };
     let task = task(invocation);
+    let lead_task = !crate::cli::valid_new_task(std::ffi::OsStr::new(&task));
+    // Refused before its lock exists: the lock itself is what collides with a lead marker's.
+    if lead_task && let Some(refusal) = lead_task_refusal(ctx, &task) {
+        return Err(Failure::Usage(refusal));
+    }
     let team = Team::new(ctx);
     let lock = ctx.store.lock(&task, true)?;
     let given = invocation.text("--repo").unwrap_or_default().to_os_string();
@@ -49,6 +105,10 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let repo_text = path_text(&repo);
     let mut record = match ctx.store.load(&task, true) {
         Ok(record) => Some(record),
+        // A `lead-*` record gone since the look above is never created again.
+        Err(LoadError::Failed(Failure::Team { code, .. })) if code == "no_task" && lead_task => {
+            return Err(Failure::Usage(new_lead_task()));
+        }
         Err(LoadError::Failed(Failure::Team { code, .. })) if code == "no_task" => None,
         Err(err) => return Err(err.into()),
     };
@@ -68,9 +128,20 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     if let Some(record) = &mut record {
         let session = text_field(record, "session")?;
         if team.rex.session_live(&session)? {
+            let mut dirty = false;
             if ctx.lead_session.is_some() && record.get("lead_session") != Some(&lead_value(ctx)) {
                 // A replaced lead binds the round to its own terminal; the Stop gate reads this.
                 record.insert("lead_session", lead_value(ctx));
+                dirty = true;
+            }
+            if let Some(title) = &title {
+                let next = Value::Str(title.clone());
+                if record.get("title") != Some(&next) {
+                    record.insert("title", next);
+                    dirty = true;
+                }
+            }
+            if dirty {
                 ctx.store.save(record, &lock)?;
             }
             markers::mark_lead(ctx);
@@ -82,6 +153,7 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
                 "workers" => sorted_roles(record),
             };
             extend(&mut out, records::kept(record));
+            extend(&mut out, [("title", title_of(record))]);
             return Ok(out);
         }
     }
@@ -108,6 +180,7 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             if ctx.lead_session.is_some() {
                 record.insert("lead_session", lead_value(ctx));
             }
+            apply_title(&mut record, title.as_ref());
             record
         }
         None => {
@@ -126,10 +199,12 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
                 "lead_session" => lead_value(ctx),
                 "retros" => Vec::<Value>::new(),
             };
-            match fresh {
+            let mut fresh = match fresh {
                 Value::Object(o) => o,
                 _ => Object::new(),
-            }
+            };
+            apply_title(&mut fresh, title.as_ref());
+            fresh
         }
     };
     ctx.store.save(&record, &lock)?;
@@ -142,6 +217,7 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         "workers" => sorted_roles(&record),
     };
     extend(&mut out, records::kept(&record));
+    extend(&mut out, [("title", title_of(&record))]);
     extend(&mut out, tab);
     Ok(out)
 }

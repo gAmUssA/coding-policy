@@ -4,9 +4,9 @@
 //!
 //! Each command runs in its own session (`setsid`), with no stdin; its whole
 //! process group is killed at its timeout, once its leader exits, and when
-//! the check is interrupted. SIGINT, SIGTERM and SIGHUP interrupt the check:
-//! the group is killed, nothing is recorded, and the command answers
-//! `check_interrupted`. SIGKILL cannot trigger cleanup; a process that left
+//! the check is interrupted. SIGINT, SIGTERM and SIGHUP interrupt the check,
+//! unless rexlead was started ignoring them (`nohup`): the group is killed,
+//! nothing is recorded, and the command answers `check_interrupted`. SIGKILL cannot trigger cleanup; a process that left
 //! the group with `setsid` is not killed. A refused kill makes the run
 //! `invalid`. The worktree is compared by content before and after each run
 //! through a temporary index, so neither the stat cache, `assume-unchanged`,
