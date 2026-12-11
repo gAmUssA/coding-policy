@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.4.1 — 2026-12-11
+
+### Changed
+
+- **The Tessl manifest `repository` URL is lowercase** (`https://github.com/gamussa/coding-policy`). GitHub treats the case as one repository, and `acr migrate tessl-plugin` compares it case-sensitively with the Tessl name `gamussa/coding-policy`, refusing `invalid_source` otherwise. First step of the ACR migration prep (bean `cp-7dfu`).
+
 ## 3.4.0 — 2026-12-11
 
 ### Changed
