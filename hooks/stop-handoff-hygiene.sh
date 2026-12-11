@@ -154,9 +154,20 @@ collect_live_worktrees() {
       return 1
     fi
     rc=0
-    out="$(jq -r --argjson want "$LIVE_RECORD_SCHEMA" '
+    out="$(jq -n -r --stream --argjson want "$LIVE_RECORD_SCHEMA" '
       def absolute: type == "string" and startswith("/");
       def named: type == "string" and length > 0;
+      # Each value yields one leaf event at its path, or one closing event at its path plus its last child.
+      def refuse_repeat_or_nonfinite:
+        reduce .[] as $e ({};
+          (if ($e | length) == 2 then $e[0]
+           elif ($e[0] | length) > 0 then $e[0][:-1]
+           else null end) as $at
+          | if $at == null then .
+            elif ($e | length) == 2 and ($e[1] | type) == "number" and (($e[1] | isnan) or ($e[1] | isinfinite)) then error("NaN or Infinity")
+            elif has($at | tojson) then error("a repeated key")
+            else .[$at | tojson] = true end);
+      [inputs] as $events | ($events | refuse_repeat_or_nonfinite) as $_ | fromstream($events[]) |
       if .schema_version != $want then error("unsupported schema_version")
       elif (.session | named | not) or (.workers | type) != "object" then error("session or workers is malformed")
       elif ([.workers[] | select((.worktree | absolute | not) or (.block | named | not))] | length) > 0 then error("a worker worktree or block is malformed")

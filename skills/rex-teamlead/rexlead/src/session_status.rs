@@ -13,7 +13,8 @@
 //!           or locked, and a record of any other version is skipped with a
 //!           warning (skills/rex-teamlead/state-schema.md Session-Start Reader).
 //!           A symlink, a non-regular file and a record over
-//!           [`crate::board::RECORD_MAX_BYTES`] are refused with a warning.
+//!           [`crate::board::RECORD_MAX_BYTES`] are refused with a warning,
+//!           as is a record whose text repeats a key or holds `NaN` or `Infinity`.
 //!   stdout: one `{"additionalContext": "Session-start status — rex team: ..."}`
 //!           line listing each live worker as `<task>/<role> (<agent>) <state>`,
 //!           or nothing. A worker is named only once Rex lists its tab; those
@@ -30,7 +31,7 @@ use crate::board::RECORD_MAX_BYTES;
 use crate::cli;
 use crate::context::Env;
 use crate::isotime::Stamp;
-use crate::json::{self, Object, Text, Value};
+use crate::json::{self, Object, ParseError, Text, Value};
 use crate::process::{self, Stderr, Timed};
 use crate::pytext::str_value;
 use crate::regular::{self, Refusal};
@@ -268,11 +269,13 @@ fn read_record(path: &Path, name: &[u8], rows: &mut Vec<Row>, warnings: &mut Vec
             return;
         }
     };
+    // A repeated key or NaN/Infinity is refused as the owner refuses it (state-schema.md Contract).
     let record = match std::str::from_utf8(&data) {
         Err(_) => Err("UnicodeDecodeError"),
-        Ok(text) => {
-            json::loads(text, json::Options { strict: false }).map_err(|_| "JSONDecodeError")
-        }
+        Ok(text) => json::loads(text, json::Options { strict: true }).map_err(|err| match err {
+            ParseError::Duplicate(_) | ParseError::Constant(_) => "ValueError",
+            _ => "JSONDecodeError",
+        }),
     };
     let failed = record.and_then(|record| workers(&record, stem, &show, rows, warnings));
     if let Err(class) = failed {

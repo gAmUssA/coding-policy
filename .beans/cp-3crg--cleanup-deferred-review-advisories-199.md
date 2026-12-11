@@ -7,7 +7,7 @@ priority: low
 tags:
     - gh-199
 created_at: 2026-12-08T23:52:25Z
-updated_at: 2026-12-11T05:55:11Z
+updated_at: 2026-12-11T15:33:26Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/199 — the issue holds the detail and discussion.
@@ -27,3 +27,4 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/199 — the issue hol
 - `docs/consumer-setup.md` notes that `tessl update --yes` skips breaking updates; `rules/review-severity.md` carve-out lead line gets its period.
 - Obsolete: the `board.py`/`test_board.py` items (rex-board retired, ADR 0058), `test_supervision_hook.py`, the `prune-worktrees.sh` comment (script gone), the `build-rexlead.sh` note (now one line), ADR 0015/0045 status lines (consistent).
 - Remaining `team.py` comments and #177 residuals not re-verified: moved to #222.
+- The strict-record rule reaches every reader: `rexlead --session-start-status` and `hooks/stop-handoff-hygiene.sh` refuse a record that repeats a key or holds NaN/Infinity, with reject and accept tests through their entry points.
