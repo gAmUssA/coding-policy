@@ -6,7 +6,8 @@
 //! every digit, `NaN`/`Infinity`/`-Infinity` are accepted, a `\uXXXX` lone
 //! surrogate survives as a string code unit, and a failure carries Python's
 //! message and character position. [`Options::strict`] is `board.py`'s
-//! reading: a duplicate key or a non-standard number is refused.
+//! reading, which the task-record readers also use: a duplicate key or a
+//! non-standard number is refused.
 //!
 //! Writing follows `json.dumps` with its defaults (`", "` and `": "`) and
 //! with `indent=2` (`","` and `": "`): ASCII only, and floats as Python's

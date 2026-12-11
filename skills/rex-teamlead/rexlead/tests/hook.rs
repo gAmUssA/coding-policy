@@ -357,6 +357,22 @@ fn test_an_unreadable_record_holds_a_lead_in_rex_once_and_names_it() {
     );
 }
 
+/// A record that repeats a key is unreadable, never read by its last value; without the repeat it is read.
+#[test]
+fn a_record_with_a_duplicate_key_is_unreadable() {
+    let g = Gate::new("duplicate");
+    g.mark(LEAD);
+    let text = json::dumps(&bound(vec![dispatch(&g.undelivered(), EARLY)]));
+    g.raw("t1.json", text.as_bytes());
+    assert!(reason(&g.gate()).contains("no delivered report from dev"));
+    let repeated = text.replacen('{', r#"{"lead_session": "session:other", "#, 1);
+    g.raw("t1.json", repeated.as_bytes());
+    let out = g.gate();
+    assert_eq!(decision(&out), "block");
+    assert!(reason(&out).contains("could not read t1"), "{out:?}");
+    assert!(!reason(&out).contains("no delivered report"), "{out:?}");
+}
+
 /// test_supervision_hook.py Gate.test_an_unreadable_record_never_holds_a_terminal_outside_rex
 #[test]
 fn test_an_unreadable_record_never_holds_a_terminal_outside_rex() {

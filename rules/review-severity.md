@@ -40,7 +40,7 @@ description: Review findings carry a severity — blocking gates the merge, advi
 
 ## Judge-Accepted Defect Carve-Out
 
-- Narrow exception for shipping with a blocking finding still open
+- Narrow exception for shipping with a blocking finding still open.
 - Applies when a fix loop did not converge and the Rex judge's diagnosis answers it with `remedy: stop`
 - Preconditions (all required):
   1. The task's current exhaustion carries a recorded `stop` diagnosis from `skills/rex-teamlead/rex-team.sh diagnose` under `skills/rex-teamlead/state-schema.md` Diagnoses

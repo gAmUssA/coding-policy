@@ -1256,6 +1256,25 @@ fn an_undecodable_record_fails_as_python_fails() {
     assert_eq!(ledger_code(&scratch), (1, "state_corrupt".to_string()));
 }
 
+/// A record that repeats a key is state_corrupt and names the key; the same record without the repeat reads.
+#[test]
+fn a_record_with_a_duplicate_key_is_state_corrupt() {
+    let scratch = Scratch::new("duplicate");
+    let text = json::dumps(&spawned("t1", &scratch.0));
+    scratch.put_text("t1", &text);
+    assert_eq!(ledger_code(&scratch).0, 0);
+    scratch.put_text("t1", &text.replacen('{', r#"{"task": "t2", "#, 1));
+    let (exit, _, err, _) = scratch.cli(&["ledger", "--task", "t1"]);
+    assert_eq!((exit, code(&err)), (1, "state_corrupt"));
+    assert_eq!(
+        message(&err),
+        format!(
+            "{} is malformed: duplicate key 'task' — restore it, or remove it and run `team up` again",
+            scratch.record_path("t1").display()
+        )
+    );
+}
+
 /// A record path that is a directory is io_failed, as Python's OSError is.
 #[test]
 fn a_record_that_is_a_directory_is_io_failed() {

@@ -422,6 +422,33 @@ fn python_reader_quirks_hold() {
 }
 
 #[test]
+fn a_record_that_repeats_a_key_or_holds_nan_is_not_read_and_its_twin_is() {
+    let hook = Hook::new("status-strict");
+    let record = |session: &str, extra: &str| {
+        format!(
+            r#"{{"schema_version":14,{session}"session":"session:a",{extra}"workers":{{"dev":{}}}}}"#,
+            worker("claude", "block:dev")
+        )
+    };
+    hook.put("dup.json", &record(r#""session":"session:dead","#, ""));
+    hook.put("nan.json", &record("", r#""x":NaN,"#));
+    hook.put("twin.json", &record("", ""));
+    let output = hook.run();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        text(&output.stdout),
+        format!("{PREFIX}twin/dev (claude) working\"}}\n")
+    );
+    assert_eq!(
+        warnings(&output),
+        [
+            "rex-team-status: could not read dup.json (ValueError) — run `team status --task dup`",
+            "rex-team-status: could not read nan.json (ValueError) — run `team status --task nan`",
+        ]
+    );
+}
+
+#[test]
 fn a_records_directory_that_cannot_be_listed_is_an_unknown_state() {
     let hook = Hook::new("status-locked");
     put_team(&hook);

@@ -197,6 +197,7 @@ agent and its latest outcome.
 - Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and this Contract lists it. The probe procedure is `skills/rex-teamlead/references/safe-spawn.md`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
+- A record whose text repeats a key, or holds `NaN` or `Infinity`, is refused with `state_corrupt` naming the key or number; the reader writes nothing. Every non-owner reader refuses it too: the Stop gate (`hook.rs`) and the lead-marker release (`markers.rs`) read it as a record that cannot be read, `board` refuses it, `rexlead --session-start-status` skips it with a warning (Session-Start Reader), and `hooks/stop-handoff-hygiene.sh` reads it as an unparseable record (Worktree Reader).
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.
 - The record is a last-seen snapshot. `up` re-checks the session is live in Rex, and `assign` re-reads the worker's live status before any input.
 - `status` reports each worker's recorded `block` as it stands, never a live check that the block exists.
@@ -317,7 +318,10 @@ absolute `worktree` on every worker. It then asks the live Rex server whether ea
 `hooks/bounded-run.sh`): a live block keeps its worktree off the removal report, a block or
 session Rex no longer shows protects nothing, and the record alone proves nothing. Any other
 record, a symlink or non-regular `*.json` entry, an unlistable directory, or a Rex that cannot
-answer in time makes live worktrees unknown: it warns and offers no worktree for removal.
+answer in time makes live worktrees unknown: it warns and offers no worktree for removal. A record
+whose text repeats a key, at any depth, or holds `NaN` or `Infinity` is such a record. It also
+refuses a number literal past the float range (`1e1000`), which `jq` reads as `Infinity` and the
+owner accepts, and a file holding more than one JSON value, which the owner refuses too.
 
 ## Session-Start Reader
 
@@ -329,7 +333,7 @@ and the reader names the `team status --task <task>` that migrates it; a newer o
 with the instruction to update coding-policy. From a current record it uses `session` and, per
 `workers.<role>`, `agent`, `block` and the last dispatch's `sent_at`; an empty `dispatches`
 means no assignment. A task, role or agent outside `[a-z][a-z0-9-]{0,40}`, a record it cannot
-parse, and a symlink, non-regular file or record over 16 MiB are skipped with a warning. A
+parse, a record whose text repeats a key or holds `NaN` or `Infinity` (`ValueError`), and a symlink, non-regular file or record over 16 MiB are skipped with a warning. A
 records directory that exists but cannot be listed is an unknown team state, never an empty
 one. With no usable `rexlead` the hook reports the same unknown state whenever a `*.json`
 entry may exist. `skills/rex-teamlead/rexlead/tests/status_reader.rs` reads a record the owner
@@ -451,8 +455,8 @@ Task row: `task` (the file name's stem), `title` (the record's `title`, a string
 recorded verdict), `check_candidate`, `review` and `test` (the latest ledger verdict, by ledger
 position, from a `review`/`review-<n>` or `test`/`test-<n>` role on `check_candidate`), and `error`
 (`{code, message}` for a record the board cannot use, else null). A row with an `error` carries
-no `session`, counts or verdicts, and its `title` is null. The board's own `schema_version` stays `1`. A record with a duplicate JSON key is unusable, although
-the owner's own reader keeps the last value.
+no `session`, counts or verdicts, and its `title` is null. The board's own `schema_version` stays `1`. A record with a duplicate JSON key is unusable, and
+the owner's own reader refuses it with `state_corrupt` and writes nothing.
 
 Stage, from the record alone, never from Rex, a report or a guess, first match wins:
 

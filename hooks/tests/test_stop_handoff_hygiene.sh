@@ -180,7 +180,7 @@ FAKE
 
 # live_case <name> <record> <rex> [budget]: a fresh origin, clone, worktrees ($name-wt-dev, $name-wt-test, spent),
 # Rex home and fake rex per scenario. <record> is "ok", "forgotten", "ok-via-symlink", "ok-unenterable",
-# "symlinked-record", "unlistable-dir" or "raw:<json>". Sets RC, OUT and ERRFILE.
+# "symlinked-record", "unlistable-dir", "dup-session", "dup-workers", "nan", "inf", "ok-strict" or "raw:<json>". Sets RC, OUT and ERRFILE.
 live_case() {
   local name="$1" record="$2" rexkind="$3" budget="${4:-5}" n repo rexbin home dev test wtdev wttest
   n=$((LIVE_N+1)); LIVE_N=$n
@@ -199,6 +199,16 @@ live_case() {
     raw:*) printf '%s\n' "${record#raw:}" > "$home/live.json" || die "${id} raw record failed" ;;
     symlinked-record|unlistable-dir) printf '{"schema_version":14,"task":"real","session":"session:s1","workers":{}}\n' > "$TMP/${id}-real.json" || die "${id} real record failed"
       [[ "$record" != symlinked-record ]] || ln -s "$TMP/${id}-real.json" "$home/linked.json" || die "${id} record link failed" ;;
+    dup-session|dup-workers|nan|inf|ok-strict)
+      local lead="" tail=""
+      case "$record" in
+        dup-session) lead='"session":"session:gone",' ;;
+        dup-workers) tail=',"workers":{}' ;;
+        nan) lead='"x":NaN,' ;;
+        inf) lead='"x":[1,-Infinity],' ;;
+        ok-strict) lead='"x":1.5,"y":[{"a":1},{"a":2}],"z":{},' ;;
+      esac
+      printf '{"schema_version":14,"task":"live",%s"session":"session:s1","workers":{"dev":{"worktree":"%s","block":"block:b1"},"test":{"worktree":"%s","block":"block:b1"}}%s}\n' "$lead" "$wtdev" "$wttest" "$tail" > "$home/live.json" || die "${id} record failed" ;;
     *) printf '{"schema_version":14,"task":"live","session":"session:s1","workers":{"dev":{"worktree":"%s","block":"block:b1"},"test":{"worktree":"%s","block":"block:b1"}}}\n' "$wtdev" "$wttest" > "$home/live.json" || die "${id} record failed" ;;
   esac
   [[ "$record" != ok-home-link ]] || { mv "$home" "${home}-real" || die "${id} home move failed"; ln -s "${home}-real" "$home" || die "${id} home link failed"; }
@@ -347,6 +357,16 @@ main() {
     if [[ $RC -eq 0 ]] && no_removal && err_has "live worker worktrees are unknown"; then
       pass; else fail "malformed record {${body}}: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
   done
+
+  # A repeated key or NaN/Infinity reads as an unparseable record; its twin without them reads.
+  for kind in dup-session dup-workers nan inf; do
+    live_case "live-${kind}" "$kind" rex_live
+    if [[ $RC -eq 0 ]] && no_removal && err_has "live worker worktrees are unknown"; then
+      pass; else fail "${kind} record: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
+  done
+  live_case live-strict-ok "ok-strict" rex_live
+  if [[ $RC -eq 0 ]] && reason_has "spent" && ! reason_has "${LIVE_ID}-wt-dev" && ! reason_has "${LIVE_ID}-wt-test" && ! err_has "unknown"; then
+    pass; else fail "strict twin record: expected only the spent one reported, got RC=$RC OUT=$OUT"; fi
 
   live_case live-corrupt "raw:not json" rex_live
   if [[ $RC -eq 0 ]] && no_removal && err_has "live worker worktrees are unknown"; then
