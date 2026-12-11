@@ -5,7 +5,7 @@ status: draft
 type: epic
 priority: low
 created_at: 2026-12-11T16:59:11Z
-updated_at: 2026-12-11T19:28:10Z
+updated_at: 2026-12-11T19:37:19Z
 ---
 
 Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agentic-context-registry) (pre-alpha, Apache-2.0, `acr` CLI; reads `agent-plugin.yaml` plus a GitHub Release; agents: claude-code, codex, cursor, grok). Read-only research so far; nothing installed, nothing published to or from ACR. Sources: ACR README, `docs/migration-producer.md`, `docs/package-manifest.md`.
@@ -55,3 +55,11 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
   - [ ] Release skill and `rules/ci-safety.md`: the GitHub-release form (`verify-github-release.sh`) replaces the Tessl registry steps; ADR superseding the Tessl publication contract
   - [ ] 99 historical owned references (ADRs, CHANGELOG, beans): reviewed conversion input or the converter's archive
   - [ ] Decide the Stop-hook widening, then run `acr migrate tessl-plugin . --acr-only --repository https://github.com/gamussa/coding-policy` for real in a branch
+
+
+## Progress 2026-12-11 (operator: no widening, keep moving)
+- Operator decision: do not widen `rex-team-stop.sh`. ACR hooks are agent-neutral (the consumer picks agents), so the hand-written manifest has no per-agent scoping to lose.
+- [x] Hand-written `agent-plugin.yaml` (schema 2, `os: [darwin, linux]`, 30 rules with activation mapped from frontmatter, 3 skills, 5 hooks: check-git-sync, beans-prime, rex-team-status on session-start; stop-handoff-hygiene, rex-team-stop on stop). `acr validate .` passes with 167 distribution files. `hooks/beans-prime.sh` made executable (direct-exec needs 0755 and a shebang).
+- [ ] Keep `agent-plugin.yaml` `version` equal to the release version: `scripts/assemble-release.sh` bumps it, `scripts/check-changelog-fragment.sh` guards it, with tests
+- [ ] Tag and GitHub Release on publish (replaces `tessl plugin publish`), then `verify-github-release.sh`
+- [ ] Session-start aggregator and Tessl-only hooks (`check-tessl-latest.sh`, `check-policy-freshness.sh`) are not in the manifest; decide their ACR replacements

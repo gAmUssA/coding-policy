@@ -1,0 +1,179 @@
+schemaVersion: 2
+name: gamussa/coding-policy
+version: 3.4.2
+description: "Coding policy for AI agents: language-agnostic quality rules, autonomous shipping discipline, release and Rex team skills."
+source:
+  repository: https://github.com/gamussa/coding-policy
+os: [darwin, linux]
+artifacts:
+  rules:
+    - id: commit-conventions
+      path: rules/commit-conventions.md
+      activation:
+        mode: always
+    - id: sync-before-work
+      path: rules/sync-before-work.md
+      activation:
+        mode: always
+    - id: testing-standards
+      path: rules/testing-standards.md
+      activation:
+        mode: always
+    - id: error-handling
+      path: rules/error-handling.md
+      activation:
+        mode: always
+    - id: dependency-management
+      path: rules/dependency-management.md
+      activation:
+        mode: always
+    - id: file-hygiene
+      path: rules/file-hygiene.md
+      activation:
+        mode: always
+    - id: ci-safety
+      path: rules/ci-safety.md
+      activation:
+        mode: always
+    - id: no-secrets
+      path: rules/no-secrets.md
+      activation:
+        mode: always
+    - id: code-formatting
+      path: rules/code-formatting.md
+      activation:
+        mode: always
+    - id: code-comments
+      path: rules/code-comments.md
+      activation:
+        mode: always
+    - id: language-diagnostics
+      path: rules/language-diagnostics.md
+      activation:
+        mode: always
+    - id: boy-scout
+      path: rules/boy-scout.md
+      activation:
+        mode: always
+    - id: ship-on-green
+      path: rules/ship-on-green.md
+      activation:
+        mode: always
+    - id: response-clarity
+      path: rules/response-clarity.md
+      activation:
+        mode: always
+    - id: agent-worktree-isolation
+      path: rules/agent-worktree-isolation.md
+      activation:
+        mode: always
+    - id: review-severity
+      path: rules/review-severity.md
+      activation:
+        mode: always
+    - id: reviewer-feedback-reading
+      path: rules/reviewer-feedback-reading.md
+      activation:
+        mode: always
+    - id: external-repo-contributions
+      path: rules/external-repo-contributions.md
+      activation:
+        mode: always
+    - id: hook-action-reporting
+      path: rules/hook-action-reporting.md
+      activation:
+        mode: always
+    - id: verify-before-done
+      path: rules/verify-before-done.md
+      activation:
+        mode: always
+    - id: environment-changes
+      path: rules/environment-changes.md
+      activation:
+        mode: always
+    - id: demo-readiness
+      path: rules/demo-readiness.md
+      activation:
+        mode: paths
+        paths:
+          - "README.md"
+          - "docker-compose*.yml"
+          - "compose*.yml"
+          - "Makefile"
+          - "Taskfile.yml"
+          - "justfile"
+          - ".env.example"
+          - "scripts/**"
+    - id: cross-boundary-changes
+      path: rules/cross-boundary-changes.md
+      activation:
+        mode: always
+    - id: architecture-decisions
+      path: rules/architecture-decisions.md
+      activation:
+        mode: always
+    - id: work-tracking
+      path: rules/work-tracking.md
+      activation:
+        mode: always
+    - id: script-delegation
+      path: rules/script-delegation.md
+      activation:
+        mode: paths
+        paths:
+          - "skills/**"
+          - "scripts/**"
+          - "hooks/**"
+    - id: skill-authoring
+      path: rules/skill-authoring.md
+      activation:
+        mode: paths
+        paths:
+          - "skills/**/SKILL.md"
+          - "skills/**/*.md"
+          - ".tessl-plugin/plugin.json"
+    - id: context-artifacts
+      path: rules/context-artifacts.md
+      activation:
+        mode: paths
+        paths:
+          - ".tessl-plugin/plugin.json"
+          - ".codex-plugin/plugin.json"
+          - "rules/**"
+          - "skills/**"
+          - "hooks/**"
+          - ".tesslignore"
+          - "CHANGELOG.md"
+          - "changelog.d/**"
+          - "README.md"
+    - id: agent-team-operation
+      path: rules/agent-team-operation.md
+      activation:
+        mode: always
+    - id: stateful-artifacts
+      path: rules/stateful-artifacts.md
+      activation:
+        mode: always
+  skills:
+    - id: release
+      path: skills/release
+    - id: onboard-repo
+      path: skills/onboard-repo
+    - id: rex-teamlead
+      path: skills/rex-teamlead
+  hooks:
+    - id: check-git-sync
+      event: session-start
+      path: hooks/check-git-sync.sh
+    - id: beans-prime
+      event: session-start
+      path: hooks/beans-prime.sh
+    - id: rex-team-status
+      event: session-start
+      path: hooks/rex-team-status.sh
+    - id: stop-handoff-hygiene
+      event: stop
+      path: hooks/stop-handoff-hygiene.sh
+    - id: rex-team-stop
+      event: stop
+      path: hooks/rex-team-stop.sh
