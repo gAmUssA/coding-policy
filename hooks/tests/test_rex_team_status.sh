@@ -166,6 +166,18 @@ chmod 000 "$TMP/secret" || die "cannot lock $TMP/secret"
 check_run "cold, a records directory under an unsearchable parent" "$COLD" run "$TMP/secret/records"
 check_run "cold, a missing directory under an unsearchable parent" "$COLD" run "$TMP/secret/missing/records"
 chmod 700 "$TMP/secret" || die "cannot unlock $TMP/secret"
+# A parent that can be searched but not listed cannot prove the next component absent.
+mkdir -p "$TMP/xonly" || die "cannot create $TMP/xonly"
+chmod 311 "$TMP/xonly" || die "cannot restrict $TMP/xonly"
+check_run "cold, a missing directory under a searchable but unlistable parent" "$COLD" run "$TMP/xonly/records"
+chmod 700 "$TMP/xonly" || die "cannot unlock $TMP/xonly"
+# The portable form of the ACL case, with find standing in at the process boundary: a parent
+# that lists the missing name proves nothing, whatever stat says about it.
+mkdir -p "$TMP/fakefind" "$TMP/listed-parent" || die "cannot create the find stub directories"
+printf '#!/bin/sh\necho listed\n' > "$TMP/fakefind/find" || die "cannot write the find stub"
+chmod +x "$TMP/fakefind/find" || die "cannot chmod the find stub"
+check_run "cold, a parent whose listing names the missing directory (find stub)" "$COLD" run "$TMP/listed-parent/records" PATH="$TMP/fakefind:$PATH"
+check_run "cold, a parent whose listing does not name it (real find)" "" run "$TMP/listed-parent/records"
 # A directory the parent lists but nobody may stat (macOS deny-readattr ACL) is not absent.
 if [[ "$(uname -s)" == Darwin ]]; then
   mkdir "$TMP/acl-records" || die "cannot create $TMP/acl-records"
