@@ -5,14 +5,12 @@
 # The Tessl registry serves an installed plugin without .rs, .toml and .lock
 # files, so the crate under skills/rex-teamlead/rexlead never reaches a
 # registry install. This packs the crate's build inputs into one .txt file,
-# which build-rexlead.sh unpacks and verifies before building. The publish
-# workflow runs it just before `tessl plugin publish`; the bundle is never
-# committed, and must never be git-ignored (the publish client skips ignored
-# files).
+# which build-rexlead.sh unpacks and verifies before building.
+# scripts/publish-plugin.sh writes it into its staging copy just before
+# `tessl plugin publish`; the bundle is never written into the checkout.
 #
 # Contract:
-#   argv  : none: write skills/rex-teamlead/rexlead-source.txt from the crate.
-#           --output <file>: write there instead.
+#   argv  : --output <file>, required: write the bundle there, from the crate.
 #   stdout: {"bundle":"<path>","files":<n>} on success.
 #   stderr: one {"error":{"code","message"}} line on failure. A temporary
 #           file the exit cleanup cannot remove adds one
@@ -74,18 +72,18 @@ main() {
   local output=""
   if (( $# == 2 )) && [[ "$1" == --output && -n "$2" ]]; then
     output="$2"
-  elif (( $# > 0 )); then
-    fail usage_error "bundle-rexlead: takes no argument but --output <file> — run it as \`bash scripts/bundle-rexlead.sh\` or \`bash scripts/bundle-rexlead.sh --output <file>\`"
+  else
+    fail usage_error "bundle-rexlead: needs --output <file> and nothing else — run it as \`bash scripts/bundle-rexlead.sh --output <file>\`"
     return 2
   fi
 
   local root crate bundle
   if ! root="$(dirname "${BASH_SOURCE[0]}")" || ! root="$(cd "$root/.." 2>/dev/null && pwd)"; then
-    fail setup_error "bundle-rexlead: cannot resolve the repository root — run it from a clone as \`bash scripts/bundle-rexlead.sh\`"
+    fail setup_error "bundle-rexlead: cannot resolve the repository root — run it from a clone as \`bash scripts/bundle-rexlead.sh --output <file>\`"
     return 1
   fi
   crate="$root/skills/rex-teamlead/rexlead"
-  bundle="${output:-$root/skills/rex-teamlead/rexlead-source.txt}"
+  bundle="$output"
   if [[ ! -f "$crate/Cargo.toml" || ! -f "$crate/Cargo.lock" || ! -d "$crate/src" ]]; then
     fail setup_error "bundle-rexlead: the crate is missing from ${crate} — run it from a clone of gAmUssA/coding-policy"
     return 1

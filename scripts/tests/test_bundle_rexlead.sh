@@ -19,7 +19,8 @@
 #                         naming it, exit 1, no bundle and no temp file.
 #   6. Hostile path    -> an output path holding a quote, a backslash and a
 #                         space still yields valid JSON naming that path.
-#   7. Usage           -> any other argument is usage_error, exit 2.
+#   7. Usage           -> no argument, or any other argument list, is
+#                         usage_error, exit 2.
 #   8. Cleanup failure -> a temp file the exit cleanup cannot remove keeps the
 #                         failure's exit and envelope and adds one
 #                         cleanup_failed warning naming it.
@@ -28,6 +29,7 @@
 #                         bundle; the same crate without it bundles.
 #  10. Directory target -> --output naming a directory is one setup_error,
 #                         exit 1, and nothing is written into it.
+#  11. Unwritable stdout -> one setup_error, exit 1, the bundle in place.
 #
 # Run: bash scripts/tests/test_bundle_rexlead.sh
 set -uo pipefail
@@ -114,12 +116,13 @@ main() {
   cp "$crate/Cargo.toml" "$crate/Cargo.lock" "$repo/skills/rex-teamlead/rexlead/" || die "could not copy the manifests"
   cp -R "$crate/src" "$repo/skills/rex-teamlead/rexlead/src" || die "could not copy the sources"
 
-  # 3. Follows the source; the default target is beside the skill.
+  # 3. Follows the source and leaves no temp file beside the bundle.
   printf '\n// edited by the test\n' >> "$repo/skills/rex-teamlead/rexlead/src/lib.rs" || die "could not edit a source file"
-  run "$repo"
-  if [[ $RC -eq 0 && -f "$repo/skills/rex-teamlead/rexlead-source.txt" ]] && differs "$b1" "$repo/skills/rex-teamlead/rexlead-source.txt" \
-    && none_found "$repo/skills/rex-teamlead" -name 'rexlead-source.txt.*'; then
-    pass; else fail "follows source: expected a different bundle at the default path and no temp file, got rc=$RC out=$OUT err=$ERR"; fi
+  mkdir -p "$TMP/b3" || die "could not create the output directory"
+  run "$repo" --output "$TMP/b3/bundle.txt"
+  if [[ $RC -eq 0 && -f "$TMP/b3/bundle.txt" ]] && differs "$b1" "$TMP/b3/bundle.txt" \
+    && none_found "$TMP/b3" -name 'bundle.txt.*' && none_found "$repo/skills/rex-teamlead" -name 'rexlead-source.txt*'; then
+    pass; else fail "follows source: expected a different bundle, no temp file and nothing written into the tree, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 4. Unwritable target.
   run "$repo" --output "$TMP/absent/bundle.txt"
@@ -147,7 +150,7 @@ main() {
 
   # 7. Usage.
   local args usage_bad=0
-  for args in --check "--output" "--output a b" now; do
+  for args in "" --check "--output" "--output a b" now; do
     # shellcheck disable=SC2086 # each case is a word list on purpose
     run "$repo" $args
     { [[ $RC -eq 2 && -z "$OUT" ]] && one_error usage_error "--output"; } || usage_bad=1

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Checks that nothing in the repository keeps the rexlead source bundle out
-# of a publish (docs/adr/0060-rexlead-source-bundle.md). The bundle is never
-# committed; scripts/tests/test_publish_plugin.sh covers the entry point that
-# writes it before publishing.
+# of a publish (docs/adr/0060-rexlead-source-bundle.md). The bundle exists
+# only in the staging copy scripts/publish-plugin.sh publishes from, which
+# carries the repository's ignore files; scripts/tests/test_publish_plugin.sh
+# covers that entry point.
 #
 # Covers:
 #   1. Not ignored -> `git check-ignore` does not match the bundle's path:
-#                    the publish client skips a git-ignored file.
+#                    the publish client skips a path .gitignore matches,
+#                    in the staging copy too.
 #   2. Packed     -> .tesslignore, read with git's ignore-file matching in a
 #                    scratch repository, does not exclude the bundle's path.
 #   3. Matcher    -> the same check does report an ignore file that excludes
