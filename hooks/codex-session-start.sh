@@ -27,9 +27,8 @@ die() { # <message>
   exit 1
 }
 
-# Set BUNDLED to the physical path of a plugin-relative file, refusing one
-# outside ROOT. Results travel in globals: a command substitution would not
-# carry die's exit to the main shell (errexit is off inside one on bash 3.2).
+# Set BUNDLED to the physical path of a plugin-relative file, refusing one outside ROOT.
+# Results travel in globals: errexit is off inside a command substitution on bash 3.2.
 bundled_path() { # <name>
   local name="$1" dir path
   case "$name" in
@@ -93,7 +92,8 @@ policy_context() { # <manifest>
 
 main() {
   local event_text hook allowed out rc context child
-  event_text="$(cat; printf x)"
+  command -v jq >/dev/null 2>&1 || die "jq is required — install it (brew install jq, apt-get install jq) and start a new session"
+  event_text="$(cat && printf x)" || die "cannot read the hook input from stdin"
   event_text="${event_text%x}"
   jq -s -e 'length == 1 and (.[0] | type == "object")' <<<"$event_text" >/dev/null 2>&1 || die "hook input must be a JSON object"
   [[ "$(jq -s -r '.[0].hook_event_name // empty' <<<"$event_text")" == "SessionStart" ]] || return 0

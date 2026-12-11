@@ -166,6 +166,14 @@ main() {
   run_hook "$plugin" "$EVENT"
   check_eq "13b symlinked rule exit" 1 "$RC"; check_has "13b symlinked rule" "$ERR" "escapes the plugin root"
 
+  echo "== 13c. without jq the adapter names the missing tool =="
+  mk_plugin "$plugin"
+  mkdir "$TMP/nojq" || die "mkdir"
+  for tool in bash cat dirname basename grep; do ln -s "$(command -v "$tool")" "$TMP/nojq/$tool" || die "link $tool"; done
+  OUT="$(printf '%s' "$EVENT" | PATH="$TMP/nojq" "$TMP/nojq/bash" "$plugin/hooks/codex-session-start.sh" 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  check_eq "13c exit" 1 "$RC"; check_has "13c" "$ERR" "jq is required"
+
   echo "== 14. hooks.json registers the adapter for every source and the original handlers =="
   local registered selected
   registered="$(jq -c '[.hooks.SessionStart[].hooks[].command]' "$REPO/hooks/hooks.json")"
@@ -174,7 +182,7 @@ main() {
     check_eq "14 source $source" "$registered" "$selected"
   done
   # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
-  check_has "14 adapter" "$registered" 'bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\"'
+  if jq -e --arg c 'bash "${PLUGIN_ROOT}/hooks/codex-session-start.sh"' '[.hooks.SessionStart[].hooks[].command] | index($c)' "$REPO/hooks/hooks.json" >/dev/null; then pass; else fail "14: the policy-loading handler is not registered"; fi
   check_eq "14 handler order" "$(grep -v '^[[:space:]]*$' "$REPO/hooks/session-start-hooks.txt" | paste -sd, -)" \
     "$(jq -r '[.hooks.SessionStart[].hooks[].command | split(" ") | last | select(endswith(".sh\"") or endswith(".sh")) | gsub("\""; "") | select(. != "${PLUGIN_ROOT}/hooks/codex-session-start.sh")] | join(",")' "$REPO/hooks/hooks.json" | sed 's/.*\///')"
 
