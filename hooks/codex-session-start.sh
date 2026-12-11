@@ -91,12 +91,13 @@ policy_context() { # <manifest>
 }
 
 main() {
-  local event_text hook allowed out rc context child
+  local event_text event_name hook allowed out rc context child grep_rc
   command -v jq >/dev/null 2>&1 || die "jq is required — install it (brew install jq, apt-get install jq) and start a new session"
   event_text="$(cat && printf x)" || die "cannot read the hook input from stdin"
   event_text="${event_text%x}"
   jq -s -e 'length == 1 and (.[0] | type == "object")' <<<"$event_text" >/dev/null 2>&1 || die "hook input must be a JSON object"
-  [[ "$(jq -s -r '.[0].hook_event_name // empty' <<<"$event_text")" == "SessionStart" ]] || return 0
+  event_name="$(jq -s -r '.[0].hook_event_name // empty' <<<"$event_text")" || die "cannot read hook_event_name from the hook input"
+  [[ "$event_name" == "SessionStart" ]] || return 0
   [[ -r "$ROOT/.tessl-plugin/plugin.json" ]] || die "cannot read .tessl-plugin/plugin.json"
   if (( $# == 0 )); then
     policy_context "$ROOT/.tessl-plugin/plugin.json"
@@ -106,7 +107,15 @@ main() {
   [[ -r "$ROOT/hooks/session-start-hooks.txt" ]] || die "cannot read hooks/session-start-hooks.txt"
   hook="$1"
   allowed=0
-  if (( $# == 1 )) && grep -Fxq -- "$hook" "$ROOT/hooks/session-start-hooks.txt"; then allowed=1; fi
+  if (( $# == 1 )); then
+    grep_rc=0
+    grep -Fxq -- "$hook" "$ROOT/hooks/session-start-hooks.txt" || grep_rc=$?
+    case "$grep_rc" in
+      0) allowed=1 ;;
+      1) ;;
+      *) die "cannot search hooks/session-start-hooks.txt (grep exit $grep_rc)" ;;
+    esac
+  fi
   (( allowed )) || die "expected one SessionStart hook filename from hooks/session-start-hooks.txt"
   bundled_path "hooks/$hook"
   child="$BUNDLED"

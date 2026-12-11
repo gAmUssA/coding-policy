@@ -28,6 +28,7 @@ check_eq() { if [[ "$2" == "$3" ]]; then pass; else fail "$1: expected [$2], got
 check_has() { if [[ "$2" == *"$3"* ]]; then pass; else fail "$1: expected [$3] in [$2]"; fi; }
 
 mk_plugin() { # <dir>
+  rm -rf "$1" || die "cannot reset $1"
   mkdir -p "$1/hooks" "$1/rules" "$1/.tessl-plugin" || die "cannot create $1"
   cp "$REPO/hooks/codex-session-start.sh" "$REPO/hooks/bounded-run.sh" "$1/hooks/" || die "cannot copy the hooks"
   printf '%s\n' '{"version":"1.2.3","rules":["rules/always.md","rules/scoped.md"]}' > "$1/.tessl-plugin/plugin.json" || die "manifest"
@@ -165,6 +166,11 @@ main() {
   ln -s "$TMP/outside.md" "$plugin/rules/scoped.md" || die "symlink"
   run_hook "$plugin" "$EVENT"
   check_eq "13b symlinked rule exit" 1 "$RC"; check_has "13b symlinked rule" "$ERR" "escapes the plugin root"
+
+  echo "== 13d. an unreadable hook list is an error, not an unlisted hook =="
+  mk_plugin "$plugin"; rm "$plugin/hooks/session-start-hooks.txt" || die "rm"; mkdir "$plugin/hooks/session-start-hooks.txt" || die "mkdir"
+  run_hook "$plugin" "$EVENT" check.sh
+  check_eq "13d exit" 1 "$RC"; check_has "13d" "$ERR" "cannot search"
 
   echo "== 13c. without jq the adapter names the missing tool =="
   mk_plugin "$plugin"
