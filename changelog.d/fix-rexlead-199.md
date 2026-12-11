@@ -8,3 +8,4 @@ bump: patch
 ### Changed
 
 - **`rexlead` test support modules drop their module-wide `#![allow(dead_code)]`**. `tests/support`, `tests/fake_rex` and `tests/gate_support` now carry `#[allow(dead_code)]` with its reason only on the items some suite mounting the module leaves unused, per `rules/language-diagnostics.md`; the `Launched.block` field, which no suite read, is removed. `cargo clippy --all-targets --locked -- -D warnings` stays clean (#199).
+- **`rules/review-severity.md`** ends the Judge-Accepted Defect carve-out lead line with its period (#199).
