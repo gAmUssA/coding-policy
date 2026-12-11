@@ -190,25 +190,29 @@ fn allow_all_flags(agent: &str) -> &'static [&'static str] {
     }
 }
 
-/// Ask-first flags for `--safe`. `None` refuses the kind.
+/// Ask-first flags for `--safe`, appended after the model and effort flags. `None` refuses the kind.
 /// A kind returns flags only after a live check shows them beating a bypass config.
 pub(crate) fn safe_flags(agent: &str) -> Option<&'static [&'static str]> {
     match agent {
         // Live check 2026-12-10: this flag beats a bypass `defaultMode`.
         // `default` parses but is not in claude `--help` choices; `manual` is.
         "claude" => Some(&["--permission-mode", "default"]),
+        // Live check 2026-12-11: beats `permission_mode = "always-approve"` in config.
+        "grok" => Some(&["--permission-mode", "default"]),
+        // Live check 2026-12-11: beats `approval_policy = "never"` and `danger-full-access` in config.
+        // `on-request` asks only for work outside the workspace sandbox; 0.174.0 has no `untrusted`.
+        "codex" => Some(&[
+            "--ask-for-approval",
+            "on-request",
+            "--sandbox",
+            "workspace-write",
+        ]),
         _ => None,
     }
 }
 
 fn safe_refusal(agent: &str) -> Failure {
     let why = match agent {
-        "grok" => {
-            "grok --help lists --permission-mode default, but a live check has not shown it beats a bypass config (skills/rex-teamlead/references/safe-spawn.md)"
-        }
-        "codex" => {
-            "codex --help lists --ask-for-approval and --sandbox workspace-write, but a live check has not shown they beat a bypass config (skills/rex-teamlead/references/safe-spawn.md)"
-        }
         "agy" => {
             "agy --help lists --dangerously-skip-permissions and --mode accept-edits, auto, plan, and no ask-first mode"
         }
@@ -221,7 +225,7 @@ fn safe_refusal(agent: &str) -> Failure {
         _ => "its --help lists no ask-first mode",
     };
     Failure::Usage(format!(
-        "{agent} cannot take --safe: {why}. Spawn {agent} without --safe, or use claude"
+        "{agent} cannot take --safe: {why}. Spawn {agent} without --safe, or use claude, grok or codex"
     ))
 }
 
@@ -438,7 +442,7 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     }
     let label = format!("{task}-{role}");
     let allow_all = !safe;
-    // `--safe` reaches here only for claude.
+    // `--safe` reaches here only for a kind `safe_flags` names.
     let mode = if allow_all {
         LaunchMode::AllowAll
     } else {

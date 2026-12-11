@@ -142,7 +142,7 @@ pub const COMMANDS: &[Command] = &[
             flag(
                 "--safe",
                 Some(
-                    "pass claude's ask-first flags; other kinds are a usage error (default: allow-all)",
+                    "pass the ask-first flags of claude, grok or codex; other kinds are a usage error (default: allow-all)",
                 ),
             ),
         ],

@@ -186,7 +186,7 @@ fn test_a_version_6_record_is_migrated_with_no_lead_bound_through_status() {
         support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(15));
     assert_eq!(at(&f.state(), &["lead_session"]), &Value::Null);
 }
 
@@ -200,7 +200,7 @@ fn test_up_opens_one_session_and_records_the_base() {
     );
     assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
     let record = f.state();
-    assert_eq!(at(&record, &["schema_version"]), &Value::int(14));
+    assert_eq!(at(&record, &["schema_version"]), &Value::int(15));
     assert_eq!(s(&record, &["base"]), s(&ran.out, &["base"]));
     assert_eq!(s(&record, &["base"]), head(&f.repo));
 }
@@ -454,25 +454,26 @@ fn test_every_agent_starts_allow_all_and_safe_states_its_ask_first_flags() {
         Mode {
             agent: "codex",
             allow: &["--dangerously-bypass-approvals-and-sandbox"],
-            safe_mode: None,
-            refusal: Some(
-                "codex cannot take --safe: codex --help lists --ask-for-approval and --sandbox workspace-write, but a live check has not shown they beat a bypass config (skills/rex-teamlead/references/safe-spawn.md). Spawn codex without --safe, or use claude",
-            ),
+            safe_mode: Some(&[
+                "--ask-for-approval",
+                "on-request",
+                "--sandbox",
+                "workspace-write",
+            ]),
+            refusal: None,
         },
         Mode {
             agent: "grok",
             allow: &["--always-approve"],
-            safe_mode: None,
-            refusal: Some(
-                "grok cannot take --safe: grok --help lists --permission-mode default, but a live check has not shown it beats a bypass config (skills/rex-teamlead/references/safe-spawn.md). Spawn grok without --safe, or use claude",
-            ),
+            safe_mode: Some(&["--permission-mode", "default"]),
+            refusal: None,
         },
         Mode {
             agent: "copilot",
             allow: &["--allow-all-tools", "--allow-all-paths", "--no-ask-user"],
             safe_mode: None,
             refusal: Some(
-                "copilot cannot take --safe: copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts. Spawn copilot without --safe, or use claude",
+                "copilot cannot take --safe: copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts. Spawn copilot without --safe, or use claude, grok or codex",
             ),
         },
         Mode {
@@ -480,7 +481,7 @@ fn test_every_agent_starts_allow_all_and_safe_states_its_ask_first_flags() {
             allow: &["--dangerously-skip-permissions"],
             safe_mode: None,
             refusal: Some(
-                "agy cannot take --safe: agy --help lists --dangerously-skip-permissions and --mode accept-edits, auto, plan, and no ask-first mode. Spawn agy without --safe, or use claude",
+                "agy cannot take --safe: agy --help lists --dangerously-skip-permissions and --mode accept-edits, auto, plan, and no ask-first mode. Spawn agy without --safe, or use claude, grok or codex",
             ),
         },
     ];
@@ -544,48 +545,178 @@ fn test_every_agent_starts_allow_all_and_safe_states_its_ask_first_flags() {
     }
 }
 
+/// The ask-first flags each `--safe` kind launches with, in argv order.
+const GROK_ASK_FIRST: [&str; 2] = ["--permission-mode", "default"];
+const CODEX_ASK_FIRST: [&str; 4] = [
+    "--ask-for-approval",
+    "on-request",
+    "--sandbox",
+    "workspace-write",
+];
+
 #[test]
-fn test_grok_and_codex_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
-    let cases = [
+fn test_grok_and_codex_safe_record_ask_first_and_reconnect_reports_the_flags() {
+    for (agent, flags, allow) in [
         (
             "grok",
-            "grok cannot take --safe: grok --help lists --permission-mode default, but a live check has not shown it beats a bypass config (skills/rex-teamlead/references/safe-spawn.md). Spawn grok without --safe, or use claude",
+            &GROK_ASK_FIRST[..],
             &["grok", "--always-approve"][..],
         ),
         (
             "codex",
-            "codex cannot take --safe: codex --help lists --ask-for-approval and --sandbox workspace-write, but a live check has not shown they beat a bypass config (skills/rex-teamlead/references/safe-spawn.md). Spawn codex without --safe, or use claude",
+            &CODEX_ASK_FIRST[..],
             &["codex", "--dangerously-bypass-approvals-and-sandbox"][..],
         ),
-    ];
-    for (agent, message, allow) in cases {
-        let f = Fixture::new("sp-safe-refused");
+    ] {
+        let f = Fixture::new("sp-safe-grok-codex");
         let fake = FakeRex::new();
         assert_eq!(up(&f, &fake).code, 0, "{agent}");
         let ran = spawn(&f, &fake, "w", agent, &["--safe"]);
-        assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{agent}");
-        assert_eq!(ran.message(), message, "{agent}");
-        assert!(fake.launched().is_empty(), "{agent}");
-        assert!(
-            !keys(at(&f.state(), &["workers"])).contains(&"w".to_string()),
-            "{agent}"
-        );
-        let seated = spawn(&f, &fake, "w", agent, &[]);
-        assert_eq!(seated.code, 0, "{agent}: {:?}", seated.err);
-        assert_eq!(strs(seated.out(&["launch"])), allow, "{agent}");
-        let again = spawn(&f, &fake, "w", agent, &["--safe"]);
-        assert_eq!((again.code, again.code()), (2, "usage_error"), "{agent}");
-        assert_eq!(again.message(), message, "{agent}");
-        assert_eq!(
-            at(&f.state(), &["workers", "w", "allow_all"]),
-            &Value::from(true),
-            "{agent}"
-        );
+        assert_eq!(ran.code, 0, "{agent}: {:?}", ran.err);
+        let mut launch = vec![agent.to_string()];
+        launch.extend(flags.iter().map(|f| (*f).to_string()));
+        assert_eq!(strs(ran.out(&["launch"])), launch, "{agent}");
+        assert_eq!(agent_part(&fake.launched()[0].argv), launch, "{agent}");
         assert_eq!(
             s(&f.state(), &["workers", "w", "launch_mode"]),
+            "ask-first",
+            "{agent}"
+        );
+        assert_eq!(
+            at(&f.state(), &["workers", "w", "allow_all"]),
+            &Value::from(false),
+            "{agent}"
+        );
+        let again = spawn(&f, &fake, "w", agent, &["--safe"]);
+        assert_eq!(
+            (again.code, again.out(&["reused"])),
+            (0, &Value::from(true)),
+            "{agent}"
+        );
+        assert_eq!(strs(again.out(&["launch"])), launch, "{agent}");
+        // A held allow-all worker of the same kind is not turned ask-first by a repeated `--safe`.
+        let seated = spawn(&f, &fake, "v", agent, &[]);
+        assert_eq!(seated.code, 0, "{agent}: {:?}", seated.err);
+        assert_eq!(strs(seated.out(&["launch"])), allow, "{agent}");
+        let refused = spawn(&f, &fake, "v", agent, &["--safe"]);
+        assert_eq!(
+            (refused.code, refused.code()),
+            (1, "tier_mismatch"),
+            "{agent}"
+        );
+        assert_eq!(
+            s(&f.state(), &["workers", "v", "launch_mode"]),
             "allow-all",
             "{agent}"
         );
+    }
+}
+
+/// codex and grok take their global flags before any subcommand; the interactive launch has none,
+/// so the ask-first flags follow the model and effort flags.
+#[test]
+fn test_safe_flags_follow_the_model_and_effort_flags() {
+    let cases: [(&str, &[&str]); 2] = [
+        (
+            "codex",
+            &[
+                "codex",
+                "-m",
+                "gpt-5.5",
+                "-c",
+                "model_reasoning_effort=high",
+                "--ask-for-approval",
+                "on-request",
+                "--sandbox",
+                "workspace-write",
+            ],
+        ),
+        (
+            "grok",
+            &[
+                "grok",
+                "--model",
+                "grok-5",
+                "--reasoning-effort",
+                "high",
+                "--permission-mode",
+                "default",
+            ],
+        ),
+    ];
+    for (agent, want) in cases {
+        let f = Fixture::new("sp-safe-order");
+        let fake = FakeRex::new();
+        assert_eq!(up(&f, &fake).code, 0, "{agent}");
+        let model = if agent == "codex" {
+            "gpt-5.5"
+        } else {
+            "grok-5"
+        };
+        let ran = spawn(
+            &f,
+            &fake,
+            "w",
+            agent,
+            &["--model", model, "--effort", "high", "--safe"],
+        );
+        assert_eq!(ran.code, 0, "{agent}: {:?}", ran.err);
+        assert_eq!(strs(ran.out(&["launch"])), want, "{agent}");
+        assert_eq!(agent_part(&fake.launched()[0].argv), want, "{agent}");
+    }
+}
+
+/// Every allow-all flag and variable any kind uses; none may reach an ask-first launch.
+const BYPASS_TOKENS: [&str; 10] = [
+    "bypassPermissions",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--always-approve",
+    "--dangerously-skip-permissions",
+    "--allow-all-tools",
+    "--allow-all-paths",
+    "--no-ask-user",
+    "--approve",
+    "COPILOT_ALLOW_ALL=true",
+    "danger-full-access",
+];
+
+#[test]
+fn test_no_ask_first_launch_carries_a_bypass_flag_and_the_other_kinds_refuse_safe() {
+    for agent in ["claude", "codex", "grok", "agy", "copilot", "pi"] {
+        let f = Fixture::new("sp-safe-nobypass");
+        let fake = FakeRex::new();
+        assert_eq!(up(&f, &fake).code, 0, "{agent}");
+        let extra: &[&str] = if agent == "pi" {
+            &["--model", "ollama/qwen3", "--safe"]
+        } else {
+            &["--safe"]
+        };
+        let ran = spawn(&f, &fake, "w", agent, extra);
+        if ["agy", "copilot", "pi"].contains(&agent) {
+            assert_eq!((ran.code, ran.code()), (2, "usage_error"), "{agent}");
+            assert!(
+                ran.message()
+                    .starts_with(&format!("{agent} cannot take --safe")),
+                "{agent}: {}",
+                ran.message()
+            );
+            assert!(fake.launched().is_empty(), "{agent}");
+            continue;
+        }
+        assert_eq!(ran.code, 0, "{agent}: {:?}", ran.err);
+        let argv = &fake.launched()[0].argv;
+        for token in BYPASS_TOKENS {
+            assert!(
+                !argv.iter().any(|arg| arg.contains(token)),
+                "{agent} ask-first launch carries {token}: {argv:?}"
+            );
+            assert!(
+                !strs(ran.out(&["launch"]))
+                    .iter()
+                    .any(|arg| arg.contains(token)),
+                "{agent} reported launch carries {token}"
+            );
+        }
     }
 }
 
@@ -636,7 +767,7 @@ fn test_a_version_12_prompted_worker_reconnects_with_no_permission_flags() {
     let ran = spawn(&f, &fake, "w", "claude", &[]);
     assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
     assert_eq!(strs(ran.out(&["launch"])), ["claude"]);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(15));
     assert_eq!(s(&f.state(), &["workers", "w", "launch_mode"]), "legacy");
     assert_eq!(
         at(&f.state(), &["workers", "w", "allow_all"]),
@@ -656,6 +787,34 @@ fn test_safe_cannot_reconnect_to_a_legacy_worker() {
         "{}",
         ran.message()
     );
+}
+
+#[test]
+fn test_safe_cannot_reconnect_to_a_legacy_grok_or_codex_worker() {
+    for agent in ["grok", "codex"] {
+        let f = Fixture::new("sp-legacy-safe-kind");
+        let fake = FakeRex::new();
+        up(&f, &fake);
+        assert_eq!(spawn(&f, &fake, "w", agent, &[]).code, 0, "{agent}");
+        f.edit_state(|r| {
+            set(r, &["schema_version"], Value::int(12));
+            set(r, &["workers", "w", "allow_all"], Value::from(false));
+            support::del(r, &["workers", "w", "launch_mode"]);
+            support::del(r, &["title"]);
+        });
+        let ran = spawn(&f, &fake, "w", agent, &["--safe"]);
+        assert_eq!((ran.code, ran.code()), (1, "tier_mismatch"), "{agent}");
+        assert!(
+            ran.message().contains("earlier plugin version"),
+            "{agent}: {}",
+            ran.message()
+        );
+        assert_eq!(
+            s(&f.state(), &["workers", "w", "launch_mode"]),
+            "legacy",
+            "{agent}"
+        );
+    }
 }
 
 #[test]
@@ -885,7 +1044,7 @@ fn test_a_version_8_record_migrates_its_workers_to_prompted() {
         support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(14));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(15));
     assert_eq!(
         at(&f.state(), &["workers", "dev", "allow_all"]),
         &Value::from(false)
@@ -1019,7 +1178,7 @@ fn test_launch_mode_pairs_with_allow_all_at_schema_13() {
         for (mode, allow_all) in pairs {
             let ok = match (mode, allow_all) {
                 ("allow-all", true) | ("legacy", false) => true,
-                ("ask-first", false) => agent == "claude",
+                ("ask-first", false) => ["claude", "grok", "codex"].contains(&agent),
                 _ => false,
             };
             let f = Fixture::new("sp-mode-pair");
@@ -1128,7 +1287,7 @@ fn test_pi_launches_with_its_model_thinking_level_and_trust_flag() {
 
 #[test]
 fn test_pi_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
-    let message = "pi cannot take --safe: pi --help lists --approve and --no-approve for project-local files and no ask-first mode. Spawn pi without --safe, or use claude";
+    let message = "pi cannot take --safe: pi --help lists --approve and --no-approve for project-local files and no ask-first mode. Spawn pi without --safe, or use claude, grok or codex";
     let f = Fixture::new("sp-pi-safe");
     let fake = FakeRex::new();
     footer(&fake, "Flint (rec) │ t1-dev");
@@ -1154,7 +1313,7 @@ fn test_pi_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
 
 #[test]
 fn test_copilot_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
-    let message = "copilot cannot take --safe: copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts. Spawn copilot without --safe, or use claude";
+    let message = "copilot cannot take --safe: copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts. Spawn copilot without --safe, or use claude, grok or codex";
     let f = Fixture::new("sp-copilot-safe");
     let fake = FakeRex::new();
     assert_eq!(up(&f, &fake).code, 0);
