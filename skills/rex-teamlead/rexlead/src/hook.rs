@@ -230,7 +230,9 @@ fn record_reason(path: &Path, lead: &str, stderr: &mut String) -> Result<Option<
     let Ok(text) = String::from_utf8(bytes) else {
         return unreadable();
     };
-    let record = match json::loads(&pytext::universal_newlines(&text), json::Options::default()) {
+    // Strict: a repeated key would let its last value decide, so the record reads as unreadable.
+    let strict = json::Options { strict: true };
+    let record = match json::loads(&pytext::universal_newlines(&text), strict) {
         Ok(record) => record,
         Err(err) if err.is_value_error() => return unreadable(),
         Err(err) => return Err(Fault::Other(err.class())),

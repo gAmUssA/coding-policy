@@ -177,6 +177,28 @@ fn records_it_cannot_trust_or_rex_cannot_confirm_keep_the_marker_and_say_why() {
 }
 
 #[test]
+fn an_other_record_with_a_duplicate_key_keeps_the_marker_and_without_it_releases() {
+    let scratch = Scratch::new("duplicate");
+    let ctx = lead_ctx(&scratch, LEAD);
+    rexlead::markers::mark_lead(&ctx);
+    other_round(&scratch, 14);
+    let text = fs::read_to_string(scratch.record_path("t2")).expect("read");
+    scratch.put_text("t2", &text.replacen('{', r#"{"lead_session": null, "#, 1));
+    rexlead::markers::release_lead(&ctx, "t1", &mut live(&[])).expect("release");
+    assert!(marker(&scratch, LEAD).exists());
+    assert!(
+        ctx.warnings()
+            .last()
+            .is_some_and(|w| w.contains("t2.json cannot be read")),
+        "{:?}",
+        ctx.warnings()
+    );
+    scratch.put_text("t2", &text);
+    rexlead::markers::release_lead(&ctx, "t1", &mut live(&[])).expect("release");
+    assert!(!marker(&scratch, LEAD).exists());
+}
+
+#[test]
 fn the_release_never_removes_another_terminals_marker() {
     let scratch = Scratch::new("others");
     let mine = lead_ctx(&scratch, LEAD);

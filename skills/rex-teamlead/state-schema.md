@@ -197,6 +197,7 @@ agent and its latest outcome.
 - Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and this Contract lists it. The probe procedure is `skills/rex-teamlead/references/safe-spawn.md`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
+- A record whose text repeats a key, or holds `NaN` or `Infinity`, is refused with `state_corrupt` naming the key or number; the reader writes nothing. The Stop gate and the lead-marker release read such a record as one that cannot be read.
 - A missing record reads as "no task", answered with `no_task` and the `team up` command to run.
 - The record is a last-seen snapshot. `up` re-checks the session is live in Rex, and `assign` re-reads the worker's live status before any input.
 - `status` reports each worker's recorded `block` as it stands, never a live check that the block exists.

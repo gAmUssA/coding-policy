@@ -160,15 +160,24 @@ impl Store {
             Err(err) => return Err(err.into()),
         };
         let text = String::from_utf8(bytes).map_err(|_| Failure::internal("UnicodeDecodeError"))?;
-        let record = match json::loads(&pytext::universal_newlines(&text), json::Options::default())
-        {
+        // Strict: a repeated key would let its last value decide the read silently.
+        let strict = json::Options { strict: true };
+        let record = match json::loads(&pytext::universal_newlines(&text), strict) {
             Ok(record) => record,
-            Err(err @ json::ParseError::Decode { .. }) => {
-                let _ = err;
+            Err(json::ParseError::Decode { .. }) => {
                 return Err(Failure::team(
                     "state_corrupt",
                     format!(
                         "{shown} is not JSON — restore it or remove it and run `team up` again"
+                    ),
+                ));
+            }
+            Err(err @ (json::ParseError::Duplicate(_) | json::ParseError::Constant(_))) => {
+                return Err(Failure::team(
+                    "state_corrupt",
+                    format!(
+                        "{shown} is malformed: {} — restore it, or remove it and run `team up` again",
+                        err.message()
                     ),
                 ));
             }
