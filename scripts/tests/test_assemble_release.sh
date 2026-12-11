@@ -192,6 +192,22 @@ main() {
   if [[ $RC -eq 1 && -z "$OUT" && "$before" == "$after" ]] && grep -q "changelog.d/ is missing" <<<"$ERR"; then pass
   else fail "missing changelog.d: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
+  # 11e. ACR manifest present: its version line follows the release, other lines stay
+  tree "$TMP/11e"; printf '# ACR manifest\nschemaVersion: 2\nname: gamussa/coding-policy\nversion: 0.8.5\nsource:\n  repository: https://github.com/gamussa/coding-policy\n' > "$TMP/11e/agent-plugin.yaml"
+  frag "$TMP/11e" a.md patch $'### Fixed\n\n- a\n'
+  run "$TMP/11e" 0.8.5
+  if [[ $RC -eq 0 && "$(cat "$TMP/11e/agent-plugin.yaml")" == $'# ACR manifest\nschemaVersion: 2\nname: gamussa/coding-policy\nversion: 0.8.6\nsource:\n  repository: https://github.com/gamussa/coding-policy' && "$(versions "$TMP/11e")" == "0.8.6 0.8.6" ]]; then pass
+  else fail "acr version follows: RC=$RC ERR=$ERR YAML=$(cat "$TMP/11e/agent-plugin.yaml")"; fi
+
+  # 11f. ACR manifest with no, or two, top-level version lines -> exit 2 before any write
+  for bad in 'name: x' $'version: 0.8.5\nversion: 0.8.5' 'version: v1'; do
+    tree "$TMP/11f"; printf '%s\n' "$bad" > "$TMP/11f/agent-plugin.yaml"; frag "$TMP/11f" a.md patch $'### Fixed\n\n- a\n'
+    before=$(snapshot "$TMP/11f"); run "$TMP/11f" 0.8.5; after=$(snapshot "$TMP/11f")
+    if [[ $RC -eq 2 && -z "$OUT" && "$before" == "$after" ]] && grep -q "agent-plugin.yaml must carry exactly one" <<<"$ERR"; then pass
+    else fail "acr bad version line [$bad]: RC=$RC OUT=$OUT ERR=$ERR"; fi
+    rm -rf "$TMP/11f"
+  done
+
   # 12. CHANGELOG with no `## ` heading -> appended after the preamble
   tree "$TMP/12"; printf '# Changelog\n\nPreamble line.\n' > "$TMP/12/CHANGELOG.md"; frag "$TMP/12" a.md patch $'### Fixed\n\n- a\n'
   run "$TMP/12" null

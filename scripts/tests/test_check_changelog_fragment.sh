@@ -69,6 +69,14 @@ repo() {
   fi
 }
 
+# acr_manifest <dir> <yaml text>: commit the manifest on main, then return to pr; any failure is fatal.
+acr_manifest() {
+  printf '%s' "$2" > "$1/agent-plugin.yaml" || { echo "fatal: cannot write the manifest in $1 — check the temp directory" >&2; exit 2; }
+  if ! { git -C "$1" checkout -q main && git -C "$1" add -A && git -C "$1" commit -qm acr-base && git -C "$1" checkout -q pr && git -C "$1" merge -q --ff-only main; }; then
+    echo "fatal: cannot commit the manifest on main in $1 — check git is usable" >&2; exit 2
+  fi
+}
+
 commit() {
   if ! { git -C "$1" add -A && git -C "$1" commit -qm change; }; then
     echo "fatal: commit in $1" >&2; exit 2
@@ -129,6 +137,48 @@ main() {
   run "$TMP/7"
   if [[ $RC -eq 1 ]] && grep -q '.codex-plugin/plugin.json: version changed' <<<"$ERR"; then pass
   else fail "codex version edit: RC=$RC ERR=$ERR"; fi
+
+  # 7a. ACR manifest: a version edit fails; a content change needs a fragment
+  repo "$TMP/7a"; acr_manifest "$TMP/7a" $'# manifest\nschemaVersion: 2\nversion: 0.8.5\n'
+  printf '%s' "$VALID_FRAGMENT" > "$TMP/7a/changelog.d/x.md"
+  printf '# manifest\nschemaVersion: 2\nversion: 0.8.6\n' > "$TMP/7a/agent-plugin.yaml"; commit "$TMP/7a"
+  run "$TMP/7a"
+  if [[ $RC -eq 1 ]] && grep -q 'agent-plugin.yaml: version changed 0.8.5 -> 0.8.6 — restore it' <<<"$ERR"; then pass
+  else fail "acr version edit: RC=$RC ERR=$ERR"; fi
+  repo "$TMP/7c"; acr_manifest "$TMP/7c" $'schemaVersion: 2\nversion: 0.8.5\n'
+  printf 'schemaVersion: 2\nversion: 0.8.5\nos: [darwin]\n' > "$TMP/7c/agent-plugin.yaml"; commit "$TMP/7c"
+  run "$TMP/7c"
+  if [[ $RC -eq 1 ]] && jq -e '.shipped_files == ["agent-plugin.yaml"]' <<<"$OUT" >/dev/null 2>&1 && grep -q 'no valid changelog fragment' <<<"$ERR"; then pass
+  else fail "acr content change without fragment: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  printf '%s' "$VALID_FRAGMENT" > "$TMP/7c/changelog.d/y.md"; commit "$TMP/7c"
+  run "$TMP/7c"
+  if [[ $RC -eq 0 ]] && jq -e '.ok and .shipped_changed' <<<"$OUT" >/dev/null 2>&1; then pass
+  else fail "acr content change with fragment: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  # 7d. ACR manifest whose version line the assembler would reject -> fail, whether new or edited
+  local i=0 bad
+  for bad in $'schemaVersion: 2\nname: x\n' $'version: 0.8.5\nversion: 0.8.5\n' $'version:  0.8.5\n' $'version: 0.8.5 \n' $'version: v1\n'; do
+    i=$((i+1)); repo "$TMP/7d$i"; printf '%s' "$VALID_FRAGMENT" > "$TMP/7d$i/changelog.d/x.md"
+    printf '%s' "$bad" > "$TMP/7d$i/agent-plugin.yaml"; commit "$TMP/7d$i"
+    run "$TMP/7d$i"
+    if [[ $RC -eq 1 ]] && grep -q "agent-plugin.yaml: it must carry exactly one top-level 'version: MAJOR.MINOR.PATCH' line" <<<"$ERR"; then pass
+    else fail "acr bad version line [$bad]: RC=$RC ERR=$ERR"; fi
+  done
+  # 7f. deleting the optional ACR manifest: no version-edit error, but it is shipped content
+  repo "$TMP/7f"; acr_manifest "$TMP/7f" $'schemaVersion: 2\nversion: 0.8.5\n'
+  git -C "$TMP/7f" rm -q agent-plugin.yaml || { echo "fatal: cannot remove the manifest in $TMP/7f" >&2; exit 2; }
+  commit "$TMP/7f"; run "$TMP/7f"
+  if [[ $RC -eq 1 ]] && ! grep -q 'version changed' <<<"$ERR" && grep -q 'no valid changelog fragment' <<<"$ERR"; then pass
+  else fail "acr manifest deleted without fragment: RC=$RC ERR=$ERR"; fi
+  printf '%s' "$VALID_FRAGMENT" > "$TMP/7f/changelog.d/z.md"; commit "$TMP/7f"; run "$TMP/7f"
+  if [[ $RC -eq 0 ]] && jq -e '.ok' <<<"$OUT" >/dev/null 2>&1; then pass
+  else fail "acr manifest deleted with fragment: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  repo "$TMP/7e"; printf '%s' "$VALID_FRAGMENT" > "$TMP/7e/changelog.d/x.md"
+  printf 'schemaVersion: 2\nversion: 0.8.5\n' > "$TMP/7e/agent-plugin.yaml"; commit "$TMP/7e"
+  run "$TMP/7e"
+  if [[ $RC -eq 0 ]] && jq -e '.ok' <<<"$OUT" >/dev/null 2>&1; then pass
+  else fail "acr new valid manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   # 7b. manifest version removed or nulled -> fail, not deferred to the assembler
   repo "$TMP/7b"; printf '%s' "$VALID_FRAGMENT" > "$TMP/7b/changelog.d/x.md"

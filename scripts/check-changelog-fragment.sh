@@ -46,10 +46,10 @@ set -euo pipefail
 # Paths whose change alters the published plugin (rules/context-artifacts.md
 # Versioning and CHANGELOG). Prefix match. .tesslignore decides what the
 # published artifact holds, so a change to it ships too.
-SHIPPED_PREFIXES=(rules/ skills/ hooks/ .tessl-plugin/ .codex-plugin/ .tesslignore)
+SHIPPED_PREFIXES=(rules/ skills/ hooks/ .tessl-plugin/ .codex-plugin/ .tesslignore agent-plugin.yaml)
 # .tesslignore patterns inside shipped trees that are still not published.
 UNSHIPPED_SUFFIXES=(.bak .tmp)
-MANIFESTS=(.tessl-plugin/plugin.json .codex-plugin/plugin.json)
+MANIFESTS=(.tessl-plugin/plugin.json .codex-plugin/plugin.json agent-plugin.yaml)
 FRAGMENT_DIR="changelog.d"
 FRAGMENT_README="changelog.d/README.md"
 FRAGMENT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*\.md$'
@@ -193,8 +193,17 @@ entry_mode() {
   printf '%s' "$mode"
 }
 
+# acr_manifest_text_ok: 0 iff stdin holds exactly one top-level `version:` line
+# and it reads `version: MAJOR.MINOR.PATCH`. The assembler sources this too.
+acr_manifest_text_ok() {
+  local text
+  text=$(cat) || return 1
+  [[ "$(printf '%s\n' "$text" | grep -c '^version:')" == 1 ]] \
+    && printf '%s\n' "$text" | grep -q '^version: [0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$'
+}
+
 # manifest_version <ref> <path>: print the manifest's version at ref; empty
-# when the file is absent there. Returns 2 when the file is present but not JSON.
+# when the file is absent there. A .yaml manifest reads its top-level `version:` line. Returns 2 when a JSON manifest is present but not JSON.
 manifest_version() {
   local ref="$1" path="$2" body
   if ! git cat-file -e "${ref}:${path}" 2>/dev/null; then
@@ -202,6 +211,12 @@ manifest_version() {
   fi
   body=$(git show "${ref}:${path}") \
     || { echo "error: cannot read ${path} at ${ref}" >&2; return 2; }
+  case "$path" in
+    *.yaml)
+      printf '%s\n' "$body" | awk '/^version: / { print $2; exit }'
+      return 0
+      ;;
+  esac
   printf '%s' "$body" | jq -r '.version // empty' 2>/dev/null \
     || { echo "error: ${path} at ${ref} is not valid JSON — fix the manifest" >&2; return 2; }
 }
@@ -266,16 +281,30 @@ main() {
     errors+=("shipped content changed (${shipped[*]}) but the PR adds no valid changelog fragment — add ${FRAGMENT_DIR}/<name>.md with 'bump: patch|minor|major' front matter and a '### <Section>' body (format: ${FRAGMENT_README})")
   fi
 
-  local m old new
+  local m old new gone
   for m in "${MANIFESTS[@]}"; do
     old=$(manifest_version "$mb" "$m") || return 2
     new=$(manifest_version "$head" "$m") || return 2
+    # The ACR manifest is optional: deleting the whole file is a shipped change
+    # (it needs a fragment), not a version edit.
+    if [[ "$m" == "agent-plugin.yaml" ]]; then
+      gone=$(entry_mode "$head" "$m") || return 2
+      if [[ -z "$gone" ]]; then continue; fi
+    fi
     # A removed or nulled version reads as empty; it is a change like any
     # other, and the post-merge assembler would fail on it.
     if [[ -n "$old" && "$old" != "$new" ]]; then
       errors+=("${m}: version changed ${old} -> ${new:-<removed>} — restore it to ${old}; the publish workflow assigns the version on merge from the ${FRAGMENT_DIR}/ fragments")
     fi
   done
+
+  local am="agent-plugin.yaml" am_mode
+  am_mode=$(entry_mode "$head" "$am") || return 2
+  if [[ -n "$am_mode" ]]; then
+    if ! git show "${head}:${am}" | acr_manifest_text_ok; then
+      errors+=("${am}: it must carry exactly one top-level 'version: MAJOR.MINOR.PATCH' line — fix it; the publish workflow rejects anything else after merge")
+    fi
+  fi
 
   # `git cat-file -e` is true for a tree too. Only a regular file counts:
   # the publish workflow reads these paths as files.
