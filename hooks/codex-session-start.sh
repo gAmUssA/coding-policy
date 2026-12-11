@@ -18,7 +18,6 @@
 #   needs : bash, jq. Errors go to stderr.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 #: Seconds a child hook may run before bounded-run.sh stops its process group.
 HOOK_TIMEOUT_SEC="${CODEX_SESSION_START_TIMEOUT_SEC:-45}"
 
@@ -26,6 +25,8 @@ die() { # <message>
   echo "codex-compat: cannot load policy context: $1; inspect the plugin installation" >&2
   exit 1
 }
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)" || die "cannot resolve the plugin root"
 
 # Set BUNDLED to the physical path of a plugin-relative file, refusing one outside ROOT.
 # Results travel in globals: errexit is off inside a command substitution on bash 3.2.
@@ -41,13 +42,13 @@ bundled_path() { # <name>
     "$ROOT"/*) ;;
     *) die "manifest path escapes the plugin root: $name" ;;
   esac
-  BUNDLED="$dir/$(basename "$path")"
+  BUNDLED="$dir/${path##*/}"
 }
 
 # Set SCOPE from a rule's frontmatter.
 rule_scope() { # <path>
   local path="$1" base line first=1 closed=0 always_true=0 always_false=0 apply=0
-  base="$(basename "$path")"
+  base="${path##*/}"
   [[ -r "$path" ]] || die "$base: cannot read the rule"
   while IFS= read -r line || [[ -n "$line" ]]; do
     if (( first )); then
