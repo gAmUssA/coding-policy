@@ -5,7 +5,7 @@ status: in-progress
 type: epic
 priority: low
 created_at: 2026-12-11T16:59:11Z
-updated_at: 2026-12-11T21:35:02Z
+updated_at: 2026-12-11T23:53:38Z
 ---
 
 Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agentic-context-registry) (pre-alpha, Apache-2.0, `acr` CLI; reads `agent-plugin.yaml` plus a GitHub Release; agents: claude-code, codex, cursor, grok). Read-only research so far; nothing installed, nothing published to or from ACR. Sources: ACR README, `docs/migration-producer.md`, `docs/package-manifest.md`.
@@ -61,5 +61,6 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - A hand-written `agent-plugin.yaml` (30 rules with activation from frontmatter, 3 skills, 5 hooks) passes `acr validate .` (167 files; `hooks/beans-prime.sh` needs mode 0755). Review blocked it as premature; the findings order the work:
 - [x] 1. Version owner first (done: assembler, guard, tests, context-artifacts rule): `scripts/assemble-release.sh` bumps `agent-plugin.yaml` with the other manifests (atomic stage and move), `scripts/check-changelog-fragment.sh` adds it to `MANIFESTS` and `SHIPPED_PREFIXES`, `rules/context-artifacts.md` applyTo names it, tests for each
 - [ ] 2. ADR superseding the Tessl publication contract (ACR GitHub Releases), named in the fragment
-- [ ] 3. Manifest with rules only; add skills and hooks as each stops assuming Tessl (the `onboard-repo` skill runs `tessl install` and `.tessl/plugins` paths; `rex-teamlead` bundle layout under realization)
+- [x] 3a. Rules-only `agent-plugin.yaml` (acr validate green)
+- [ ] 3b. Add skills and hooks as each stops assuming Tessl (the `onboard-repo` skill runs `tessl install` and `.tessl/plugins` paths; `rex-teamlead` bundle layout under realization)
 - [ ] 4. Hooks: ACR registers children directly, bypassing `hooks/session-start.sh`, which set `SESSION_START_MODE=portable` for non-claude agents that `check-git-sync.sh` reads; `stop-handoff-hygiene.sh` was claude-code and codex only and ACR hooks are agent-neutral. Fix both before declaring them
