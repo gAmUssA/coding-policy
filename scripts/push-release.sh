@@ -23,6 +23,8 @@
 set -euo pipefail
 
 RELEASE_PATHS=(.tessl-plugin/plugin.json .codex-plugin/plugin.json CHANGELOG.md changelog.d)
+#: Added to RELEASE_PATHS when present; scripts/assemble-release.sh sets its version.
+ACR_MANIFEST="agent-plugin.yaml"
 BOT_NAME="github-actions[bot]"
 BOT_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -42,7 +44,9 @@ main() {
   # into the release commit. Working-tree edits are kept.
   git reset -q \
     || { echo "error: git reset of the index failed" >&2; return 2; }
-  git add -A -- "${RELEASE_PATHS[@]}" \
+  local -a paths=("${RELEASE_PATHS[@]}")
+  if [[ -f "$ACR_MANIFEST" ]]; then paths+=("$ACR_MANIFEST"); fi
+  git add -A -- "${paths[@]}" \
     || { echo "error: git add of the release files failed" >&2; return 2; }
   if git diff --cached --quiet; then
     echo "error: nothing staged — run scripts/assemble-release.sh first; push-release.sh runs only after an assembly" >&2

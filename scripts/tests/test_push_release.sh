@@ -94,6 +94,18 @@ main() {
     && jq -e --arg c "$main1" '.pushed and .landed_on_new_tip == false and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
   else fail "clean push: RC=$RC OUT=$OUT ERR=$ERR files=$files"; fi
 
+  # 1a. an ACR manifest whose version the assembler moved rides in the release commit
+  setup "$TMP/1a"
+  printf 'schemaVersion: 2\nversion: 0.8.5\n' > "$TMP/1a/seed/agent-plugin.yaml"
+  { git -C "$TMP/1a/seed" add -A && git -C "$TMP/1a/seed" commit -qm acr && git -C "$TMP/1a/seed" push -q "$TMP/1a/origin.git" main && git -C "$TMP/1a/work" pull -q; } \
+    || { echo "fatal: cannot seed the ACR manifest in $TMP/1a — check git is usable" >&2; exit 2; }
+  assemble "$TMP/1a/work"; printf 'schemaVersion: 2\nversion: 0.8.6\n' > "$TMP/1a/work/agent-plugin.yaml"
+  run "$TMP/1a" 0.8.6
+  files="$(g -C "$TMP/1a/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')" || exit 2
+  if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md agent-plugin.yaml changelog.d/a.md " \
+    && "$(g -C "$TMP/1a/origin.git" show main:agent-plugin.yaml)" == $'schemaVersion: 2\nversion: 0.8.6' ]]; then pass
+  else fail "acr manifest in the release commit: RC=$RC ERR=$ERR files=$files"; fi
+
   # 1b. a stray path staged before the run stays out of the release commit
   setup "$TMP/1b"; assemble "$TMP/1b/work"
   printf 'staged stray\n' > "$TMP/1b/work/STRAY.md"; git -C "$TMP/1b/work" add STRAY.md || { echo "fatal: stage stray" >&2; exit 2; }
