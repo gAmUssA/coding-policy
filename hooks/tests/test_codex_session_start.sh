@@ -139,7 +139,32 @@ main() {
   OUT="$(printf '%s' "$EVENT" | CODEX_SESSION_START_TIMEOUT_SEC=1 bash "$plugin/hooks/codex-session-start.sh" check.sh 2>"$TMP/err")"; RC=$?
   ERR="$(cat "$TMP/err")"
   check_eq "13 exit" 1 "$RC"; check_has "13" "$ERR" "timed out"
-  if kill -0 "$(cat "$plugin/pid" 2>/dev/null)" 2>/dev/null; then fail "13: the child's sleep survived the deadline"; else pass; fi
+  pid="$(cat "$plugin/pid" 2>/dev/null)"
+  if [[ ! "$pid" =~ ^[0-9]+$ ]]; then fail "13: the child never recorded its sleep pid"
+  elif kill -0 "$pid" 2>/dev/null; then fail "13: the child's sleep survived the deadline"
+  else pass; fi
+
+  echo "== 13b. stricter inputs: two events, mixed rules, two child objects, a symlinked rule =="
+  mk_plugin "$plugin"
+  run_hook "$plugin" "$EVENT$EVENT"
+  check_eq "13b two events exit" 1 "$RC"; check_has "13b two events" "$ERR" "JSON object"
+  printf '%s\n' '{"version":"1.2.3","rules":["rules/always.md",7]}' > "$plugin/.tessl-plugin/plugin.json" || die "write"
+  run_hook "$plugin" "$EVENT"
+  check_eq "13b mixed rules exit" 1 "$RC"; check_has "13b mixed rules" "$ERR" "non-empty list of strings"
+  mk_plugin "$plugin"
+  printf '%s\n' '{"version":"1.2.3","rules":[]}' > "$plugin/.tessl-plugin/plugin.json" || die "write"
+  run_hook "$plugin" "$EVENT"
+  check_eq "13b empty rules exit" 1 "$RC"
+  mk_plugin "$plugin"
+  # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
+  printf 'echo %s\necho %s\n' "'{\"additionalContext\":\"a\"}'" "'{\"additionalContext\":\"b\"}'" > "$plugin/hooks/check.sh" || die "write"
+  run_hook "$plugin" "$EVENT" check.sh
+  check_eq "13b two child objects exit" 1 "$RC"; check_eq "13b two child objects stdout" "" "$OUT"
+  printf 'outside\n' > "$TMP/outside.md" || die "write"
+  rm "$plugin/rules/scoped.md" || die "rm"
+  ln -s "$TMP/outside.md" "$plugin/rules/scoped.md" || die "symlink"
+  run_hook "$plugin" "$EVENT"
+  check_eq "13b symlinked rule exit" 1 "$RC"; check_has "13b symlinked rule" "$ERR" "escapes the plugin root"
 
   echo "== 14. hooks.json registers the adapter for every source and the original handlers =="
   local registered selected

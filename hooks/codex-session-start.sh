@@ -36,6 +36,7 @@ bundled_path() { # <name>
     /* | .. | ../* | */../* | */..) die "manifest path escapes the plugin root: $name" ;;
   esac
   path="$ROOT/$name"
+  [[ ! -L "$path" ]] || die "manifest path escapes the plugin root: $name is a symlink"
   dir="$(cd "$(dirname "$path")" 2>/dev/null && pwd -P)" || die "$name: cannot read its directory"
   case "$dir/" in
     "$ROOT"/*) ;;
@@ -76,7 +77,9 @@ emit_context() { # <text>
 policy_context() { # <manifest>
   local manifest="$1" version name rules
   version="$(jq -er '.version | strings' "$manifest")" || die "$manifest: no version string"
-  rules="$(jq -er '.rules[] | strings' "$manifest")" || die "$manifest: no rules list"
+  jq -e '(.rules | type == "array") and (.rules | length > 0) and all(.rules[]; type == "string")' "$manifest" >/dev/null 2>&1 \
+    || die "$manifest: rules must be a non-empty list of strings"
+  rules="$(jq -r '.rules[]' "$manifest")" || die "$manifest: no rules list"
   CONTEXT="gamussa/coding-policy $version is installed at $ROOT."
   CONTEXT+=$'\nRead the always-on rules listed below before repository work; apply conditional rules when their frontmatter scope matches the task. Preserve the scope and exceptions written in each rule.'
   CONTEXT+=$'\nRule references such as rules/foo.md resolve against this plugin root. Repository-specific instructions still apply.'
@@ -92,8 +95,8 @@ main() {
   local event_text hook allowed out rc context child
   event_text="$(cat; printf x)"
   event_text="${event_text%x}"
-  jq -e 'type == "object"' <<<"$event_text" >/dev/null 2>&1 || die "hook input must be a JSON object"
-  [[ "$(jq -r '.hook_event_name // empty' <<<"$event_text")" == "SessionStart" ]] || return 0
+  jq -s -e 'length == 1 and (.[0] | type == "object")' <<<"$event_text" >/dev/null 2>&1 || die "hook input must be a JSON object"
+  [[ "$(jq -s -r '.[0].hook_event_name // empty' <<<"$event_text")" == "SessionStart" ]] || return 0
   [[ -r "$ROOT/.tessl-plugin/plugin.json" ]] || die "cannot read .tessl-plugin/plugin.json"
   if (( $# == 0 )); then
     policy_context "$ROOT/.tessl-plugin/plugin.json"
@@ -119,7 +122,7 @@ main() {
     return "$rc"
   fi
   [[ -n "${out//[[:space:]]/}" ]] || return 0
-  context="$(jq -e -j 'select(type == "object" and (.additionalContext | type) == "string") | .additionalContext + "x"' <<<"$out" 2>/dev/null)" \
+  context="$(jq -s -e -j 'select(length == 1 and (.[0] | type == "object") and (.[0].additionalContext | type) == "string") | .[0].additionalContext + "x"' <<<"$out" 2>/dev/null)" \
     || die "SessionStart hook did not return additionalContext text"
   emit_context "${context%x}"
 }
