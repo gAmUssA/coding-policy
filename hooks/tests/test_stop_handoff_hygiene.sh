@@ -227,7 +227,7 @@ live_case() {
   [[ "$record" != ok-unenterable ]] || chmod 755 "$dev" || die "${id} chmod worktree restore failed"
   [[ "$record" != unlistable-dir ]] || chmod 755 "$home" || die "${id} chmod home restore failed"
 }
-no_removal() { ! printf '%s' "$OUT" | grep -q "Orphaned worktrees"; }
+no_removal() { ! grep -q "Orphaned worktrees" <<<"$OUT"; }
 err_has() { grep -q "$1" "$ERRFILE"; }
 LIVE_N=0; LIVE_ID=""
 
@@ -774,6 +774,20 @@ FAKE
   VIRTUAL_ENV="" run_hook "$repo" '{"stop_hook_active":false}' "$engbin"
   if [[ $RC -eq 0 ]] && reason_has 'pyright is not installed'; then
     pass; else fail "missing Pyright must retain install guidance: OUT=$OUT"; fi
+
+  # Shipped wiring: Claude Code runs a native hook's `command` string and
+  # ignores `args`, so `"command": "bash"` plus `args` runs bare bash on the
+  # hook's JSON stdin and exits 127. Every claude-code native hook must be a
+  # single command string; the Stop hooks must name their scripts.
+  local manifest; manifest="$(dirname "$HOOK")/../.tessl-plugin/plugin.json"
+  if jq -e '
+      ([.nativeHooks["claude-code"][][].hooks[] | select(has("args"))] | length == 0)
+      and ([.nativeHooks["claude-code"].Stop[].hooks[].command] == [
+            "bash \"${TESSL_PLUGIN_DIR}/hooks/stop-handoff-hygiene.sh\"",
+            "bash \"${TESSL_PLUGIN_DIR}/hooks/rex-team-stop.sh\""
+          ])
+    ' "$manifest" >/dev/null 2>&1; then
+    pass; else fail "manifest: claude-code native hooks must be single command strings (no args); Stop must run stop-handoff-hygiene.sh then rex-team-stop.sh"; fi
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $FAIL -gt 0 ]]; then echo "FAILED: ${FAIL} failed, ${PASS} passed" >&2; exit 1; fi

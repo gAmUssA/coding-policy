@@ -78,17 +78,11 @@
           "hooks": [
             {
               "type": "command",
-              "command": "bash",
-              "args": [
-                "${TESSL_PLUGIN_DIR}/hooks/stop-handoff-hygiene.sh"
-              ]
+              "command": "bash \"${TESSL_PLUGIN_DIR}/hooks/stop-handoff-hygiene.sh\""
             },
             {
               "type": "command",
-              "command": "bash",
-              "args": [
-                "${TESSL_PLUGIN_DIR}/hooks/rex-team-stop.sh"
-              ]
+              "command": "bash \"${TESSL_PLUGIN_DIR}/hooks/rex-team-stop.sh\""
             }
           ]
         }
