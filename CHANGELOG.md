@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.3.3 — 2026-12-11
+
+### Changed
+
+- **`rex-teamlead` SKILL.md** names Trellis as the reader of the `board` JSON.
+
 ## 3.3.2 — 2026-12-11
 
 ### Changed
