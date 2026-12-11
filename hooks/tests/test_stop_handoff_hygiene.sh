@@ -227,7 +227,7 @@ live_case() {
   [[ "$record" != ok-unenterable ]] || chmod 755 "$dev" || die "${id} chmod worktree restore failed"
   [[ "$record" != unlistable-dir ]] || chmod 755 "$home" || die "${id} chmod home restore failed"
 }
-no_removal() { ! printf '%s' "$OUT" | grep -q "Orphaned worktrees"; }
+no_removal() { ! grep -q "Orphaned worktrees" <<<"$OUT"; }
 err_has() { grep -q "$1" "$ERRFILE"; }
 LIVE_N=0; LIVE_ID=""
 
