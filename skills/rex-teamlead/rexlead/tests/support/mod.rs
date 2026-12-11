@@ -163,11 +163,11 @@ pub fn dev_worker() -> Value {
     )
 }
 
-/// The record `team up --task t1` and one `spawn` write, schema 14.
+/// The record `team up --task t1` and one `spawn` write, schema 15.
 #[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn spawned(task: &str, repo: &Path) -> Value {
     let mut record = j(&format!(
-        r#"{{"schema_version": 14, "task": "{task}", "repo": {}, "base": "b45e", "session": "{SESSION}", "workers": {{}},
+        r#"{{"schema_version": 15, "task": "{task}", "repo": {}, "base": "b45e", "session": "{SESSION}", "workers": {{}},
             "diagnoses": [], "ledger": [], "attention": [], "stows": [], "lead_session": null, "retros": [], "title": null}}"#,
         json::string(&repo.display().to_string())
     ));

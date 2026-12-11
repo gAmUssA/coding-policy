@@ -6,7 +6,7 @@ use crate::isotime::Stamp;
 use crate::json::{Object, Text, Value};
 use crate::pytext;
 
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 15;
 /// Fix rounds after the first developer dispatch before `assign` refuses another.
 pub const FIX_ALLOWANCE: i64 = 5;
 pub const CHECK_VERDICTS: [&str; 3] = ["pass", "fail", "invalid"];
@@ -33,7 +33,7 @@ pub const RETRO_COVERS: [&str; 5] = ["ledger", "diagnoses", "attention", "stows"
 /// The schema_version that first admits an agent kind; the original three are absent.
 pub const AGENT_SINCE: [(&str, i64); 3] = [("pi", 10), ("copilot", 11), ("agy", 12)];
 /// The schema_version that first admits `ask-first` for an agent kind.
-pub const ASK_FIRST_SINCE: [(&str, i64); 1] = [("claude", 13)];
+pub const ASK_FIRST_SINCE: [(&str, i64); 3] = [("claude", 13), ("grok", 15), ("codex", 15)];
 /// Worker `launch_mode` at schema 13. `legacy` is a mode this plugin did not record.
 pub const LAUNCH_ALLOW_ALL: &str = "allow-all";
 pub const LAUNCH_ASK_FIRST: &str = "ask-first";

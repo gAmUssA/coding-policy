@@ -128,7 +128,7 @@ fn put_team(hook: &Hook) {
     hook.put(
         "alpha.json",
         &format!(
-            r#"{{"schema_version":14,"session":"session:a","workers":{{"dev":{},"review":{},"test":{},"gone":{},"self":{}}}}}"#,
+            r#"{{"schema_version":15,"session":"session:a","workers":{{"dev":{},"review":{},"test":{},"gone":{},"self":{}}}}}"#,
             worker("claude", "block:dev"),
             worker("codex", "block:rev"),
             worker("grok", "block:tst"),
@@ -142,10 +142,10 @@ fn put_team(hook: &Hook) {
             worker("claude", "block:dev")
         )
     };
-    hook.put("dead.json", &one("14", "session:dead"));
+    hook.put("dead.json", &one("15", "session:dead"));
     hook.put("newer.json", &one("99", "session:a"));
     hook.put("older.json", &one("11", "session:a"));
-    hook.put("mute.json", &one("14", "session:mute"));
+    hook.put("mute.json", &one("15", "session:mute"));
     hook.put("broken.json", "not json\n");
 }
 
@@ -313,7 +313,7 @@ fn no_record_or_rex_text_beyond_names_and_states_reaches_the_session() {
     hook.put(
         "inject.json",
         &format!(
-            r#"{{"schema_version":14,"session":"session:a","workers":{{"Dev":{},"ok":{},"odd":{},"zz":{}}}}}"#,
+            r#"{{"schema_version":15,"session":"session:a","workers":{{"Dev":{},"ok":{},"odd":{},"zz":{}}}}}"#,
             worker("claude", "block:dev"),
             worker("x'y", "block:dev"),
             worker("codex", "block:x'); os.exit() --"),
@@ -364,7 +364,7 @@ fn every_rex_call_shares_one_budget_and_none_starts_once_it_is_spent() {
     let hook = Hook::new("status-budget");
     let one = |session: &str| {
         format!(
-            r#"{{"schema_version":14,"session":"{session}","workers":{{"dev":{}}}}}"#,
+            r#"{{"schema_version":15,"session":"{session}","workers":{{"dev":{}}}}}"#,
             worker("claude", "block:dev")
         )
     };
@@ -401,10 +401,10 @@ fi
 #[test]
 fn python_reader_quirks_hold() {
     let hook = Hook::new("status-quirks");
-    // A float 14.0 is the current version; a worker read before a failing one stays listed.
+    // A float 15.0 is the current version; a worker read before a failing one stays listed.
     hook.put(
         "quirks.json",
-        r#"{"schema_version":14.0,"session":"session:a","workers":{
+        r#"{"schema_version":15.0,"session":"session:a","workers":{
             "a-ok":{"agent":"claude","block":"block:dev","dispatches":[]},
             "b-bad":{"agent":"codex","block":"block:rev"}}}"#,
     );
@@ -426,7 +426,7 @@ fn a_record_that_repeats_a_key_or_holds_nan_is_not_read_and_its_twin_is() {
     let hook = Hook::new("status-strict");
     let record = |session: &str, extra: &str| {
         format!(
-            r#"{{"schema_version":14,{session}"session":"session:a",{extra}"workers":{{"dev":{}}}}}"#,
+            r#"{{"schema_version":15,{session}"session":"session:a",{extra}"workers":{{"dev":{}}}}}"#,
             worker("claude", "block:dev")
         )
     };
@@ -530,7 +530,7 @@ fn a_record_whose_metadata_is_denied_still_counts_on_the_cold_path() {
     hook.put(
         "alpha.json",
         &format!(
-            r#"{{"schema_version":14,"session":"session:a","workers":{{"dev":{}}}}}"#,
+            r#"{{"schema_version":15,"session":"session:a","workers":{{"dev":{}}}}}"#,
             worker("codex", "block:dev")
         ),
     );

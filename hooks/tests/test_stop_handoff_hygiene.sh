@@ -195,9 +195,9 @@ live_case() {
   wtdev="$dev"; wttest="$test"
   [[ "$record" != ok-via-symlink ]] || { ln -s "$TMP" "$TMP/${id}-link" || die "${id} link failed"; wtdev="$TMP/${id}-link/${id}-wt-dev"; wttest="$TMP/${id}-link/${id}-wt-test"; }
   case "$record" in
-    forgotten) printf '{"schema_version":14,"task":"live","session":"session:s1","workers":{}}\n' > "$home/live.json" || die "${id} record failed" ;;
+    forgotten) printf '{"schema_version":15,"task":"live","session":"session:s1","workers":{}}\n' > "$home/live.json" || die "${id} record failed" ;;
     raw:*) printf '%s\n' "${record#raw:}" > "$home/live.json" || die "${id} raw record failed" ;;
-    symlinked-record|unlistable-dir) printf '{"schema_version":14,"task":"real","session":"session:s1","workers":{}}\n' > "$TMP/${id}-real.json" || die "${id} real record failed"
+    symlinked-record|unlistable-dir) printf '{"schema_version":15,"task":"real","session":"session:s1","workers":{}}\n' > "$TMP/${id}-real.json" || die "${id} real record failed"
       [[ "$record" != symlinked-record ]] || ln -s "$TMP/${id}-real.json" "$home/linked.json" || die "${id} record link failed" ;;
     dup-session|dup-workers|nan|inf|ok-strict)
       local lead="" tail=""
@@ -208,8 +208,8 @@ live_case() {
         inf) lead='"x":[1,-Infinity],' ;;
         ok-strict) lead='"x":1.5,"y":[{"a":1},{"a":2}],"z":{},' ;;
       esac
-      printf '{"schema_version":14,"task":"live",%s"session":"session:s1","workers":{"dev":{"worktree":"%s","block":"block:b1"},"test":{"worktree":"%s","block":"block:b1"}}%s}\n' "$lead" "$wtdev" "$wttest" "$tail" > "$home/live.json" || die "${id} record failed" ;;
-    *) printf '{"schema_version":14,"task":"live","session":"session:s1","workers":{"dev":{"worktree":"%s","block":"block:b1"},"test":{"worktree":"%s","block":"block:b1"}}}\n' "$wtdev" "$wttest" > "$home/live.json" || die "${id} record failed" ;;
+      printf '{"schema_version":15,"task":"live",%s"session":"session:s1","workers":{"dev":{"worktree":"%s","block":"block:b1"},"test":{"worktree":"%s","block":"block:b1"}}%s}\n' "$lead" "$wtdev" "$wttest" "$tail" > "$home/live.json" || die "${id} record failed" ;;
+    *) printf '{"schema_version":15,"task":"live","session":"session:s1","workers":{"dev":{"worktree":"%s","block":"block:b1"},"test":{"worktree":"%s","block":"block:b1"}}}\n' "$wtdev" "$wttest" > "$home/live.json" || die "${id} record failed" ;;
   esac
   [[ "$record" != ok-home-link ]] || { mv "$home" "${home}-real" || die "${id} home move failed"; ln -s "${home}-real" "$home" || die "${id} home link failed"; }
   [[ "$record" != ok-unenterable ]] || chmod 000 "$dev" || die "${id} chmod worktree failed"
@@ -344,15 +344,15 @@ main() {
   if [[ $RC -eq 0 ]] && no_removal && err_has "could not enter the recorded worktree ${TMP}/${LIVE_ID}-wt-dev"; then
     pass; else fail "unsearchable recorded worktree: expected a warning and no removal, got RC=$RC OUT=$OUT"; fi
 
-  for sv in '"schema_version":15,' '"schema_version":12,' '"schema_version":0,' ''; do
+  for sv in '"schema_version":16,' '"schema_version":14,' '"schema_version":12,' '"schema_version":0,' ''; do
     live_case "live-sv" "raw:{${sv}\"task\":\"live\",\"workers\":{}}" rex_live
-    if [[ $RC -eq 0 ]] && no_removal && err_has "not schema_version 14"; then
+    if [[ $RC -eq 0 ]] && no_removal && err_has "not schema_version 15"; then
       pass; else fail "schema '${sv}': expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi
   done
 
-  for body in '"schema_version":1.5,"task":"live","workers":{}' '"schema_version":14,"task":"live"' '"schema_version":14,"task":"live","workers":null' \
-              '"schema_version":14,"task":"live","session":"session:s1","workers":{"dev":{"worktree":"relative/path"}}' \
-              '"schema_version":14,"task":"live","session":"session:s1","workers":{"dev":{"worktree":7}}' '"schema_version":14,"task":"live","session":"session:s1","workers":{"dev":{}}'; do
+  for body in '"schema_version":1.5,"task":"live","workers":{}' '"schema_version":15,"task":"live"' '"schema_version":15,"task":"live","workers":null' \
+              '"schema_version":15,"task":"live","session":"session:s1","workers":{"dev":{"worktree":"relative/path"}}' \
+              '"schema_version":15,"task":"live","session":"session:s1","workers":{"dev":{"worktree":7}}' '"schema_version":15,"task":"live","session":"session:s1","workers":{"dev":{}}'; do
     live_case "live-shape" "raw:{${body}}" rex_live
     if [[ $RC -eq 0 ]] && no_removal && err_has "live worker worktrees are unknown"; then
       pass; else fail "malformed record {${body}}: expected no removal offered and a warning, got RC=$RC OUT=$OUT"; fi

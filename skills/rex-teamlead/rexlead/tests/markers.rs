@@ -128,7 +128,7 @@ fn an_older_other_record_is_migrated_by_the_owner_before_it_decides() {
     rexlead::markers::release_lead(&ctx, "t1", &mut live(&[])).expect("release");
     assert_eq!(
         at(&scratch.state("t2"), &["schema_version"]),
-        &Value::int(14)
+        &Value::int(15)
     );
     assert!(!marker(&scratch, LEAD).exists());
 }
@@ -141,7 +141,7 @@ fn records_it_cannot_trust_or_rex_cannot_confirm_keep_the_marker_and_say_why() {
     let cases: Vec<(String, &str)> = vec![
         ("{".to_string(), "cannot be read"),
         (
-            r#"{"schema_version": 15}"#.to_string(),
+            r#"{"schema_version": 16}"#.to_string(),
             "newer than this plugin reads",
         ),
         (
@@ -181,7 +181,7 @@ fn an_other_record_with_a_duplicate_key_keeps_the_marker_and_without_it_releases
     let scratch = Scratch::new("duplicate");
     let ctx = lead_ctx(&scratch, LEAD);
     rexlead::markers::mark_lead(&ctx);
-    other_round(&scratch, 14);
+    other_round(&scratch, 15);
     let text = fs::read_to_string(scratch.record_path("t2")).expect("read");
     scratch.put_text("t2", &text.replacen('{', r#"{"lead_session": null, "#, 1));
     rexlead::markers::release_lead(&ctx, "t1", &mut live(&[])).expect("release");
