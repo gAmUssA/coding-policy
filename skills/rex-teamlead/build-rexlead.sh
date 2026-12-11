@@ -5,8 +5,20 @@
 # with --locate and hooks/rex-team-status.sh with --locate --path, never
 # building.
 #
+# Source: the crate under rexlead/ beside this script when it is there (a
+# clone, a local-source install), else the bundle rexlead-source.txt beside
+# it (docs/adr/0060-rexlead-source-bundle.md): the Tessl registry serves an
+# installed plugin without .rs, .toml and .lock files, so a registry install
+# carries the crate only as that bundle. scripts/publish-plugin.sh writes it
+# into its staging copy with scripts/bundle-rexlead.sh; it is never committed.
+#
 # Contract:
-#   argv  : none; --locate: answer only binaries already built and
+#   argv  : none; --unpack <dir>: write the crate's build inputs, verified,
+#           into the existing directory <dir> and answer
+#           {"unpacked":"<dir>","files":<n>} without building; <dir> is
+#           empty, or already holds exactly this source (a repeat changes
+#           nothing), and anything else in it is usage_error;
+#           --locate: answer only binaries already built and
 #           private, never running cargo, creating or removing anything,
 #           or taking a lock; none ready answers the code `not_built`;
 #           --locate --path: the same lookup and answer, plus the bare
@@ -14,6 +26,7 @@
 #   stdout: {"binary":"<absolute path>","stop":"<absolute path>","built":<bool>}
 #           on success: `binary` is rexlead, `stop` is rexlead-stop, the
 #           Stop gate; built is false when cached binaries answered.
+#           With --unpack: {"unpacked":"<dir>","files":<n>} instead.
 #   fd 3  : with --locate --path, on success only: the rexlead path and a
 #           newline, unescaped, so a shell caller without a JSON parser
 #           takes it whole from `$(... 3>&1 1>/dev/null)`.
@@ -29,17 +42,21 @@
 #   output: cargo's stdout and stderr go to /dev/null. No file, cache entry
 #           or envelope ever holds them, so a credential cargo prints is
 #           never persisted.
-#   exit  : 0 the binaries are ready; 1 setup_error or not_built;
-#           2 usage_error.
+#   exit  : 0 the binaries are ready, or with --unpack the source is in
+#           <dir>; 1 setup_error or not_built; 2 usage_error. A failed
+#           --unpack leaves <dir> empty, so a rerun starts over.
 #   cache : ~/Library/Caches/coding-policy/rexlead (mode 0700). The
 #           binaries live at <arch>-<key>/rexlead and rexlead-stop, keyed by
-#           the SHA-256 of Cargo.toml, Cargo.lock, src/ and BUILD_RECIPE.
+#           the SHA-256 of Cargo.toml, Cargo.lock, src/ and BUILD_RECIPE, or
+#           of the bundle and BUILD_RECIPE when the bundle is the source.
 #           rexlead-stop is published first and rexlead last, so a present
 #           rexlead is the only ready marker; there is no metadata file.
 #           Every cache directory and the binary must belong to this user,
 #           be no symlink and be writable by nobody else; anything else is
 #           refused, never repaired or used.
-#   writes: only under the cache. The plugin directory may be read-only.
+#   writes: only under the cache, and with --unpack only under <dir> and a
+#           temporary directory removed on exit. The
+#           plugin directory may be read-only.
 #   env   : HOME locates the cache; PATH locates cargo. cargo runs from the
 #           cache with `env -i` and the variables CARGO_PASSTHROUGH names,
 #           so the calling project's .cargo/config.toml and
@@ -60,6 +77,10 @@ readonly BUILD_RECIPE=2
 #: The only platform rexlead builds on (ADR 0047): macOS on Apple Silicon.
 readonly SUPPORTED_ARCH=arm64
 readonly CARGO_TARGET_TRIPLE=aarch64-apple-darwin
+#: First line of a source bundle this script reads (ADR 0060).
+readonly BUNDLE_FORMAT="rexlead-source 1"
+#: One index line: `file <sha256> <bytes> <path>`, the path a build input.
+readonly BUNDLE_INDEX_LINE='^file [0-9a-f]{64} (0|[1-9][0-9]{0,11}) (Cargo\.toml|Cargo\.lock|src/[A-Za-z0-9_./-]+)$'
 #: Environment variables passed to cargo besides HOME, PATH and the cache's own.
 readonly CARGO_PASSTHROUGH="TMPDIR USER LOGNAME LANG RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_NET_OFFLINE http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY SSL_CERT_FILE SSL_CERT_DIR"
 
@@ -125,8 +146,13 @@ unsafe() { # <path>
 # Staging paths this run removes on exit.
 STAGE=""
 STAGED=""
+# An empty --unpack directory being filled: emptied again unless the unpack finished.
+UNPACKING=""
 # Under `set -e` a failing rm here would end the trap with rm's status.
 cleanup() {
+  if [[ -n "$UNPACKING" ]] && ! rm -rf "$UNPACKING/Cargo.toml" "$UNPACKING/Cargo.lock" "$UNPACKING/src" 2>/dev/null; then
+    warn cleanup_failed "build-rexlead: could not empty the half-written ${UNPACKING} — empty it by hand or pass a new directory, then rerun"
+  fi
   if [[ -n "$STAGED" ]] && ! rm -f "$STAGED" 2>/dev/null; then
     warn cleanup_failed "build-rexlead: could not remove the staged binary ${STAGED} — remove it by hand (\`rm -f ${STAGED}\`)"
   fi
@@ -158,6 +184,66 @@ source_key() { # <source> <files>
   printf 'recipe %s\n%s\n' "$BUILD_RECIPE" "$digests" | shasum -a 256 | cut -d' ' -f1
 }
 
+# The index lines of <bundle>, one per line, after checking the format line,
+# every index line and the `data` marker. Fails on anything else.
+bundle_index() { # <bundle>
+  local LC_ALL=C line seen_format=false
+  # The braces carry the redirect: a failed `<` reports from the shell itself.
+  { while IFS= read -r line; do
+    if [[ "$seen_format" == false ]]; then
+      [[ "$line" == "$BUNDLE_FORMAT" ]] || return 1
+      seen_format=true
+      continue
+    fi
+    if [[ "$line" == data ]]; then return 0; fi
+    [[ "$line" =~ $BUNDLE_INDEX_LINE && "$line" != *..* ]] || return 1
+    printf '%s\n' "$line"
+  done < "$1"; } 2>/dev/null
+  return 1
+}
+
+# The cache key of <bundle>: its digest and the recipe.
+bundle_key() { # <bundle>
+  local digest
+  if ! { digest="$(shasum -a 256 < "$1")"; } 2>/dev/null; then
+    return 1
+  fi
+  printf 'recipe %s\nbundle %s\n' "$BUILD_RECIPE" "${digest%% *}" | shasum -a 256 | cut -d' ' -f1
+}
+
+# Writes every file <bundle> holds under <dest>, each checked against the
+# digest its index line names; the bundle must hold both manifests, a source
+# file and not one byte more than the index accounts for.
+unpack_bundle() { # <bundle> <dest>
+  local LC_ALL=C bundle="$1" dest="$2" index line sha bytes path got size
+  local offset has_toml=false has_lock=false has_src=false
+  if ! index="$(bundle_index "$bundle")" || [[ -z "$index" ]]; then
+    return 1
+  fi
+  offset=$(( ${#BUNDLE_FORMAT} + 1 + 5 ))
+  while IFS= read -r line; do offset=$(( offset + ${#line} + 1 )); done <<< "$index"
+  while IFS=' ' read -r _ sha bytes path; do
+    case "$path" in
+      Cargo.toml) has_toml=true ;;
+      Cargo.lock) has_lock=true ;;
+      *) has_src=true ;;
+    esac
+    if ! mkdir -p "$dest/$(dirname "$path")" 2>/dev/null \
+      || ! head -c "$(( offset + bytes ))" "$bundle" 2>/dev/null | tail -c "$bytes" > "$dest/$path" 2>/dev/null; then
+      return 1
+    fi
+    if (( bytes == 0 )) && ! : > "$dest/$path" 2>/dev/null; then return 1; fi
+    if ! { got="$(shasum -a 256 < "$dest/$path")"; } 2>/dev/null || [[ "${got%% *}" != "$sha" ]]; then
+      return 1
+    fi
+    offset=$(( offset + bytes ))
+  done <<< "$index"
+  if ! { size="$(wc -c < "$bundle")"; } 2>/dev/null || (( size != offset )); then
+    return 1
+  fi
+  [[ "$has_toml" == true && "$has_lock" == true && "$has_src" == true ]]
+}
+
 # Runs cargo from <dir> with only the allowed environment, its output discarded.
 run_cargo() { # <cargo> <cache> <dir> <cargo args...>
   local cargo="$1" cache="$2" dir="$3" name
@@ -175,8 +261,10 @@ answer() { # <entry> <built>
 }
 
 main() {
-  local locate=false path_only=false f
-  if (( $# == 1 )) && [[ "$1" == --locate ]]; then
+  local locate=false path_only=false unpack_to="" f
+  if (( $# == 2 )) && [[ "$1" == --unpack && -n "$2" ]]; then
+    unpack_to="$2"
+  elif (( $# == 1 )) && [[ "$1" == --locate ]]; then
     locate=true
   elif (( $# == 2 )) && [[ "$1" == --locate && "$2" == --path ]]; then
     locate=true
@@ -186,7 +274,7 @@ main() {
       return 2
     fi
   elif (( $# > 0 )); then
-    fail usage_error "build-rexlead: takes no argument but --locate or --locate --path — run it as \`bash build-rexlead.sh\`, \`bash build-rexlead.sh --locate\` or \`bash build-rexlead.sh --locate --path\`"
+    fail usage_error "build-rexlead: takes no argument but --locate, --locate --path or --unpack <dir> — run it as \`bash build-rexlead.sh\`, \`bash build-rexlead.sh --locate\`, \`bash build-rexlead.sh --locate --path\` or \`bash build-rexlead.sh --unpack <dir>\`"
     return 2
   fi
   local os arch
@@ -209,15 +297,92 @@ main() {
     return 1
   fi
   src="${skill_dir}/rexlead"
+  local bundle="${skill_dir}/rexlead-source.txt" from_bundle=false
   if [[ ! -f "$src/Cargo.toml" || ! -f "$src/Cargo.lock" || ! -d "$src/src" ]]; then
-    fail setup_error "build-rexlead: the Rust source is missing from ${src} — reinstall the plugin with \`tessl install gamussa/coding-policy\`"
+    if [[ ! -f "$bundle" ]]; then
+      fail setup_error "build-rexlead: the Rust source is missing: neither ${src} nor the bundle ${bundle} is there — reinstall the plugin with \`tessl install gamussa/coding-policy\`"
+      return 1
+    fi
+    from_bundle=true
+  fi
+
+  local files="" key base cache entry dir
+  if [[ "$from_bundle" == true ]]; then
+    if ! key="$(bundle_key "$bundle")" || [[ -z "$key" ]]; then
+      fail setup_error "build-rexlead: cannot read the Rust source bundle ${bundle} — check its permissions or reinstall the plugin with \`tessl install gamussa/coding-policy\`"
+      return 1
+    fi
+  elif ! files="$(source_files "$src")" || ! key="$(source_key "$src" "$files")"; then
+    fail setup_error "build-rexlead: cannot read the Rust source under ${src} — check its permissions or reinstall the plugin"
     return 1
   fi
 
-  local files key base cache entry dir
-  if ! files="$(source_files "$src")" || ! key="$(source_key "$src" "$files")"; then
-    fail setup_error "build-rexlead: cannot read the Rust source under ${src} — check its permissions or reinstall the plugin"
-    return 1
+  if [[ -n "$unpack_to" ]]; then
+    if [[ ! -d "$unpack_to" || -L "$unpack_to" ]]; then
+      fail usage_error "build-rexlead: --unpack needs an existing directory, and ${unpack_to} is not one — create it first (\`mkdir -p ${unpack_to}\`), then rerun"
+      return 2
+    fi
+    # Unpacked into a private directory first: nothing is written through
+    # whatever <dir> already holds.
+    trap cleanup EXIT
+    if ! STAGE="$(mktemp -d 2>/dev/null)" || ! mkdir "$STAGE/source" 2>/dev/null; then
+      fail setup_error "build-rexlead: cannot create a temporary directory — check TMPDIR (${TMPDIR:-/tmp}) and free space, then rerun"
+      return 1
+    fi
+    local tree="$STAGE/source" unpacked entries links count
+    if [[ "$from_bundle" == true ]]; then
+      if ! unpack_bundle "$bundle" "$tree"; then
+        fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged — reinstall the plugin with \`tessl install gamussa/coding-policy\`, then rerun"
+        return 1
+      fi
+    else
+      while IFS= read -r f; do
+        if ! mkdir -p "$tree/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$tree/$f" 2>/dev/null; then
+          fail setup_error "build-rexlead: cannot copy ${src}/${f} into ${tree} — check free space and permissions, then rerun"
+          return 1
+        fi
+      done <<< "$files"
+    fi
+    if ! unpacked="$(cd "$tree" 2>/dev/null && find . -type f 2>/dev/null)" || ! count="$(printf '%s\n' "$unpacked" | wc -l)"; then
+      fail setup_error "build-rexlead: cannot list the unpacked source under ${tree} — check TMPDIR and free space, then rerun"
+      return 1
+    fi
+    if ! entries="$(ls -A "$unpack_to" 2>/dev/null)" || ! links="$(find "$unpack_to" -type l 2>/dev/null)"; then
+      fail usage_error "build-rexlead: cannot list ${unpack_to} — check its permissions or pass a new directory (\`mktemp -d\`), then rerun"
+      return 2
+    fi
+    if [[ -z "$entries" ]]; then
+      UNPACKING="$unpack_to"
+      while IFS= read -r f; do
+        if ! mkdir -p "$unpack_to/$(dirname "$f")" 2>/dev/null || ! cp "$tree/$f" "$unpack_to/$f" 2>/dev/null; then
+          fail setup_error "build-rexlead: cannot write ${f#./} into ${unpack_to} — check free space and permissions, then rerun"
+          return 1
+        fi
+      done <<< "$unpacked"
+    else
+      # Holding exactly this source already is a finished unpack; anything else is refused unread.
+      local same=0
+      if [[ -z "$links" ]]; then
+        diff -r -q "$tree" "$unpack_to" >/dev/null 2>&1 || same=$?
+      fi
+      if (( same > 1 )); then
+        fail setup_error "build-rexlead: cannot compare ${unpack_to} with the source (\`diff\` exited ${same}) — check its permissions or pass a new directory (\`mktemp -d\`), then rerun"
+        return 1
+      fi
+      if [[ -n "$links" ]] || (( same == 1 )); then
+        fail usage_error "build-rexlead: --unpack needs an empty directory or one holding exactly this source, and ${unpack_to} is neither — pass a new one (\`mktemp -d\`), then rerun"
+        return 2
+      fi
+    fi
+    # In a subshell: a printf that fails leaves its text in this shell's buffer, to surface in the error below.
+    local answer_line
+    printf -v answer_line '{"unpacked":"%s","files":%s}' "$(json_escape "$unpack_to")" "$(( count ))"
+    if ! ( printf '%s\n' "$answer_line" ) 2>/dev/null; then
+      fail setup_error "build-rexlead: cannot write the answer to stdout, so the unpack is not confirmed and a directory it filled was emptied again — rerun with stdout open"
+      return 1
+    fi
+    UNPACKING=""
+    return 0
   fi
   base="${HOME}/Library/Caches/coding-policy"
   cache="${base}/rexlead"
@@ -267,15 +432,26 @@ main() {
   fi
 
   local snapshot="$STAGE/source" snapshot_key
-  while IFS= read -r f; do
-    if ! mkdir -p "$snapshot/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$snapshot/$f" 2>/dev/null; then
-      fail setup_error "build-rexlead: cannot copy ${src}/${f} into the cache ${cache} — check free space and permissions, then rerun"
+  if [[ "$from_bundle" == true ]]; then
+    if ! mkdir -p "$snapshot" 2>/dev/null || ! unpack_bundle "$bundle" "$snapshot"; then
+      fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged, or the cache ${cache} is full or not writable — reinstall the plugin with \`tessl install gamussa/coding-policy\`, then rerun"
       return 1
     fi
-  done <<< "$files"
-  if ! snapshot_key="$(source_key "$snapshot" "$files")" || [[ "$snapshot_key" != "$key" ]]; then
-    fail setup_error "build-rexlead: the Rust source under ${src} changed while it was copied — rerun once the plugin update finishes"
-    return 1
+    if ! snapshot_key="$(bundle_key "$bundle")" || [[ "$snapshot_key" != "$key" ]]; then
+      fail setup_error "build-rexlead: the Rust source bundle ${bundle} changed while it was unpacked — rerun once the plugin update finishes"
+      return 1
+    fi
+  else
+    while IFS= read -r f; do
+      if ! mkdir -p "$snapshot/$(dirname "$f")" 2>/dev/null || ! cp "$src/$f" "$snapshot/$f" 2>/dev/null; then
+        fail setup_error "build-rexlead: cannot copy ${src}/${f} into the cache ${cache} — check free space and permissions, then rerun"
+        return 1
+      fi
+    done <<< "$files"
+    if ! snapshot_key="$(source_key "$snapshot" "$files")" || [[ "$snapshot_key" != "$key" ]]; then
+      fail setup_error "build-rexlead: the Rust source under ${src} changed while it was copied — rerun once the plugin update finishes"
+      return 1
+    fi
   fi
 
   # The staging snapshot is gone after exit, so the by-hand command reads
@@ -286,7 +462,16 @@ main() {
   printf -v q_cache '%q' "$cache"
   printf -v q_cargo '%q' "$cargo"
   printf -v q_manifest '%q' "$src/Cargo.toml"
-  by_hand="cd ${q_cache} && env -i HOME=\"\$HOME\" PATH=\"\$PATH\" CARGO_HOME=${q_cache}/cargo-home"
+  by_hand=""
+  if [[ "$from_bundle" == true ]]; then
+    # No manifest exists on disk in bundle mode: the command unpacks one first.
+    local q_script
+    printf -v q_script '%q' "$skill_dir/build-rexlead.sh"
+    # shellcheck disable=SC2016 # printed for the operator's shell to expand, not this one
+    q_manifest='"$src"/Cargo.toml'
+    by_hand="src=\"\$(mktemp -d)\" && bash ${q_script} --unpack \"\$src\" >/dev/null && "
+  fi
+  by_hand+="cd ${q_cache} && env -i HOME=\"\$HOME\" PATH=\"\$PATH\" CARGO_HOME=${q_cache}/cargo-home"
   for name in $CARGO_PASSTHROUGH; do
     if [[ -n "${!name+set}" ]]; then by_hand+=" ${name}=\"\$${name}\""; fi
   done
