@@ -1,6 +1,6 @@
 ---
 alwaysApply: false
-applyTo: ".tessl-plugin/plugin.json, .codex-plugin/plugin.json, rules/**, skills/**, hooks/**, .tesslignore, CHANGELOG.md, changelog.d/**, README.md — when authoring or modifying plugin artifacts"
+applyTo: ".tessl-plugin/plugin.json, .codex-plugin/plugin.json, agent-plugin.yaml, rules/**, skills/**, hooks/**, .tesslignore, CHANGELOG.md, changelog.d/**, README.md — when authoring or modifying plugin artifacts"
 description: Plugin structure, rule format and frontmatter, prose discipline, surface sync, fragment versioning, consistency audits — the authoring contract for this plugin
 ---
 
@@ -61,7 +61,7 @@ When you add, remove, or rename a rule, skill, or hook, update **all** of these:
 - A fragment's body is one or more `### <Section>` headings, each with `- ` bullets; the format is `changelog.d/README.md`
 - A PR never edits a manifest `version` and never adds a `## <version>` heading to `CHANGELOG.md`
 - `scripts/check-changelog-fragment.sh` fails the PR on a missing or malformed fragment, an edited manifest version, or an added version heading
-- `.github/workflows/publish.yml` assigns the version on push to `main`: `scripts/assemble-release.sh` bumps both manifests by the highest pending `bump`, writes the `## <version> — <date>` heading with the merged fragments, and deletes them
+- `.github/workflows/publish.yml` assigns the version on push to `main`: `scripts/assemble-release.sh` bumps both manifests, and `agent-plugin.yaml` when present, by the highest pending `bump`, writes the `## <version> — <date>` heading with the merged fragments, and deletes them
 - The workflow commits that result to `main` as `chore(release): <version>` and publishes it
 - A merge with no pending fragment assigns no new version
 - The workflow publishes only a manifest version ahead of the registry; that re-publishes an already-assigned version whose earlier publish failed

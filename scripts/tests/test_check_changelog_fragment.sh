@@ -130,6 +130,25 @@ main() {
   if [[ $RC -eq 1 ]] && grep -q '.codex-plugin/plugin.json: version changed' <<<"$ERR"; then pass
   else fail "codex version edit: RC=$RC ERR=$ERR"; fi
 
+  # 7a. ACR manifest: a version edit fails, and a change without a fragment is shipped content
+  repo "$TMP/7a"; printf '# manifest\nschemaVersion: 2\nname: gamussa/coding-policy\nversion: 0.8.5\n' > "$TMP/7a/agent-plugin.yaml"
+  git -C "$TMP/7a" add -A && git -C "$TMP/7a" commit -qm acr-base && git -C "$TMP/7a" branch -f main && git -C "$TMP/7a" checkout -q pr 2>/dev/null
+  printf '%s' "$VALID_FRAGMENT" > "$TMP/7a/changelog.d/x.md"
+  printf '# manifest\nschemaVersion: 2\nname: gamussa/coding-policy\nversion: 0.8.6\n' > "$TMP/7a/agent-plugin.yaml"; commit "$TMP/7a"
+  run "$TMP/7a"
+  if [[ $RC -eq 1 ]] && grep -q 'agent-plugin.yaml: version changed 0.8.5 -> 0.8.6 — restore it' <<<"$ERR"; then pass
+  else fail "acr version edit: RC=$RC ERR=$ERR"; fi
+  repo "$TMP/7c"; printf 'schemaVersion: 2\nversion: 0.8.5\n' > "$TMP/7c/agent-plugin.yaml"
+  git -C "$TMP/7c" add -A && git -C "$TMP/7c" commit -qm acr-base && git -C "$TMP/7c" branch -f main
+  printf 'schemaVersion: 2\nversion: 0.8.5\nos: [darwin]\n' > "$TMP/7c/agent-plugin.yaml"; commit "$TMP/7c"
+  run "$TMP/7c"
+  if [[ $RC -eq 1 ]] && jq -e '.shipped_files == ["agent-plugin.yaml"]' <<<"$OUT" >/dev/null 2>&1 && grep -q 'no valid changelog fragment' <<<"$ERR"; then pass
+  else fail "acr content change without fragment: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  printf '%s' "$VALID_FRAGMENT" > "$TMP/7c/changelog.d/y.md"; commit "$TMP/7c"
+  run "$TMP/7c"
+  if [[ $RC -eq 0 ]] && jq -e '.ok and .shipped_changed' <<<"$OUT" >/dev/null 2>&1; then pass
+  else fail "acr content change with fragment: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
   # 7b. manifest version removed or nulled -> fail, not deferred to the assembler
   repo "$TMP/7b"; printf '%s' "$VALID_FRAGMENT" > "$TMP/7b/changelog.d/x.md"
   printf '{\n  "name": "gamussa/coding-policy"\n}\n' > "$TMP/7b/.tessl-plugin/plugin.json"

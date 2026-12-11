@@ -13,7 +13,9 @@
 #     base = max(registry latest, .tessl-plugin version, .codex-plugin version);
 #     next = base bumped by the highest requested level (major > minor > patch).
 #     Both manifests get `version = next` via jq (2-space indent, trailing
-#     newline). CHANGELOG.md gets `## <next> — <date>` plus the fragments'
+#     newline). A root `agent-plugin.yaml`, when present, gets its single
+#     top-level `version:` line set to `next` (exit 2 before any write when it
+#     has none or several). CHANGELOG.md gets `## <next> — <date>` plus the fragments'
 #     sections, inserted directly above its first `## ` heading (appended when
 #     it has none). Sections merge by name in SECTION_ORDER, then any other
 #     name alphabetically; within a section, entries follow fragment file name
@@ -51,6 +53,8 @@ source "$REPO_ROOT/skills/release/version-compare.sh"
 SECTION_ORDER="Added Changed Deprecated Removed Fixed Security"
 TESSL_MANIFEST=".tessl-plugin/plugin.json"
 CODEX_MANIFEST=".codex-plugin/plugin.json"
+#: Optional ACR manifest; when present its top-level `version:` line follows the release version.
+ACR_MANIFEST="agent-plugin.yaml"
 CHANGELOG="CHANGELOG.md"
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
 DATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
@@ -139,6 +143,13 @@ render_sections() {
 # stage <target> <var>: create a staging file beside target (same filesystem,
 # so the final mv is a rename), remember it for cleanup, and store its path in
 # <var>. Not run in a command substitution: STAGED must reach the EXIT trap.
+# acr_version_ok <file>: 0 iff <file> has exactly one top-level `version: X.Y.Z` line.
+acr_version_ok() {
+  local n
+  n=$(grep -c '^version: [0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' "$1") || n=0
+  [[ "$n" == 1 ]] && [[ "$(grep -c '^version:' "$1")" == 1 ]]
+}
+
 stage() {
   local s
   s=$(mktemp "${1}.assemble.XXXXXX") \
@@ -184,6 +195,11 @@ main() {
     [[ "$f" =~ $VERSION_RE ]] \
       || { echo "error: manifest version '${f}' is not numeric MAJOR.MINOR.PATCH — fix ${TESSL_MANIFEST} / ${CODEX_MANIFEST}" >&2; return 2; }
   done
+
+  if [[ -f "$ACR_MANIFEST" ]] && ! acr_version_ok "$ACR_MANIFEST"; then
+    echo "error: ${ACR_MANIFEST} must carry exactly one top-level 'version: MAJOR.MINOR.PATCH' line — fix it; nothing was written" >&2
+    return 2
+  fi
 
   # Collect and validate fragments before any read of the registry or write.
   local frags=() entry base_name
@@ -259,6 +275,12 @@ main() {
   stage "$TESSL_MANIFEST" s_tessl || return 2
   stage "$CODEX_MANIFEST" s_codex || return 2
   stage "$CHANGELOG" s_cl || return 2
+  local s_acr=""
+  if [[ -f "$ACR_MANIFEST" ]]; then
+    stage "$ACR_MANIFEST" s_acr || return 2
+    NEXT="$next" awk '/^version: / && !done { print "version: " ENVIRON["NEXT"]; done = 1; next } { print }' "$ACR_MANIFEST" > "$s_acr" \
+      || { echo "error: writing the version into ${ACR_MANIFEST} failed" >&2; return 2; }
+  fi
   jq --arg v "$next" '.version = $v' "$TESSL_MANIFEST" > "$s_tessl" \
     || { echo "error: writing the version into ${TESSL_MANIFEST} failed" >&2; return 2; }
   jq --arg v "$next" '.version = $v' "$CODEX_MANIFEST" > "$s_codex" \
@@ -273,7 +295,7 @@ main() {
   ' "$CHANGELOG" > "$s_cl" \
     || { echo "error: writing ${CHANGELOG} failed" >&2; return 2; }
 
-  if ! { mv "$s_tessl" "$TESSL_MANIFEST" && mv "$s_codex" "$CODEX_MANIFEST" && mv "$s_cl" "$CHANGELOG"; }; then
+  if ! { mv "$s_tessl" "$TESSL_MANIFEST" && mv "$s_codex" "$CODEX_MANIFEST" && { [[ -z "$s_acr" ]] || mv "$s_acr" "$ACR_MANIFEST"; } && mv "$s_cl" "$CHANGELOG"; }; then
     echo "error: renaming staged files into place failed — inspect 'git status' and restore with 'git checkout -- .'" >&2
     return 2
   fi

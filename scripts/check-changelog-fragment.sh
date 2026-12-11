@@ -46,10 +46,10 @@ set -euo pipefail
 # Paths whose change alters the published plugin (rules/context-artifacts.md
 # Versioning and CHANGELOG). Prefix match. .tesslignore decides what the
 # published artifact holds, so a change to it ships too.
-SHIPPED_PREFIXES=(rules/ skills/ hooks/ .tessl-plugin/ .codex-plugin/ .tesslignore)
+SHIPPED_PREFIXES=(rules/ skills/ hooks/ .tessl-plugin/ .codex-plugin/ .tesslignore agent-plugin.yaml)
 # .tesslignore patterns inside shipped trees that are still not published.
 UNSHIPPED_SUFFIXES=(.bak .tmp)
-MANIFESTS=(.tessl-plugin/plugin.json .codex-plugin/plugin.json)
+MANIFESTS=(.tessl-plugin/plugin.json .codex-plugin/plugin.json agent-plugin.yaml)
 FRAGMENT_DIR="changelog.d"
 FRAGMENT_README="changelog.d/README.md"
 FRAGMENT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*\.md$'
@@ -194,7 +194,7 @@ entry_mode() {
 }
 
 # manifest_version <ref> <path>: print the manifest's version at ref; empty
-# when the file is absent there. Returns 2 when the file is present but not JSON.
+# when the file is absent there. A .yaml manifest reads its top-level `version:` line. Returns 2 when a JSON manifest is present but not JSON.
 manifest_version() {
   local ref="$1" path="$2" body
   if ! git cat-file -e "${ref}:${path}" 2>/dev/null; then
@@ -202,6 +202,12 @@ manifest_version() {
   fi
   body=$(git show "${ref}:${path}") \
     || { echo "error: cannot read ${path} at ${ref}" >&2; return 2; }
+  case "$path" in
+    *.yaml)
+      printf '%s\n' "$body" | awk '/^version: / { print $2; exit }'
+      return 0
+      ;;
+  esac
   printf '%s' "$body" | jq -r '.version // empty' 2>/dev/null \
     || { echo "error: ${path} at ${ref} is not valid JSON — fix the manifest" >&2; return 2; }
 }
