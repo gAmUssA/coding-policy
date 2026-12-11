@@ -1,7 +1,7 @@
 ---
 # cp-7dfu
 title: migrate coding-policy distribution from Tessl to ACR
-status: in-progress
+status: draft
 type: epic
 priority: low
 created_at: 2026-12-11T16:59:11Z
@@ -31,6 +31,7 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - [x] Operator decision: install `acr` (done 2026-12-11, acr 0.14.0 via brew; dual publishing first remains the plan)
 - [x] Dry-run in a scratch clone, refusals recorded below
 - [x] Manifest `repository` URL lowercased so `acr` accepts the source (PR for 3.4.1)
+- [x] Operator decision 2026-12-11: **keep** `hooks/rex-team-stop.sh` in `nativeHooks` for claude-code and codex (a blocking Stop hook must not widen to cursor). ACR dual mode refuses `agent_widening` on it, so conversion waits for ACR to carry per-agent hooks or for a hand-written `agent-plugin.yaml`; parked, not abandoned
 - [ ] Map hooks (SessionStart, Stop, Codex) onto ACR's adapters and the per-agent limits
 - [ ] Decide the publish path (keep `changelog.d/` assembler plus a tag, or ACR `publish-from-branch.yml`)
 - [ ] ADR: Tessl registry replaced by ACR GitHub Releases; update `rules/ci-safety.md`, `skills/release`, `rules/dependency-management.md`
