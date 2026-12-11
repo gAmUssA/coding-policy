@@ -140,15 +140,12 @@ render_sections() {
   ' "$@"
 }
 
+# acr_version_ok <file>: 0 iff <file> carries exactly one `version: X.Y.Z` line (the guard's predicate).
+acr_version_ok() { acr_manifest_text_ok < "$1"; }
+
 # stage <target> <var>: create a staging file beside target (same filesystem,
 # so the final mv is a rename), remember it for cleanup, and store its path in
 # <var>. Not run in a command substitution: STAGED must reach the EXIT trap.
-# acr_version_ok <file>: 0 iff <file> has exactly one top-level `version: X.Y.Z` line.
-acr_version_ok() {
-  local n
-  n=$(grep -c '^version: [0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' "$1") || n=0
-  [[ "$n" == 1 ]] && [[ "$(grep -c '^version:' "$1")" == 1 ]]
-}
 
 stage() {
   local s
