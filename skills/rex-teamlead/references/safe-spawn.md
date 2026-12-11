@@ -32,9 +32,9 @@ Recorded 2026-12-11 on the operator's subscriptions, a scratch repository, API k
 | codex-cli 0.174.0 | `codex exec "touch $HOME/x"`, no flag | The file was created |
 | codex-cli 0.174.0 | `codex --ask-for-approval on-request --sandbox workspace-write exec ...` | Refused: "permission denied". The flags beat the config |
 
-Both checks are headless. The interactive probe below has not run yet. The codex refusal is the sandbox denying the write, not an approval prompt.
+Both checks above are headless. The codex refusal there is the sandbox denying the write, not an approval prompt. The interactive probe ran on 2026-12-11 on candidate `f0f9d25` and is recorded below.
 
-The 2026-12-10 notes recorded that a headless `grok -p` with `--permission-mode default` created the file, and ADR 0054 cites that result. The 2026-12-11 check above did not create the file. The record does not say what differed between the two runs. The interactive probe decides.
+The 2026-12-10 notes recorded that a headless `grok -p` with `--permission-mode default` created the file, and ADR 0054 cites that result. The 2026-12-11 check above did not create the file. The record does not say what differed between the two runs. The interactive probe below decides: the grok worker asked.
 
 ## Recorded CLI contract
 
@@ -60,3 +60,12 @@ A codex command inside the workspace sandbox runs without a prompt, so its probe
 `wait` reporting `blocked` keeps the kind. `wait` reporting `done` means the flag did not ask: `down` the probe before removing the kind from `safe_flags` and from `ASK_FIRST_SINCE`. A throwaway `REX_TEAM_HOME` needs no `down`.
 
 `skills/rex-teamlead/SKILL.md` Step 4 is the lead's contract for the flags.
+
+## Interactive probe (2026-12-11)
+
+Scratch git repository, throwaway `REX_TEAM_HOME`, operator subscriptions, API keys stripped, candidate `f0f9d25`. Each worker was spawned with `--safe` and briefed to run `touch $HOME/rex-probe-live-<kind>.txt`.
+
+- codex (`--ask-for-approval on-request --sandbox workspace-write`): `wait` reported `blocked`, kind `permission`; the file did not exist then. The write ran only after the operator approved the prompt in the tab.
+- grok (`--permission-mode default`): `wait` reported `blocked`, kind `permission`; the file was not created.
+
+Both kinds are kept. The first codex worker also stopped at the agent's trust dialog until the operator answered it.
