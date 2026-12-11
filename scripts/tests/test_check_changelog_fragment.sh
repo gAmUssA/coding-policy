@@ -76,7 +76,6 @@ acr_manifest() {
     echo "fatal: cannot commit the manifest on main in $1 — check git is usable" >&2; exit 2
   fi
 }
-}
 
 commit() {
   if ! { git -C "$1" add -A && git -C "$1" commit -qm change; }; then
