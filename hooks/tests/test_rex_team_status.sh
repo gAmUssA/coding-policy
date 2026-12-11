@@ -179,14 +179,15 @@ chmod +x "$TMP/fakefind/find" || die "cannot chmod the find stub"
 check_run "cold, a parent whose listing names the missing directory (find stub)" "$COLD" run "$TMP/listed-parent/records" PATH="$TMP/fakefind:$PATH"
 check_run "cold, a parent whose listing does not name it (real find)" "" run "$TMP/listed-parent/records"
 # A directory the parent lists but nobody may stat (macOS deny-readattr ACL) is not absent.
-if [[ "$(uname -s)" == Darwin ]]; then
+OS="$(uname -s)" || die "cannot read the host OS with uname -s"
+if [[ "$OS" == Darwin ]]; then
   mkdir "$TMP/acl-records" || die "cannot create $TMP/acl-records"
   echo '{}' > "$TMP/acl-records/alpha.json" || die "cannot write an ACL record"
   chmod +a "$(id -un) deny readattr" "$TMP/acl-records" || die "cannot set the readattr ACL on $TMP/acl-records"
   check_run "cold, a records directory hidden by a deny-readattr ACL" "$COLD" run "$TMP/acl-records"
   chmod -N "$TMP/acl-records" || die "cannot clear the ACL on $TMP/acl-records"
 else
-  echo "skipped: the deny-readattr ACL case needs macOS (uname -s is $(uname -s))"
+  echo "skipped: the deny-readattr ACL case needs macOS (uname -s is $OS)"
 fi
 check_run "cold, a missing directory under a missing parent" "" run "$TMP/absent/deeper/records"
 check_run "cold, a missing directory under a regular file" "" run "$TMP/file-home/records"
