@@ -7,38 +7,38 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\"",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\"",
             "timeout": 5,
             "additionalContextLimit": 2500,
             "statusMessage": "Loading Gamussa coding policy"
           },
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\" check-policy-freshness.sh",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" check-policy-freshness.sh",
             "timeout": 50,
             "statusMessage": "check-policy-freshness"
           },
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\" check-git-sync.sh",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" check-git-sync.sh",
             "timeout": 50,
             "statusMessage": "check-git-sync"
           },
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\" check-tessl-latest.sh",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" check-tessl-latest.sh",
             "timeout": 50,
             "statusMessage": "check-tessl-latest"
           },
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\" beans-prime.sh",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" beans-prime.sh",
             "timeout": 50,
             "statusMessage": "beans-prime"
           },
           {
             "type": "command",
-            "command": "python3 \"${PLUGIN_ROOT}/hooks/codex-session-start.py\" rex-team-status.sh",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" rex-team-status.sh",
             "timeout": 50,
             "statusMessage": "rex-team-status"
           }
