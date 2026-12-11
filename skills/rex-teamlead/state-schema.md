@@ -452,8 +452,8 @@ Task row: `task` (the file name's stem), `title` (the record's `title`, a string
 recorded verdict), `check_candidate`, `review` and `test` (the latest ledger verdict, by ledger
 position, from a `review`/`review-<n>` or `test`/`test-<n>` role on `check_candidate`), and `error`
 (`{code, message}` for a record the board cannot use, else null). A row with an `error` carries
-no `session`, counts or verdicts, and its `title` is null. The board's own `schema_version` stays `1`. A record with a duplicate JSON key is unusable, although
-the owner's own reader keeps the last value.
+no `session`, counts or verdicts, and its `title` is null. The board's own `schema_version` stays `1`. A record with a duplicate JSON key is unusable, and
+the owner's own reader refuses it with `state_corrupt` and writes nothing.
 
 Stage, from the record alone, never from Rex, a report or a guess, first match wins:
 
