@@ -2,9 +2,6 @@
 //! records `team up` and `team spawn` write, and the CLI run in-process with
 //! a fixed clock and counting nonces (the clock is never the wall clock).
 
-// Dead code is allowed here only: each integration suite compiles its own copy of this module and uses only part of it.
-#![allow(dead_code)]
-
 use rexlead::context::Env;
 use rexlead::isotime::Stamp;
 use rexlead::json::{self, Value};
@@ -14,8 +11,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub const SESSION: &str = "session:01a1b968-0889-721b-bfeb-f94b8a6239b3";
 /// test_team.py SENT: 2026-11-07T12:00:00Z.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub const SENT: &str = "2026-11-07T12:00:00+00:00";
 
 /// A directory removed when dropped; unique per test.
@@ -34,10 +33,12 @@ impl Scratch {
         Scratch(fs::canonicalize(&dir).expect("canonical scratch"))
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn home(&self) -> PathBuf {
         self.0.join("state")
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn env(&self) -> Env {
         Env::of([
             ("REX_TEAM_HOME", self.home().into_os_string()),
@@ -45,26 +46,31 @@ impl Scratch {
         ])
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn record_path(&self, task: &str) -> PathBuf {
         self.home().join(format!("{task}.json"))
     }
 
     /// Writes `record` as `<task>.json`, compact as `json.dumps` writes it.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn put(&self, task: &str, record: &Value) {
         fs::create_dir_all(self.home()).expect("home");
         fs::write(self.record_path(task), json::dumps(record)).expect("write the record");
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn put_text(&self, task: &str, text: &str) {
         fs::create_dir_all(self.home()).expect("home");
         fs::write(self.record_path(task), text).expect("write the record");
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn state(&self, task: &str) -> Value {
         let text = fs::read_to_string(self.record_path(task)).expect("read the record");
         json::loads(&text, json::Options::default()).expect("the record is JSON")
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(name);
         fs::write(&path, bytes).expect("write a fixture file");
@@ -72,6 +78,7 @@ impl Scratch {
     }
 
     /// The CLI at `now`, in-process: (exit code, stdout JSON or Null, stderr envelope or Null, stderr text).
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn cli_at(&self, now: &str, argv: &[&str]) -> (u8, Value, Value, String) {
         let now = Stamp::parse(now).expect("fixed clock");
         let argv: Vec<OsString> = argv.iter().map(OsString::from).collect();
@@ -99,6 +106,7 @@ impl Scratch {
         (outcome.code, out, err, outcome.stderr)
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn cli(&self, argv: &[&str]) -> (u8, Value, Value, String) {
         self.cli_at(SENT, argv)
     }
@@ -113,6 +121,7 @@ impl Drop for Scratch {
 }
 
 /// `value[path[0]][path[1]]…`.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn at<'a>(value: &'a Value, path: &[&str]) -> &'a Value {
     let mut here = value;
     for key in path {
@@ -129,20 +138,24 @@ pub fn at<'a>(value: &'a Value, path: &[&str]) -> &'a Value {
     here
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn code(err: &Value) -> &str {
     at(err, &["error", "code"]).as_str().unwrap_or_default()
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn message(err: &Value) -> &str {
     at(err, &["error", "message"]).as_str().unwrap_or_default()
 }
 
 /// A JSON value from its text.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn j(text: &str) -> Value {
     json::loads(text, json::Options::default()).expect("fixture JSON")
 }
 
 /// The worker `team spawn --role dev --agent claude --model haiku` records.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn dev_worker() -> Value {
     j(
         r#"{"agent": "claude", "model": "haiku", "effort": null, "allow_all": true, "launch_mode": "allow-all", "window": "window:dev", "block": "block:dev",
@@ -151,6 +164,7 @@ pub fn dev_worker() -> Value {
 }
 
 /// The record `team up --task t1` and one `spawn` write, schema 14.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn spawned(task: &str, repo: &Path) -> Value {
     let mut record = j(&format!(
         r#"{{"schema_version": 14, "task": "{task}", "repo": {}, "base": "b45e", "session": "{SESSION}", "workers": {{}},
@@ -168,6 +182,7 @@ pub fn spawned(task: &str, repo: &Path) -> Value {
 }
 
 /// Sets `record[path...] = value`, creating nothing.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn set(record: &mut Value, path: &[&str], value: Value) {
     let (last, parents) = path.split_last().expect("a path");
     let mut here = record;
@@ -183,6 +198,7 @@ pub fn set(record: &mut Value, path: &[&str], value: Value) {
 }
 
 /// Removes `record[path...]`.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn del(record: &mut Value, path: &[&str]) {
     let (last, parents) = path.split_last().expect("a path");
     let mut here = record;
@@ -196,6 +212,7 @@ pub fn del(record: &mut Value, path: &[&str]) {
 }
 
 /// `record` as schema `version`, without every field a later version added.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn as_version(record: &Value, version: i64) -> Value {
     let mut old = record.clone();
     set(&mut old, &["schema_version"], Value::int(version));
@@ -231,6 +248,7 @@ pub fn as_version(record: &Value, version: i64) -> Value {
 }
 
 /// The hex SHA-256 of `bytes`.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn sha256(bytes: &[u8]) -> String {
     rexlead::records::sha256_hex(bytes)
 }
@@ -238,6 +256,7 @@ pub fn sha256(bytes: &[u8]) -> String {
 /// Writes an executable through a `sh` child, so no descriptor open for
 /// writing on it lives in this process for a sibling test's fork to inherit:
 /// that would make its exec fail with ETXTBSY.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn install_script(path: &Path, text: &str) {
     use std::io::Write;
     let mut child = std::process::Command::new("/bin/sh")
@@ -260,6 +279,7 @@ pub fn install_script(path: &Path, text: &str) {
 }
 
 /// The repository root above this crate.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -268,6 +288,7 @@ pub fn repo() -> PathBuf {
         .to_path_buf()
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("mkdir");
     for entry in fs::read_dir(from).expect("list") {
@@ -281,6 +302,7 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn private(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
 }
@@ -290,6 +312,7 @@ pub fn private(path: &Path, mode: u32) {
 /// `hooks/` script at mode 0644, with this build's `rexlead` and `rexlead-stop`
 /// placed private in the cache entry under `home` that the bootstrap's own
 /// key function names, so `build-rexlead.sh --locate` finds them warm.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn installed_plugin(root: &Path, home: &Path, hooks: &[&str]) -> PathBuf {
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let plugin = root.join("installed plugin");

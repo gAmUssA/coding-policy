@@ -4,9 +4,6 @@
 //! `rex` and `gh` are fake scripts at the process boundary: no test reaches
 //! a real Rex server or GitHub. The clock is fixed.
 
-// Dead code is allowed here only: each gate suite compiles its own copy of this module and uses only part of it.
-#![allow(dead_code)]
-
 use crate::support::{SENT, SESSION, Scratch, at, j, set};
 use rexlead::context::Env;
 use rexlead::isotime::Stamp;
@@ -47,6 +44,7 @@ pub fn git(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn sh(cwd: &Path, script: &str) {
     let out = Command::new("bash")
         .args(["-c", script])
@@ -76,6 +74,7 @@ pub struct Round {
     pub repo: PathBuf,
     pub base: String,
     pub extra: Vec<(String, OsString)>,
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     nonces: std::cell::Cell<u64>,
 }
 
@@ -117,6 +116,7 @@ impl Round {
         self.scratch.home()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn rex_calls(&self) -> String {
         fs::read_to_string(self.root().join("rex-calls")).unwrap_or_default()
     }
@@ -201,6 +201,7 @@ impl Round {
     }
 
     /// The built `rexlead` binary as a separate process (wall clock), with this round's environment.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn binary(&self, argv: &[&str], extra_env: &[(&str, &OsString)]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rexlead"));
         command.args(argv).env_clear();
@@ -214,6 +215,7 @@ impl Round {
         command
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn run_binary(&self, argv: &[&str]) -> Output {
         self.binary(argv, &[]).output().expect("rexlead runs")
     }
@@ -232,12 +234,14 @@ impl Round {
     }
 
     /// Edits the record on disk.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn edit(&self, change: impl FnOnce(&mut Value)) {
         let mut record = self.state();
         change(&mut record);
         self.put(&record);
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     fn worktree_path(&self, role: &str) -> PathBuf {
         self.root()
             .join("home")
@@ -247,6 +251,7 @@ impl Round {
     }
 
     /// A writer as `spawn --role <role> --agent <agent>` records it: a worktree on `team/t1-<role>` at the base.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn writer(&self, role: &str, agent: &str) -> PathBuf {
         let path = self.worktree_path(role);
         fs::create_dir_all(path.parent().expect("parent")).expect("worktrees");
@@ -268,6 +273,7 @@ impl Round {
     }
 
     /// A read-only worker as `spawn --read-only --ref <commit>` records it: a detached checkout.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn reader(&self, role: &str, agent: &str, commit: &str) -> PathBuf {
         let path = self.worktree_path(role);
         fs::create_dir_all(path.parent().expect("parent")).expect("worktrees");
@@ -286,6 +292,7 @@ impl Round {
         path
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     fn seat(&self, role: &str, agent: &str, path: &Path, branch: Option<&str>, commit: &str) {
         let worker = j(&format!(
             r#"{{"agent": "{agent}", "model": null, "effort": null, "allow_all": true, "launch_mode": "allow-all", "window": "window:{role}",
@@ -297,6 +304,7 @@ impl Round {
     }
 
     /// The developer, with one commit `x = 2` on its branch: the candidate.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn committed(&self) -> (PathBuf, String) {
         let worktree = self.writer("dev", "claude");
         fs::write(worktree.join("lib.py"), "x = 2\n").expect("lib.py");
@@ -306,6 +314,7 @@ impl Round {
     }
 
     /// An `assign` of `role`: a dispatch sent at `sent_at`; its report holds the nonce line and `body` when given.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn dispatch(
         &self,
         role: &str,
@@ -355,6 +364,7 @@ impl Round {
     }
 
     /// A note file the lead wrote.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn note(&self, name: &str, text: &[u8]) -> String {
         let path = self.root().join(name);
         fs::write(&path, text).expect("note");
@@ -362,6 +372,7 @@ impl Round {
     }
 
     /// The ledger's entries.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn ledger(&self) -> Vec<Value> {
         at(&self.state(), &["ledger"])
             .as_array()

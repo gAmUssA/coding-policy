@@ -4,9 +4,6 @@
 //! by a thread, so `Rex::wait_status` runs its own `poll` loop. `git` runs
 //! for real in temporary repositories. No test starts Rex or an agent.
 
-// Dead code is allowed here only: each session suite compiles its own copy of this module and uses only part of it.
-#![allow(dead_code)]
-
 use crate::support::{self, Scratch};
 use rexlead::commands::session::Seams;
 use rexlead::commands::session::Timings;
@@ -26,8 +23,10 @@ use std::rc::Rc;
 pub const SESSION: &str = support::SESSION;
 pub const LEAD: &str = "block:01a1b968-0000-7000-8000-00000000000a";
 /// Rex 0.1.0 (1853) stamps `updated_at` to the microsecond, in local time.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub const AFTER: &str = "2026-11-07T07:00:05.250117-05:00";
 pub const BEFORE: &str = "2026-11-07T06:59:00.004211-05:00";
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub const FIRST_BLOCK: &str = "block:01a1b969-0000-7000-8000-000000000001";
 
 /// A program status record as Rex reports it.
@@ -38,6 +37,7 @@ pub fn status(state: &str, at: &str) -> Value {
 }
 
 /// A status with extra fields, such as `kind` on `blocked`.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn status_with(state: &str, at: &str, extra: &[(&str, Value)]) -> Value {
     let mut s = status(state, at);
     for (k, v) in extra {
@@ -47,6 +47,7 @@ pub fn status_with(state: &str, at: &str, extra: &[(&str, Value)]) -> Value {
 }
 
 /// One `program_status_changed` event line.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn event(block: &str, record: &Value) -> String {
     let event = rexlead::object! {
         "type" => "session_event",
@@ -79,10 +80,12 @@ pub enum Fail {
 
 #[derive(Clone, Debug)]
 pub struct Launched {
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub cwd: String,
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub label: String,
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub argv: Vec<String>,
-    pub block: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +95,7 @@ pub enum Write {
 }
 
 pub type Hook = Box<dyn FnMut(&FakeRex)>;
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub type Which = Rc<dyn Fn(&str) -> bool>;
 pub type TextHook = Box<dyn FnMut(&FakeRex, &str)>;
 pub type CountHook = Box<dyn FnMut(&FakeRex, usize)>;
@@ -176,59 +180,72 @@ impl FakeRex {
         })
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn with(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.borrow_mut());
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn status_of(&self, block: &str) -> Option<Value> {
         self.state.borrow().status_of(block).cloned()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn set_status(&self, block: &str, value: Value) {
         self.state.borrow_mut().set_status(block, value);
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn queue(&self, line: String) {
         self.state.borrow_mut().queued.push(line);
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn launched(&self) -> Vec<Launched> {
         self.state.borrow().launched.clone()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn writes(&self) -> Vec<Write> {
         self.state.borrow().writes.clone()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn closed(&self) -> Vec<String> {
         self.state.borrow().closed.clone()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn tab(&self, window: &str) -> Option<String> {
         self.state.borrow().tab_labels.get(window).cloned()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn respond(&self, block: &str, hook: impl FnMut(&FakeRex, &str) + 'static) {
         self.responders
             .borrow_mut()
             .insert(block.to_string(), Box::new(hook));
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn on_keys(&self, block: &str, hook: impl FnMut(&FakeRex, usize) + 'static) {
         self.key_hooks
             .borrow_mut()
             .insert(block.to_string(), Box::new(hook));
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn on_events(&self, hook: impl FnMut(&FakeRex) + 'static) {
         *self.on_events.borrow_mut() = Some(Box::new(hook));
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn on_capture(&self, hook: impl FnMut(&FakeRex) + 'static) {
         *self.on_capture.borrow_mut() = Some(Box::new(hook));
     }
 
     /// Runs after each `rex run` with the new block, as a test wrapping Python's runner does.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn on_launch(&self, hook: impl FnMut(&FakeRex, &str) + 'static) {
         *self.on_launch.borrow_mut() = Some(Box::new(hook));
     }
@@ -304,7 +321,6 @@ impl FakeRex {
                     cwd: arg_after("-c"),
                     label: arg_after("--label"),
                     argv: argv[dash + 1..].to_vec(),
-                    block: block.clone(),
                 };
                 st.launched.push(launched);
                 if st.status_of(&block).is_none() {
@@ -526,6 +542,7 @@ impl EventStream for Stream {
 static FORKS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 /// Held while a command runs: no test thread spawns a child meanwhile.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn exclusive() -> std::sync::RwLockWriteGuard<'static, ()> {
     FORKS
         .write()
@@ -540,6 +557,7 @@ pub fn spawning() -> std::sync::RwLockReadGuard<'static, ()> {
 }
 
 /// `git <args>` in `cwd`, which must succeed.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn git(cwd: &Path, args: &[&str]) {
     let _fork = spawning();
     let done = Command::new("git")
@@ -554,6 +572,7 @@ pub fn git(cwd: &Path, args: &[&str]) {
     );
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn git_out(cwd: &Path, args: &[&str]) -> String {
     let _fork = spawning();
     let done = Command::new("git")
@@ -565,11 +584,13 @@ pub fn git_out(cwd: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&done.stdout).trim().to_string()
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn head(cwd: &Path) -> String {
     git_out(cwd, &["rev-parse", "HEAD"])
 }
 
 /// What one CLI call returned: exit code, stdout JSON, the envelope, warning lines.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub struct Ran {
     pub code: u8,
     pub out: Value,
@@ -578,14 +599,17 @@ pub struct Ran {
 }
 
 impl Ran {
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn code(&self) -> &str {
         support::code(&self.err)
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn message(&self) -> &str {
         support::message(&self.err)
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn out(&self, path: &[&str]) -> &Value {
         support::at(&self.out, path)
     }
@@ -593,6 +617,7 @@ impl Ran {
 
 /// `test_team.py` `Fixture`: a scratch directory, a one-commit repository,
 /// a brief, the environment, a counting nonce source and a fixed clock.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub struct Fixture {
     pub scratch: Scratch,
     pub repo: PathBuf,
@@ -610,6 +635,7 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn new(name: &str) -> Fixture {
         let scratch = Scratch::new(name);
         let repo = scratch.0.join("repo");
@@ -650,34 +676,41 @@ impl Fixture {
         }
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn root(&self) -> &Path {
         &self.scratch.0
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn home(&self) -> PathBuf {
         self.scratch.home()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn repo_str(&self) -> String {
         self.repo.display().to_string()
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn set_env(&self, name: &str, value: &str) {
         let mut env = self.env.borrow_mut();
         env.retain(|(k, _)| k != name);
         env.push((name.to_string(), OsString::from(value)));
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn unset_env(&self, name: &str) {
         self.env.borrow_mut().retain(|(k, _)| k != name);
     }
 
     /// The clock: SENT plus the offset.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn now(&self) -> Stamp {
         clock_at(self.offset.get())
     }
 
     /// One CLI call against `fake`.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn cli(&self, fake: &Rc<FakeRex>, argv: &[&str]) -> Ran {
         let env = Env::of(self.env.borrow().clone());
         let offset = self.offset.clone();
@@ -734,6 +767,7 @@ impl Fixture {
         }
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn up(&self, fake: &Rc<FakeRex>) -> Ran {
         let repo = self.repo_str();
         let ran = self.cli(fake, &["up", "--task", "t1", "--repo", &repo]);
@@ -742,6 +776,7 @@ impl Fixture {
     }
 
     /// `up`, then `spawn --role <role> --agent claude --model haiku <extra>`.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn spawned(&self, fake: &Rc<FakeRex>, role: &str, extra: &[&str]) -> Ran {
         self.up(fake);
         let mut argv = vec![
@@ -753,21 +788,25 @@ impl Fixture {
         ran
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn state(&self) -> Value {
         self.scratch.state("t1")
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn put_state(&self, record: &Value) {
         self.scratch.put("t1", record);
     }
 
     /// Runs `f` on the record and writes it back.
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn edit_state(&self, f: impl FnOnce(&mut Value)) {
         let mut record = self.state();
         f(&mut record);
         self.put_state(&record);
     }
 
+    #[allow(dead_code)] // not every suite that mounts this module uses it
     pub fn shorten(&self, f: impl FnOnce(&mut Timings)) {
         let mut t = self.timings.get();
         f(&mut t);
@@ -788,6 +827,7 @@ impl Drop for Fixture {
 }
 
 /// SENT plus `offset` seconds: read on every call, as `test_team.py` `Fixture.clock` is.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn clock_at(offset: f64) -> Stamp {
     let sent = Stamp::parse(support::SENT).expect("SENT");
     let micros = sent.unix_micros().expect("aware") + (offset * 1e6) as i128;
@@ -795,10 +835,12 @@ pub fn clock_at(offset: f64) -> Stamp {
 }
 
 /// `record[path]` as a string.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn s<'a>(value: &'a Value, path: &[&str]) -> &'a str {
     support::at(value, path).as_str().unwrap_or_default()
 }
 
+#[allow(dead_code)] // not every suite that mounts this module uses it
 fn step<'v>(here: &'v mut Value, key: &str) -> &'v mut Value {
     match here {
         Value::Object(o) => o.get_mut(key).expect("an existing key"),
@@ -811,6 +853,7 @@ fn step<'v>(here: &'v mut Value, key: &str) -> &'v mut Value {
 }
 
 /// Sets `record[path...]`, where a numeric step indexes an array.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn put(record: &mut Value, path: &[&str], value: Value) {
     let (last, parents) = path.split_last().expect("a path");
     let mut here = record;
@@ -823,6 +866,7 @@ pub fn put(record: &mut Value, path: &[&str], value: Value) {
 }
 
 /// Removes `record[path...]`, where a numeric step indexes an array.
+#[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn remove(record: &mut Value, path: &[&str]) {
     let (last, parents) = path.split_last().expect("a path");
     let mut here = record;
