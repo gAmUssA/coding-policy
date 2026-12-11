@@ -7,7 +7,7 @@ only writer. It is the only reader that migrates; `rexlead-stop`
 (`skills/rex-teamlead/rexlead/src/board.rs`) are non-owner readers, described below. One record per task at
 `$REX_TEAM_HOME/<task>.json` (default `~/.rex-team/<task>.json`), written
 whole and atomically through a temporary file of its own (`<task>.json.<random>.tmp`),
-flushed to disk, then renamed into place. Every command that writes the record does so under the advisory
+flushed to disk, then renamed into place, and the directory flushed after the rename. Every command that writes the record does so under the advisory
 lock `$REX_TEAM_HOME/<task>.lock` (`flock(2)`, reentrant within a thread), so
 writers in separate processes lose no entry: `up`, `assign`, `diagnose`, `down`,
 `resolve`, `stow` and `retro` hold it for the whole command; `check`, `spawn` and
@@ -37,7 +37,7 @@ writer writes every field on every save.
 | --- | --- | --- |
 | `schema_version` | integer | `14` |
 | `title` | string or null | Required at `schema_version` 14. One line of 1 to 80 characters after trimming, with no control characters, or null. `up --title` stores the trimmed text. A repeated `up --title` replaces it. A repeated `up` without `--title` leaves it, and the first `up` with none stores null. When it is a non-empty string, `spawn`, `assign`, `wait` and `check` prefix the worker tab with `<title> · `. Added in `schema_version` 14 |
-| `task` | string | Task id, `[a-z][a-z0-9-]{0,30}` |
+| `task` | string | Task id, `[a-z][a-z0-9-]{0,30}`. `up` refuses a task id starting with `lead-` unless a record of that name exists as a regular file that loads; a missing entry, a symlink, a directory, an unreadable file or a record that does not load is refused before the lock. A record already named `lead-*` stays valid at `schema_version` 14: `up` on it and every other command, the board and the status hint read and operate on it as before. Its `<task>.lock` lies in the namespace of the lead-marker locks `lead-<session id>.lock`, which is why new ones are refused |
 | `repo` | string | Absolute path of the repository the round works on |
 | `base` | string | Commit the round started from (`HEAD` at `up`) |
 | `session` | string | The task's Rex session id (`session:<uuid>`) |
@@ -202,7 +202,7 @@ agent and its latest outcome.
 - `status` reports each worker's recorded `block` as it stands, never a live check that the block exists.
 - `check` writes the worker's `check` only after its runs are classified; a refused `check` writes nothing. A recorded `check` reports what ran at `candidate`, never that the branch is still there.
 - `up` on a task whose session is gone opens a new session and keeps the base and the workers; their tabs are gone until `down` forgets them.
-- `spawn` of a role whose worker is live reconnects to it, unless its `--ref`, resolved as a fresh spawn resolves it, names another commit than the recorded `commit` or the other of writer and read-only, which is exit 1 `tier_mismatch`; on a path left by an earlier spawn it adopts that worktree; a failed launch removes the worktree and branch it created.
+- `spawn` of a role whose worker is live reconnects to it, unless its `--ref`, resolved as a fresh spawn resolves it, names another commit than the recorded `commit` or the other of writer and read-only, which is exit 1 `tier_mismatch`; on a path left by an earlier spawn it adopts that worktree; a launch Rex refused removes the worktree and branch it created; a launch Rex did not answer, or answered unreadably, keeps them and names the tab that may be running; a record that cannot be saved after the launch closes the tab, then removes them, or names the tab and keeps them when the close fails; a save that failed after its rename landed, so the record already names the worker, keeps the tab and them; a failed save whose record, read back, lacks the worker closes the tab and removes them; a failed save whose record cannot be read back keeps the tab and them and names both with the `down` command.
 - `down` closes each live tab, removes a read-only checkout with `--force` only after `git worktree list` shows it is still detached at the recorded `commit`, keeps a writer's worktree, and forgets each worker once its own cleanup succeeded; a checkout it cannot remove keeps its worker recorded and fails the command with `worktree_remove_failed`, so the next `down` retries it. Reports stay. Its result names the task's `session` and the `workers_left` count; it never closes the session (`skills/rex-teamlead/SKILL.md` Step 23).
 
 ## Worker Environment
@@ -354,7 +354,7 @@ A writer's fix rounds are the dispatches `assign --fix` marked (`fix: true`);
 the first assignment, stall resends and correction briefs for a failed check or
 a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
 `FIX_ALLOWANCE` were sent; `status`
-shows `fix_rounds` and `fix_allowance`. An `assign` whose paste Rex refused removes its dispatch again, so an unsent round is never counted. One whose paste or Enter got no answer, or whose Enter was refused, keeps its dispatch, counts it and answers `delivery_unconfirmed`; the lead stops for the operator, and a resend after an empty prompt counts again. `down` of a writer forgets its
+shows `fix_rounds` and `fix_allowance`. An `assign` whose paste Rex refused removes its dispatch again, so an unsent round is never counted. One whose paste or Enter got no answer or failed with its effect unknown, or whose Enter was refused, keeps its dispatch, counts it and answers `delivery_unconfirmed`; the lead stops for the operator, and a resend after an empty prompt counts again. `down` of a writer forgets its
 dispatches, so the lead never downs the developer mid-loop.
 
 ## Diagnoses

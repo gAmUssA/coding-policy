@@ -760,6 +760,16 @@ fn test_a_file_name_that_is_not_a_task_id_is_unknown() {
     );
 }
 
+/// A record from before `up` refused a `lead-` id is still a schema 14 task the board lists.
+#[test]
+fn test_an_existing_record_in_the_lead_lock_namespace_is_listed() {
+    let b = Board::new("b14-lead");
+    b.put(&record("lead-x", &b.main_repo, dev(&[1])));
+    let row = b.row(&b.board(&[]), "lead-x");
+    assert_eq!(at(&row, &["error"]), &Value::Null);
+    assert_eq!(at(&row, &["stage"]), &s("develop"));
+}
+
 fn snapshot(root: &Path) -> Vec<(PathBuf, u64, i128)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

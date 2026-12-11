@@ -974,3 +974,37 @@ fn a_wait_whose_timeout_is_beyond_the_clock_still_waits_and_answers() {
         ran.err
     );
 }
+
+#[test]
+fn test_a_fix_round_whose_paste_or_enter_failed_unreadably_stays_counted_as_unconfirmed() {
+    for (name, paste, keys) in [
+        ("fx-paste-io", Fail::Io, Fail::No),
+        ("fx-enter-io", Fail::No, Fail::Io),
+    ] {
+        let (code, error, sent) = failed_delivery(name, |s| {
+            s.fail_paste = paste;
+            s.fail_keys = keys;
+        });
+        assert_eq!(
+            (code, error.as_str(), sent.len()),
+            (1, "delivery_unconfirmed", 1),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn test_an_unreadable_paste_failure_opens_the_obligation_that_stops_a_repeat() {
+    let f = Fixture::new("at-paste-io");
+    let fake = FakeRex::new();
+    fake.with(|s| s.fail_paste = Fail::Io);
+    let block = s(&f.spawned(&fake, "dev", &[]).out, &["block"]).to_string();
+    fake.set_status(&block, status("done", BEFORE));
+    let ran = assign(&f, &fake, &[]);
+    assert!(
+        ran.message().contains("Input/output error"),
+        "{}",
+        ran.message()
+    );
+    assert_eq!(kinds(&open_entries(&f, &fake)), ["delivery_unconfirmed"]);
+}

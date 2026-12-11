@@ -455,6 +455,96 @@ fn read(path: &Path) -> Value {
     support::j(&std::fs::read_to_string(path).expect("record"))
 }
 
+/// A `lead-*` record saved before `up` refused the prefix is no new task: a repeated `up` reuses it.
+#[test]
+fn test_up_on_an_existing_record_in_the_lead_lock_namespace_reuses_it() {
+    let (f, _) = lead("mk-lead-task");
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake, "t1").code, 0);
+    let mut record = read(&record_of(&f, "t1"));
+    set(&mut record, &["task"], Value::str("lead-x"));
+    std::fs::write(record_of(&f, "lead-x"), json::dumps(&record)).expect("lead-x record");
+    let ran = up(&f, &fake, "lead-x");
+    assert_eq!(
+        (ran.code, ran.out(&["task"]), ran.out(&["reused"])),
+        (0, &Value::str("lead-x"), &Value::from(true))
+    );
+    assert_eq!(
+        at(&read(&record_of(&f, "lead-x")), &["task"]),
+        &Value::str("lead-x")
+    );
+}
+
+/// Only a regular-file record that loads keeps a `lead-*` id: any other entry at its path is
+/// refused before the lock, and the entry is left as it was.
+#[test]
+fn test_up_refuses_a_lead_task_whose_entry_is_no_loadable_regular_record() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let (f, _) = lead("mk-lead-entry");
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake, "t1").code, 0);
+    let mut record = read(&record_of(&f, "t1"));
+    set(&mut record, &["task"], Value::str("lead-x"));
+    let valid = f.root().join("valid-lead-x.json");
+    std::fs::write(&valid, json::dumps(&record)).expect("valid record elsewhere");
+    let path = record_of(&f, "lead-x");
+    let lock = f.home().join("lead-x.lock");
+    type Make<'a> = Box<dyn Fn(&Path) + 'a>;
+    let entries: [(&str, Make<'_>); 5] = [
+        (
+            "a dangling symlink",
+            Box::new(|p: &Path| symlink(f.root().join("missing.json"), p).expect("symlink")),
+        ),
+        (
+            "a symlink to a valid record",
+            Box::new(|p: &Path| symlink(&valid, p).expect("symlink")),
+        ),
+        (
+            "a directory",
+            Box::new(|p: &Path| std::fs::create_dir(p).expect("mkdir")),
+        ),
+        (
+            "an unreadable record",
+            Box::new(|p: &Path| {
+                std::fs::write(p, json::dumps(&record)).expect("record");
+                std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+            }),
+        ),
+        (
+            "a record that does not load",
+            Box::new(|p: &Path| std::fs::write(p, "{").expect("corrupt")),
+        ),
+    ];
+    for (what, make) in entries {
+        make(&path);
+        let before = std::fs::symlink_metadata(&path).expect("the entry");
+        let ran = up(&f, &fake, "lead-x");
+        assert_eq!(
+            (ran.code, ran.code()),
+            (2, "usage_error"),
+            "{what}: {:?}",
+            ran.out
+        );
+        assert!(
+            ran.message().contains("lead-") && ran.message().contains("pick another task id"),
+            "{what}: {}",
+            ran.message()
+        );
+        let after = std::fs::symlink_metadata(&path).expect("the entry stays");
+        assert_eq!(
+            (after.file_type(), after.len(), after.mode()),
+            (before.file_type(), before.len(), before.mode()),
+            "{what}"
+        );
+        assert!(!lock.exists(), "{what}: the refused up took the lock");
+        if after.is_dir() {
+            std::fs::remove_dir(&path).expect("rmdir");
+        } else {
+            std::fs::remove_file(&path).expect("unlink");
+        }
+    }
+}
+
 #[test]
 fn test_an_up_that_fails_leaves_no_marker() {
     let (f, marker) = lead("mk-failed-up");

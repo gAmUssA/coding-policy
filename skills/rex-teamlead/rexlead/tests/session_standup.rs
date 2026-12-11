@@ -289,6 +289,46 @@ fn test_a_ready_worker_answers_and_the_table_shows_its_four_lines() {
     );
 }
 
+/// Worker text that could steer a terminal reaches the markdown as visible escapes, as the board shows it; the JSON keeps it raw.
+#[test]
+fn test_the_markdown_escapes_worker_text_and_keeps_its_columns_aligned() {
+    let f = Fixture::new("sa-escape");
+    let fake = FakeRex::new();
+    let block = spawned_block(&f, &fake, "dev");
+    answering(
+        &fake,
+        &block,
+        "DONE: \u{1b}[2Jwiped \\ a\u{200b}b\nPLAN: x\nBLOCKED: none\nREPORT: none\n",
+        true,
+        "done",
+    );
+    let ran = ask(&f, &fake, "5");
+    let r = row(&ran.out);
+    assert_eq!(s(&r, &["ask"]), "answered");
+    assert_eq!(s(&r, &["answer", "done"]), "\u{1b}[2Jwiped \\ a\u{200b}b");
+    let markdown = s(&ran.out, &["markdown"]).to_string();
+    assert!(
+        markdown.contains("[answered]: DONE: \\x1b[2Jwiped \\\\ a\\u200bb | PLAN: x"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains('\u{1b}') && !markdown.contains('\u{200b}'));
+    let mut steering = status("working", AFTER);
+    set(&mut steering, &["state"], Value::str("work\u{1b}[31ming"));
+    fake.set_status(&block, steering);
+    let out = f.cli(&fake, &["standup", "--task", "t1"]).out;
+    let markdown = s(&out, &["markdown"]).to_string();
+    let lines: Vec<&str> = markdown.split('\n').collect();
+    assert_eq!(s(&row(&out), &["state"]), "work\u{1b}[31ming");
+    assert_eq!(
+        lines[..3],
+        [
+            "| role | agent  | state           | sent | delivered | fix | check | open |",
+            "| ---- | ------ | --------------- | ---- | --------- | --- | ----- | ---- |",
+            "| dev  | claude | work\\x1b[31ming | 0    | -         | 0   | -     | 0    |",
+        ]
+    );
+}
+
 #[test]
 fn test_the_question_names_the_labels_and_a_nonce_bound_file() {
     let f = Fixture::new("sa-question");
@@ -1154,4 +1194,37 @@ fn a_standup_row_carries_the_check_verdict_of_its_worker() {
     let out = f.cli(&fake, &["standup", "--task", "t1"]).out;
     assert_eq!(s(&row(&out), &["check"]), "pass");
     assert!(json::dumps(&out).contains("| pass "));
+}
+
+#[test]
+fn test_a_paste_or_enter_that_failed_unreadably_is_unconfirmed_and_opens_an_obligation() {
+    for (paste, keys) in [(Fail::Io, Fail::No), (Fail::No, Fail::Io)] {
+        let f = Fixture::new("sa-io");
+        let fake = FakeRex::new();
+        f.spawned(&fake, "dev", &[]);
+        fake.with(|s| {
+            s.fail_paste = paste;
+            s.fail_keys = keys;
+        });
+        let ran = ask(&f, &fake, "5");
+        assert_eq!(ran.code, 0, "{:?}", ran.err);
+        let r = row(&ran.out);
+        assert_eq!(s(&r, &["ask"]), "unconfirmed", "{paste:?} {keys:?}");
+        assert!(
+            s(&r, &["error"]).contains("Input/output error"),
+            "{}",
+            s(&r, &["error"])
+        );
+        assert_eq!(
+            attention(&f),
+            [("delivery_unconfirmed".to_string(), "dev".to_string())]
+        );
+        // The open obligation keeps a second standup from pasting over the prompt.
+        fake.with(|s| {
+            s.fail_paste = Fail::No;
+            s.fail_keys = Fail::No;
+        });
+        let again = row(&ask(&f, &fake, "5").out);
+        assert_eq!(s(&again, &["ask"]), "not_asked");
+    }
 }

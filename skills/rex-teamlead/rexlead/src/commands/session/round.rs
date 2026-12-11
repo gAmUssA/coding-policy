@@ -54,6 +54,34 @@ fn apply_title(record: &mut Object, title: Option<&Text>) {
     }
 }
 
+fn new_lead_task() -> String {
+    format!(
+        "a new task must not start with `{}`: the lead-marker locks use `lead-<session>.lock` in REX_TEAM_HOME; pick another task id",
+        schema::LEAD_LOCK_PREFIX
+    )
+}
+
+/// Why `up` refuses the `lead-*` task `task`; `None` for a regular-file record that loads,
+/// which predates the refusal and keeps working.
+fn lead_task_refusal(ctx: &Ctx, task: &str) -> Option<String> {
+    let path = ctx.store.path(task);
+    let why = match std::fs::symlink_metadata(&path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some(new_lead_task()),
+        Err(err) => format!("cannot be inspected ({err})"),
+        Ok(info) if info.file_type().is_symlink() => "a symlink".to_string(),
+        Ok(info) if !info.is_file() => "not a regular file".to_string(),
+        Ok(_) => match ctx.store.read(task) {
+            Ok(_) => return None,
+            Err(failure) => format!("not a record that loads ({})", failure.code()),
+        },
+    };
+    Some(format!(
+        "task {task} starts with `{}`, which only an existing record keeps: {} is {why} — restore the record, or pick another task id",
+        schema::LEAD_LOCK_PREFIX,
+        path.display()
+    ))
+}
+
 /// `team up`: open the round's session, or reuse a live one; bind the lead.
 pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let title = match option_text(invocation, "--title") {
@@ -64,6 +92,11 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         None => None,
     };
     let task = task(invocation);
+    let lead_task = !crate::cli::valid_new_task(std::ffi::OsStr::new(&task));
+    // Refused before its lock exists: the lock itself is what collides with a lead marker's.
+    if lead_task && let Some(refusal) = lead_task_refusal(ctx, &task) {
+        return Err(Failure::Usage(refusal));
+    }
     let team = Team::new(ctx);
     let lock = ctx.store.lock(&task, true)?;
     let given = invocation.text("--repo").unwrap_or_default().to_os_string();
@@ -72,6 +105,10 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let repo_text = path_text(&repo);
     let mut record = match ctx.store.load(&task, true) {
         Ok(record) => Some(record),
+        // A `lead-*` record gone since the look above is never created again.
+        Err(LoadError::Failed(Failure::Team { code, .. })) if code == "no_task" && lead_task => {
+            return Err(Failure::Usage(new_lead_task()));
+        }
         Err(LoadError::Failed(Failure::Team { code, .. })) if code == "no_task" => None,
         Err(err) => return Err(err.into()),
     };

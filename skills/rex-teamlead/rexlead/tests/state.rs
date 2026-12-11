@@ -26,6 +26,16 @@ fn test_missing_task_is_named_with_the_fix() {
     assert!(message(&err).contains("team up --task t1"));
 }
 
+/// A schema 14 record named `lead-x`, saved before `up` refused the prefix, still reads.
+#[test]
+fn test_an_existing_record_in_the_lead_lock_namespace_is_addressable() {
+    let scratch = Scratch::new("lead-record");
+    scratch.put("lead-x", &spawned("lead-x", &scratch.0));
+    let (exit, out, err, _) = scratch.cli(&["ledger", "--task", "lead-x"]);
+    assert_eq!((exit, &err), (0, &Value::Null));
+    assert_eq!(at(&out, &["task"]), &Value::str("lead-x"));
+}
+
 /// test_team.py StateTest.test_record_versions_and_shapes
 #[test]
 fn test_record_versions_and_shapes() {

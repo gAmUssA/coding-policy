@@ -1,8 +1,8 @@
 //! The task records: `team.py` `Store`, file for file.
 //!
 //! One record per task at `<home>/<task>.json`, written whole: a uniquely
-//! named temporary file in the same directory, flushed to disk, then renamed
-//! over the record. Writers serialise on `flock(2)` of `<home>/<task>.lock`,
+//! named temporary file in the same directory, flushed to disk, renamed
+//! over the record, and the directory flushed. Writers serialise on `flock(2)` of `<home>/<task>.lock`,
 //! the same file and lock Python takes, so Python and Rust exclude each
 //! other. A lock is reentrant within a thread. A current-version read takes
 //! no lock; an older record is migrated by its owner under the lock, on a
@@ -47,10 +47,14 @@ struct Held {
     count: usize,
 }
 
+/// How a save flushes the records directory: `File::sync_all`, or a test's failing stand-in.
+pub type DirectorySync = fn(&File) -> io::Result<()>;
+
 /// The records under one home directory.
 pub struct Store {
     home: PathBuf,
     held: Mutex<HashMap<(ThreadId, String), Held>>,
+    directory_sync: DirectorySync,
 }
 
 /// A held lock, released when the last guard of its thread drops.
@@ -123,7 +127,13 @@ impl Store {
         Store {
             home: python_path(home.as_ref()),
             held: Mutex::new(HashMap::new()),
+            directory_sync: File::sync_all,
         }
+    }
+
+    /// Replace how a save flushes the records directory: the filesystem seam the tests fail on purpose.
+    pub fn set_directory_sync(&mut self, sync: DirectorySync) {
+        self.directory_sync = sync;
     }
 
     pub fn home(&self) -> &Path {
@@ -280,7 +290,7 @@ impl Store {
     }
 
     /// Write `record` whole under its task's lock: a temporary file of its
-    /// own, synced, then renamed over the record.
+    /// own, synced, then renamed over the record, then the directory synced.
     pub fn save(&self, record: &Object, lock: &Lock<'_>) -> Result<(), Failure> {
         let task = record
             .get("task")
@@ -291,6 +301,8 @@ impl Store {
             return Err(Failure::internal("AssertionError"));
         }
         fs::create_dir_all(&self.home)?;
+        // Opened before anything is written: a directory that cannot be synced fails the save with the record untouched.
+        let directory = File::open(&self.home)?;
         let path = self.path(task);
         let text = json::dumps_indent(&Value::Object(record.clone())) + "\n";
         // A temporary file of its own: two saves at once never replace each other's half-written file.
@@ -318,6 +330,8 @@ impl Store {
                 _ => return Err(err.into()),
             }
         }
+        // The rename is durable only once the directory entry is: without this a power loss can roll the record back.
+        (self.directory_sync)(&directory)?;
         Ok(())
     }
 
@@ -425,6 +439,61 @@ mod tests {
                 "{given}"
             );
         }
+    }
+
+    /// A save syncs the records directory after its rename: a directory that
+    /// cannot be opened to sync fails the save before the record is replaced.
+    #[test]
+    fn a_save_that_cannot_sync_the_records_directory_fails_and_keeps_the_record() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("rexlead-store-sync-{}", std::process::id()));
+        fs::create_dir_all(&home).expect("home");
+        let store = Store::new(&home);
+        let lock = store.lock("t1", true).expect("lock");
+        store
+            .save(&Object::from_pairs([("task", Value::str("t1"))]), &lock)
+            .expect("first save");
+        let first = fs::read_to_string(store.path("t1")).expect("record");
+        // Write and search only: files can still be created and renamed, the directory cannot be opened.
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o300)).expect("chmod");
+        let second = store.save(
+            &Object::from_pairs([("task", Value::str("t1")), ("n", Value::int(2))]),
+            &lock,
+        );
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).expect("chmod back");
+        let kept = fs::read_to_string(store.path("t1")).expect("record");
+        let leftovers: Vec<_> = fs::read_dir(&home)
+            .expect("list")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().ends_with(".tmp"))
+            .collect();
+        drop(lock);
+        fs::remove_dir_all(&home).expect("clean");
+        assert_eq!(
+            second.map_err(|f| f.code().to_string()),
+            Err("io_failed".to_string())
+        );
+        assert_eq!((kept, leftovers.len()), (first, 0));
+    }
+
+    /// The directory is flushed after the rename: a flush that fails is the save's failure, and the record is already replaced.
+    #[test]
+    fn a_failed_directory_sync_after_the_rename_fails_the_save_with_the_record_published() {
+        let home = std::env::temp_dir().join(format!("rexlead-store-flush-{}", std::process::id()));
+        fs::create_dir_all(&home).expect("home");
+        let mut store = Store::new(&home);
+        store.set_directory_sync(|_| Err(io::Error::from_raw_os_error(libc::EIO)));
+        let lock = store.lock("t1", true).expect("lock");
+        let saved = store.save(&Object::from_pairs([("task", Value::str("t1"))]), &lock);
+        let published = fs::read_to_string(store.path("t1")).expect("record");
+        drop(lock);
+        fs::remove_dir_all(&home).expect("clean");
+        assert_eq!(
+            saved.map_err(|f| f.code().to_string()),
+            Err("io_failed".to_string())
+        );
+        assert!(published.contains("\"task\": \"t1\""), "{published}");
     }
 
     #[test]
