@@ -183,7 +183,8 @@ OS="$(uname -s)" || die "cannot read the host OS with uname -s"
 if [[ "$OS" == Darwin ]]; then
   mkdir "$TMP/acl-records" || die "cannot create $TMP/acl-records"
   echo '{}' > "$TMP/acl-records/alpha.json" || die "cannot write an ACL record"
-  chmod +a "$(id -un) deny readattr" "$TMP/acl-records" || die "cannot set the readattr ACL on $TMP/acl-records"
+  ME="$(id -un)" || die "cannot read the current user with id -un"
+  chmod +a "$ME deny readattr" "$TMP/acl-records" || die "cannot set the readattr ACL on $TMP/acl-records"
   check_run "cold, a records directory hidden by a deny-readattr ACL" "$COLD" run "$TMP/acl-records"
   chmod -N "$TMP/acl-records" || die "cannot clear the ACL on $TMP/acl-records"
 else
