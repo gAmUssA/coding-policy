@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Outcome-based tests for hooks/codex-session-start.sh, run the way Codex runs
+# it: the SessionStart JSON on stdin, an optional hook filename in argv, the
+# native hookSpecificOutput on stdout. The script, bounded-run.sh and a fixture
+# manifest, rules and child hooks are copied into a temp plugin whose path
+# holds a space. Plus package checks over hooks/hooks.json and the manifests.
+#
+# The harness drops `set -e` to aggregate results, so every fixture-setup
+# command is checked explicitly (rules/error-handling.md aggregate-reporting
+# carve-out).
+#
+# Run: bash hooks/tests/test_codex_session_start.sh
+set -uo pipefail
+
+SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
+unset TEST_SUMMARY_TOKEN
+
+die() { echo "fatal: $*" >&2; exit 2; }
+cleanup() { [[ -n "${TMP:-}" ]] && ! rm -rf "$TMP" && echo "warn: could not remove $TMP" >&2; return 0; }
+pass() { PASS=$((PASS+1)); }
+fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
+
+EVENT='{"hook_event_name":"SessionStart","cwd":"/fixture/repository"}'
+
+# <name> <expected> <actual>
+check_eq() { if [[ "$2" == "$3" ]]; then pass; else fail "$1: expected [$2], got [$3]"; fi; }
+# <name> <haystack> <needle>
+check_has() { if [[ "$2" == *"$3"* ]]; then pass; else fail "$1: expected [$3] in [$2]"; fi; }
+
+mk_plugin() { # <dir>
+  mkdir -p "$1/hooks" "$1/rules" "$1/.tessl-plugin" || die "cannot create $1"
+  cp "$REPO/hooks/codex-session-start.sh" "$REPO/hooks/bounded-run.sh" "$1/hooks/" || die "cannot copy the hooks"
+  printf '%s\n' '{"version":"1.2.3","rules":["rules/always.md","rules/scoped.md"]}' > "$1/.tessl-plugin/plugin.json" || die "manifest"
+  printf 'check.sh\n' > "$1/hooks/session-start-hooks.txt" || die "list"
+  printf -- '---\nalwaysApply: true\n---\n# Always\n' > "$1/rules/always.md" || die "always"
+  printf -- '---\nalwaysApply: false\napplyTo: "hooks/** — editing hooks"\n---\n# Scoped\n' > "$1/rules/scoped.md" || die "scoped"
+}
+
+# run_hook <plugin> <event> [args...]: sets OUT, ERR, RC.
+run_hook() {
+  local plugin="$1" event="$2"; shift 2
+  OUT="$(printf '%s' "$event" | bash "$plugin/hooks/codex-session-start.sh" "$@" 2>"$TMP/err")"
+  RC=$?
+  ERR="$(cat "$TMP/err")"
+}
+
+main() {
+  REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)" || die "cannot resolve the repository"
+  command -v jq >/dev/null 2>&1 || die "jq is required"
+  TMP="$(mktemp -d)" || die "cannot create a temp directory"
+  trap cleanup EXIT
+  PASS=0; FAIL=0
+  local plugin="$TMP/plugin with spaces" text
+
+  echo "== 1. context names the version, paths and scopes =="
+  mk_plugin "$plugin"
+  root="$(cd "$plugin" && pwd -P)"
+  run_hook "$plugin" "$EVENT"
+  check_eq "1 exit" 0 "$RC"
+  text="$(jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT")"
+  check_eq "1 event name" SessionStart "$(jq -r '.hookSpecificOutput.hookEventName' <<<"$OUT")"
+  check_has "1 version" "$text" "gamussa/coding-policy 1.2.3"
+  check_has "1 always" "$text" "$root/rules/always.md (always-on)"
+  check_has "1 scoped" "$text" "$root/rules/scoped.md (conditional; read frontmatter scope)"
+  check_has "1 path adapter" "$text" "use this installed plugin root instead"
+
+  echo "== 2. other events are silent =="
+  run_hook "$plugin" '{"hook_event_name":"Stop"}'
+  check_eq "2" "0|||" "$RC|$OUT|$ERR|"
+
+  echo "== 3. invalid input is reported =="
+  run_hook "$plugin" '[]'
+  check_eq "3 exit" 1 "$RC"; check_has "3" "$ERR" "JSON object"
+  run_hook "$plugin" 'not json'
+  check_eq "3b exit" 1 "$RC"; check_has "3b" "$ERR" "JSON object"
+
+  echo "== 4. a missing rule is reported, nothing on stdout =="
+  mk_plugin "$plugin"; rm "$plugin/rules/always.md" || die "rm"
+  run_hook "$plugin" "$EVENT"
+  check_eq "4 exit" 1 "$RC"; check_has "4" "$ERR" "inspect the plugin installation"; check_eq "4 stdout" "" "$OUT"
+
+  echo "== 5. a conditional rule without applyTo is reported =="
+  mk_plugin "$plugin"; printf -- '---\nalwaysApply: false\n---\n' > "$plugin/rules/scoped.md" || die "write"
+  run_hook "$plugin" "$EVENT"
+  check_eq "5 exit" 1 "$RC"; check_has "5" "$ERR" "applyTo"
+
+  echo "== 6. a rule path cannot escape the plugin =="
+  mk_plugin "$plugin"; printf '%s\n' '{"version":"1.2.3","rules":["../outside.md"]}' > "$plugin/.tessl-plugin/plugin.json" || die "write"
+  run_hook "$plugin" "$EVENT"
+  check_eq "6 exit" 1 "$RC"; check_has "6" "$ERR" "escapes the plugin root"
+
+  echo "== 7. a hook outside the list is never executed =="
+  mk_plugin "$plugin"
+  # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
+  printf 'touch "$TESSL_PLUGIN_DIR/ran"\n' > "$plugin/hooks/session-start.sh" || die "write"
+  run_hook "$plugin" "$EVENT" ../check.sh
+  check_eq "7a exit" 1 "$RC"; check_has "7a" "$ERR" "session-start-hooks.txt"
+  run_hook "$plugin" "$EVENT" session-start.sh
+  check_eq "7b exit" 1 "$RC"; check_has "7b" "$ERR" "session-start-hooks.txt"
+  if [[ ! -e "$plugin/ran" ]]; then pass; else fail "7: the unlisted hook ran"; fi
+
+  echo "== 8. a child's context, stdin and plugin dir are preserved =="
+  mk_plugin "$plugin"
+  # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
+  printf 'set -euo pipefail\nevent="$(cat)"\njq -n --arg c "$(jq -r .cwd <<<"$event")|$TESSL_PLUGIN_DIR|$SESSION_START_CHILD_DEADLINE_SEC" %s\n' "'{additionalContext: \$c}'" > "$plugin/hooks/check.sh" || die "write"
+  run_hook "$plugin" "$EVENT" check.sh
+  check_eq "8 exit" 0 "$RC"
+  check_eq "8 context" "/fixture/repository|$root|45" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT")"
+
+  echo "== 9. rex-team-status without a built rexlead reports an unknown state =="
+  mk_plugin "$plugin"; cp "$REPO/hooks/rex-team-status.sh" "$plugin/hooks/" || die "cp"
+  printf 'rex-team-status.sh\n' > "$plugin/hooks/session-start-hooks.txt" || die "list"
+  mkdir "$TMP/records" || die "mkdir"; printf '{}\n' > "$TMP/records/alpha.json" || die "write"
+  OUT="$(printf '%s' "$EVENT" | env -u REX_SESSION -u REX_TEAM_TASK -u REX_TEAM_ROLE REX_BLOCK=block:me REX_TEAM_HOME="$TMP/records" bash "$plugin/hooks/codex-session-start.sh" rex-team-status.sh 2>"$TMP/err")"; RC=$?
+  check_eq "9 exit" 0 "$RC"
+  check_eq "9 context" "Session-start status — rex team: state unknown, no usable rexlead for this plugin version — run any \`rex-team.sh\` command once to build it, then start a new session" \
+    "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT")"
+
+  echo "== 10. a silent child stays silent =="
+  mk_plugin "$plugin"; printf 'exit 0\n' > "$plugin/hooks/check.sh" || die "write"
+  run_hook "$plugin" "$EVENT" check.sh
+  check_eq "10" "0|" "$RC|$OUT"
+
+  echo "== 11. a child failure keeps its status and stderr =="
+  printf "echo 'fixture failure' >&2\nexit 7\n" > "$plugin/hooks/check.sh" || die "write"
+  run_hook "$plugin" "$EVENT" check.sh
+  check_eq "11 exit" 7 "$RC"; check_has "11" "$ERR" "fixture failure"; check_eq "11 stdout" "" "$OUT"
+
+  echo "== 12. malformed child output is reported =="
+  for bad in 'not JSON' '[]' '{"additionalContext":false}'; do
+    printf "printf '%%s\\\\n' '%s'\n" "$bad" > "$plugin/hooks/check.sh" || die "write"
+    run_hook "$plugin" "$EVENT" check.sh
+    check_eq "12 [$bad] exit" 1 "$RC"; check_has "12 [$bad]" "$ERR" "inspect the plugin installation"
+  done
+
+  echo "== 13. a child past its deadline is reported and its group stopped =="
+  # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
+  printf 'sleep 30 &\necho $! > "$TESSL_PLUGIN_DIR/pid"\nwait\n' > "$plugin/hooks/check.sh" || die "write"
+  OUT="$(printf '%s' "$EVENT" | CODEX_SESSION_START_TIMEOUT_SEC=1 bash "$plugin/hooks/codex-session-start.sh" check.sh 2>"$TMP/err")"; RC=$?
+  ERR="$(cat "$TMP/err")"
+  check_eq "13 exit" 1 "$RC"; check_has "13" "$ERR" "timed out"
+  if kill -0 "$(cat "$plugin/pid" 2>/dev/null)" 2>/dev/null; then fail "13: the child's sleep survived the deadline"; else pass; fi
+
+  echo "== 14. hooks.json registers the adapter for every source and the original handlers =="
+  local registered selected
+  registered="$(jq -c '[.hooks.SessionStart[].hooks[].command]' "$REPO/hooks/hooks.json")"
+  for source in startup resume clear compact fork; do
+    selected="$(jq -c --arg s "$source" '[.hooks.SessionStart[] | select((.matcher // "") == "" or (.matcher | split("|") | index($s))) | .hooks[].command]' "$REPO/hooks/hooks.json")"
+    check_eq "14 source $source" "$registered" "$selected"
+  done
+  # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
+  check_has "14 adapter" "$registered" 'bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\"'
+  check_eq "14 handler order" "$(grep -v '^[[:space:]]*$' "$REPO/hooks/session-start-hooks.txt" | paste -sd, -)" \
+    "$(jq -r '[.hooks.SessionStart[].hooks[].command | split(" ") | last | select(endswith(".sh\"") or endswith(".sh")) | gsub("\""; "") | select(. != "${PLUGIN_ROOT}/hooks/codex-session-start.sh")] | join(",")' "$REPO/hooks/hooks.json" | sed 's/.*\///')"
+
+  echo "== 15. the Codex manifest matches the Tessl manifest =="
+  check_eq "15 version" "$(jq -r .version "$REPO/.tessl-plugin/plugin.json")" "$(jq -r '.version | split("+")[0]' "$REPO/.codex-plugin/plugin.json")"
+  check_eq "15 name" gamussa-coding-policy "$(jq -r .name "$REPO/.codex-plugin/plugin.json")"
+  check_eq "15 skills" "$(jq -r '.skills[]' "$REPO/.tessl-plugin/plugin.json" | sort | paste -sd, -)" \
+    "$(cd "$REPO" && for f in skills/*/SKILL.md; do dirname "$f"; done | sort | paste -sd, -)"
+
+  echo "== 16. the Stop handlers match Tessl's native Codex Stop hooks =="
+  check_eq "16" "$(jq -c '[.nativeHooks.codex.Stop[].hooks[].command | gsub("\\$\\{TESSL_PLUGIN_DIR\\}"; "${PLUGIN_ROOT}")]' "$REPO/.tessl-plugin/plugin.json")" \
+    "$(jq -c '[.hooks.Stop[].hooks[].command]' "$REPO/hooks/hooks.json")"
+
+  echo "test-summary: passed=$PASS failed=$FAIL token=$SUMMARY_TOKEN"
+  (( FAIL == 0 ))
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

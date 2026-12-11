@@ -79,7 +79,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Choose 
 | [rex-team-status](hooks/rex-team-status.sh) | SessionStart | In a Rex terminal, names each live team worker as `<task>/<role> (<agent>) <state>` from the task records and Rex's program status, through the `rexlead` binary `rex-team.sh` built (it never builds it). Reads only; silent in a worker's terminal and when no worker is live. With no usable `rexlead` it reports the team state as unknown whenever task records may exist ([ADR 0052](docs/adr/0052-rex-team-session-start-status-in-rust.md)). |
 | [stop-handoff-hygiene](hooks/stop-handoff-hygiene.sh) | Stop (Claude Code + Codex) | Blocks the handoff once on leftover merged branches, spent worktrees (clean and holding nothing the default branch lacks, pushed or not), or shellcheck (warning and above) or pyright findings in the changed set. With `STOP_HYGIENE_RUST=1` it also blocks on `cargo fmt --check` and clippy findings, and a cargo call past its deadline is a note. Dirty, unmerged, locked, and detached worktrees, a dirty tree, and shellcheck info/style notes are reported, not blocked. |
 | [rex-team-stop](hooks/rex-team-stop.sh) | Stop (Claude Code + Codex) | Gates the Rex lead whose terminal `team up` bound to a task (`lead_session` equals `REX_SESSION`) while a worker's latest assignment has no delivered report or an obligation is open; a stowed handoff note newer than all of them releases it. Blocks once per handoff chain and reads task records and lead markers only; when it cannot run or read a record it holds a lead once with a structured block (a lead is a terminal where `team up` ran), and never a worker or any other terminal. It runs the `rexlead-stop` binary `rex-team.sh` built and never builds it ([ADR 0027](docs/adr/0027-rex-supervision-stop-gate.md), [ADR 0029](docs/adr/0029-rex-stop-gate-failure-handling.md), [ADR 0049](docs/adr/0049-rexlead-cutover-to-rust.md)). |
-| [codex-session-start](hooks/codex-session-start.py) | SessionStart (Codex plugin) | Identifies rule paths and scopes, maps co-shipped script paths, and translates each hook in `hooks/session-start-hooks.txt` into native Codex context. Registered in [hooks/hooks.json](hooks/hooks.json). |
+| [codex-session-start](hooks/codex-session-start.sh) | SessionStart (Codex plugin) | Identifies rule paths and scopes, maps co-shipped script paths, and translates each hook in `hooks/session-start-hooks.txt` into native Codex context. Registered in [hooks/hooks.json](hooks/hooks.json). |
 
 ## Philosophy
 
@@ -102,7 +102,6 @@ uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tes
 tessl plugin lint                 # manifest and structure
 ```
 
-The direct-Python exception covers `hooks/hooks.json` invoking `hooks/codex-session-start.py`. This standard-library-only runtime hook runs in consumer sessions before developer tooling is available. It uses an existing Python 3.11+ interpreter; hook execution must not install tools or download Python.
 
 Every PR that changes shipped content adds a changelog fragment, `changelog.d/<name>.md`, carrying its semver `bump` and its CHANGELOG entry (format: [changelog.d/README.md](changelog.d/README.md)). A PR never edits a manifest `version` or adds a `## <version>` heading; `scripts/check-changelog-fragment.sh` enforces both in CI:
 
