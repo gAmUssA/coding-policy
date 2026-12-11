@@ -26,12 +26,18 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - Risk: ACR is pre-alpha ("expect breaking changes before 1.0"); the manifest and CLI can move.
 
 ## Not done, needs the operator
-- `acr` is not installed (`brew install jbaruch/agentic-context-registry/acr` is a machine-level install). Run the dry-run in a scratch clone, never in this checkout.
+- Ran in a scratch clone only; this checkout was never touched.
 
-- [ ] Operator decision: install `acr` (brew) and confirm dual publishing first
-- [ ] Dry-run `acr migrate tessl-plugin . --acr-only --dry-run --json` in a scratch clone and record the refusals
+- [x] Operator decision: install `acr` (done 2026-12-11, acr 0.14.0 via brew; dual publishing first remains the plan)
+- [x] Dry-run in a scratch clone, refusals recorded below
 - [ ] Map hooks (SessionStart, Stop, Codex) onto ACR's adapters and the per-agent limits
 - [ ] Decide the publish path (keep `changelog.d/` assembler plus a tag, or ACR `publish-from-branch.yml`)
 - [ ] ADR: Tessl registry replaced by ACR GitHub Releases; update `rules/ci-safety.md`, `skills/release`, `rules/dependency-management.md`
 - [ ] Consumer migration: `skills/onboard-repo`, the freshness hooks, `docs/consumer-setup.md`
 - [ ] Rust crate build under an ACR realization
+
+## Dry-run findings (acr 0.14.0, 2026-12-11, scratch clone of main at 98c623e)
+- `--acr-only` refuses: `unsupported_semantic_conversion`, 177 files block. Counts by reason: 99 owned references that are not a complete declared file path (ADRs, beans, CHANGELOG, skill docs, tests), 18 Tessl configuration or manifest access with an unresolved state dependency, 15 literal Tessl commands with an unresolved execution context, 13 `tessl install` leaving identity or version unresolved (README), 12 owned references in an unsupported context, 5 Tessl hosted publication with no local validation equivalent, 5 retired `.tessl-plugin` directory accesses, 4 Tessl environment accesses. By area: `docs/adr` 31, `skills/release` 24, `skills/rex-teamlead` 22, `skills/onboard-repo` 10, `scripts/tests` 10, `hooks/tests` 8.
+- `.github/workflows/publish.yml` and `tests.yml` are "not the recognized standalone publisher": reviewed input cannot edit workflows, so the publish path is a manual migration.
+- Default dual mode refuses on two checks, in this order: `invalid_source` (the manifest repository `https://github.com/gAmUssA/coding-policy` must equal `https://github.com/gamussa/coding-policy`, a case-sensitive compare against the Tessl name; lowercasing it in the scratch copy passed that check), then `agent_widening`: `nativeHooks` for `hooks/rex-team-stop.sh` run on claude-code and codex, and converting would also fire on cursor. The entry must move into consensus `hooks` before conversion.
+- Reading: the cheapest first PR is manifest-only (lowercase repository, move `rex-team-stop.sh` into consensus hooks or accept widening), then dual-publish. The 99 owned-reference blockers are mostly historical prose (ADRs, CHANGELOG, beans) and need reviewed conversion input or archiving.
