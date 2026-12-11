@@ -164,6 +164,16 @@ main() {
     if [[ $RC -eq 1 ]] && grep -q "agent-plugin.yaml: it must carry exactly one top-level 'version: MAJOR.MINOR.PATCH' line" <<<"$ERR"; then pass
     else fail "acr bad version line [$bad]: RC=$RC ERR=$ERR"; fi
   done
+  # 7f. deleting the optional ACR manifest: no version-edit error, but it is shipped content
+  repo "$TMP/7f"; acr_manifest "$TMP/7f" $'schemaVersion: 2\nversion: 0.8.5\n'
+  git -C "$TMP/7f" rm -q agent-plugin.yaml || { echo "fatal: cannot remove the manifest in $TMP/7f" >&2; exit 2; }
+  commit "$TMP/7f"; run "$TMP/7f"
+  if [[ $RC -eq 1 ]] && ! grep -q 'version changed' <<<"$ERR" && grep -q 'no valid changelog fragment' <<<"$ERR"; then pass
+  else fail "acr manifest deleted without fragment: RC=$RC ERR=$ERR"; fi
+  printf '%s' "$VALID_FRAGMENT" > "$TMP/7f/changelog.d/z.md"; commit "$TMP/7f"; run "$TMP/7f"
+  if [[ $RC -eq 0 ]] && jq -e '.ok' <<<"$OUT" >/dev/null 2>&1; then pass
+  else fail "acr manifest deleted with fragment: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
   repo "$TMP/7e"; printf '%s' "$VALID_FRAGMENT" > "$TMP/7e/changelog.d/x.md"
   printf 'schemaVersion: 2\nversion: 0.8.5\n' > "$TMP/7e/agent-plugin.yaml"; commit "$TMP/7e"
   run "$TMP/7e"

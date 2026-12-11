@@ -281,10 +281,16 @@ main() {
     errors+=("shipped content changed (${shipped[*]}) but the PR adds no valid changelog fragment — add ${FRAGMENT_DIR}/<name>.md with 'bump: patch|minor|major' front matter and a '### <Section>' body (format: ${FRAGMENT_README})")
   fi
 
-  local m old new
+  local m old new gone
   for m in "${MANIFESTS[@]}"; do
     old=$(manifest_version "$mb" "$m") || return 2
     new=$(manifest_version "$head" "$m") || return 2
+    # The ACR manifest is optional: deleting the whole file is a shipped change
+    # (it needs a fragment), not a version edit.
+    if [[ "$m" == "agent-plugin.yaml" ]]; then
+      gone=$(entry_mode "$head" "$m") || return 2
+      if [[ -z "$gone" ]]; then continue; fi
+    fi
     # A removed or nulled version reads as empty; it is a change like any
     # other, and the post-merge assembler would fail on it.
     if [[ -n "$old" && "$old" != "$new" ]]; then
@@ -292,8 +298,9 @@ main() {
     fi
   done
 
-  local am="agent-plugin.yaml"
-  if git cat-file -e "${head}:${am}" 2>/dev/null; then
+  local am="agent-plugin.yaml" am_mode
+  am_mode=$(entry_mode "$head" "$am") || return 2
+  if [[ -n "$am_mode" ]]; then
     if ! git show "${head}:${am}" | acr_manifest_text_ok; then
       errors+=("${am}: it must carry exactly one top-level 'version: MAJOR.MINOR.PATCH' line — fix it; the publish workflow rejects anything else after merge")
     fi
