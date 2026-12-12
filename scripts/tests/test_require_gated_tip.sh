@@ -13,6 +13,8 @@ unset TEST_SUMMARY_TOKEN
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/require-gated-tip.sh"
 [[ -f "$SCRIPT" && -r "$SCRIPT" ]] || { echo "fatal: script not readable at $SCRIPT" >&2; exit 2; }
 
+command -v jq >/dev/null 2>&1 || { echo "fatal: jq required" >&2; exit 2; }
+
 PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  FAIL: $1" >&2; }
@@ -26,11 +28,11 @@ run() {
 
 main() {
   run false ""
-  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "retry, nothing assembled: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 0 ]] && jq -e '.proceed == true' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "retry, nothing assembled: RC=$RC ERR=$ERR"; fi
   run false true
   if [[ $RC -eq 1 ]] && grep -q "nothing was assembled" <<<"$ERR"; then pass; else fail "no assembly but landed set: RC=$RC ERR=$ERR"; fi
   run true false
-  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "assembled, did not land: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 0 ]] && jq -e '.proceed == true' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "assembled, did not land: RC=$RC ERR=$ERR"; fi
   run true true
   if [[ $RC -eq 1 ]] && grep -q 're-run ALL jobs' <<<"$ERR"; then pass; else fail "landed: RC=$RC ERR=$ERR"; fi
   run true ""
