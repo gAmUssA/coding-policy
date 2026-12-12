@@ -33,18 +33,37 @@ readonly NAME_RE='^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$'
 ERRORS=()
 err() { ERRORS+=("$1"); }
 
-# front_matter_field <file> <key> -> the key's raw value from the opening front matter block
+# front_matter_closed <file>: succeeds only when line 1 opens a front matter block that a later line closes
+front_matter_closed() {
+  awk 'NR == 1 && $0 != "---" { bad = 1; exit } NR > 1 && $0 == "---" { ok = 1; exit } END { exit !(ok && !bad) }' "$1"
+}
+
+# front_matter_field <file> <key> -> the key's resolved value: inline text, or the first
+# non-blank indented line of a block scalar (`>`, `|`) or nested value; empty when none
 front_matter_field() {
   awk -v key="$2" '
     NR == 1 { if ($0 != "---") exit; infm = 1; next }
     infm && $0 == "---" { exit }
-    infm && index($0, key ":") == 1 { sub("^" key ":[ ]*", ""); print; found = 1; exit }
+    infm && !hit && index($0, key ":") == 1 {
+      v = $0; sub("^" key ":[ ]*", "", v)
+      if (v != "" && v !~ /^[>|][-+0-9]*$/) { print v; exit }
+      hit = 1; next
+    }
+    infm && hit {
+      if ($0 ~ /^[ \t]+[^ \t]/) { sub(/^[ \t]+/, ""); print; exit }
+      if ($0 ~ /^[ \t]*$/) next
+      exit
+    }
   ' "$1"
 }
 
 check_skill() {
   local dir="$1" skill="$1/SKILL.md" fname fdesc
   if [[ ! -f "$skill" ]]; then err "skill ${dir}: SKILL.md is missing — add it or drop the entry from ${TESSL}"; return 0; fi
+  if ! front_matter_closed "$skill"; then
+    err "skill ${dir}: SKILL.md front matter is missing or never closed — open and close it with '---' lines"
+    return 0
+  fi
   fname=$(front_matter_field "$skill" name)
   fdesc=$(front_matter_field "$skill" description)
   if [[ "$fname" != "$(basename "$dir")" ]]; then

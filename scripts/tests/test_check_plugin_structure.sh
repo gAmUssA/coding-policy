@@ -15,6 +15,8 @@
 #   9. ACR version differs, declared path absent -> exit 1, both reported
 #   9b. rules a string, skills a boolean         -> exit 1 each
 #   9d. codex manifest missing                   -> exit 1
+#   9e. front matter never closed                -> exit 1
+#   9f. description block scalar with no text    -> exit 1
 #  10. no tessl manifest                         -> exit 2, empty stdout
 #  11. this repository                           -> exit 0
 #
@@ -97,6 +99,12 @@ main() {
 
   tree "$TMP/9c"; retype "$TMP/9c" '.skills = true'; run "$TMP/9c"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("skills. must be an array")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "boolean skills: RC=$RC OUT=$OUT"; fi
+
+  tree "$TMP/9e"; printf -- '---\nname: demo\ndescription: >\n' > "$TMP/9e/skills/demo/SKILL.md"; run "$TMP/9e"
+  if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("never closed")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "unclosed front matter: RC=$RC OUT=$OUT"; fi
+
+  tree "$TMP/9f"; printf -- '---\nname: demo\ndescription: >\n---\n# Demo\n' > "$TMP/9f/skills/demo/SKILL.md"; run "$TMP/9f"
+  if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("no description")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "empty block description: RC=$RC OUT=$OUT"; fi
 
   tree "$TMP/9d"; rm "$TMP/9d/.codex-plugin/plugin.json"; run "$TMP/9d"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("codex-plugin/plugin.json is missing")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "missing codex manifest: RC=$RC OUT=$OUT"; fi

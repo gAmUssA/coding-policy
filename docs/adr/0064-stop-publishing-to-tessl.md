@@ -28,7 +28,7 @@ Stop publishing to Tessl and keep assigning versions. This supersedes ADR 0063, 
 - `.github/workflows/tests.yml` replaces the Tessl lint job with `scripts/check-plugin-structure.sh` in the diagnostics job: manifest fields, declared rules and skills, skill front matter, version agreement across the manifests.
 - `scripts/assemble-release.sh` no longer reads the registry. The next version is the highest manifest version bumped by the highest pending level; its output carries no `registry` or `publish`.
 - `scripts/publish-plugin.sh` and its tests are removed. `scripts/bundle-rexlead.sh` stays for a later publish path.
-- `skills/release` Step 3 names a Tessl channel only for a publish path that calls `tessl plugin publish`, and gives a repo with no channel the ordinary-repo confirmation in Step 7. `rules/ci-safety.md` keeps the Tessl and GitHub-release forms for any plugin repo that publishes. `rules/context-artifacts.md` Versioning and CHANGELOG defines a repo with no publication channel: it assigns versions and publishes nothing.
+- `skills/release` Step 3 names a Tessl channel only for a publish path that calls `tessl plugin publish`, and gives an assign-on-merge repo with no channel a Step 7 confirmation of the assigning run (resolved by workflow and merge SHA, concluded `success`, release commit on `main`). `rules/ci-safety.md` keeps the Tessl and GitHub-release forms for any plugin repo that publishes. `rules/context-artifacts.md` Versioning and CHANGELOG defines a repo with no publication channel: it assigns versions and publishes nothing.
 
 ## Consequences
 
