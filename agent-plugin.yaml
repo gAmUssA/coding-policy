@@ -1,6 +1,6 @@
 schemaVersion: 2
 name: gamussa/coding-policy
-version: 3.13.0
+version: 3.14.0
 description: "Coding policy for AI agents: language-agnostic quality rules, autonomous shipping discipline, release and Rex team skills."
 source:
   repository: https://github.com/gamussa/coding-policy

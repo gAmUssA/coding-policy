@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.14.0 — 2026-12-12
+
+### Fixed
+
+- Check the reviewed head, actual PR base and expected push runs for the merge commit before cleanup. Discover expected workflows from the merged YAML with Ruby’s standard library (ADR 0069). Distinguish PR-only workflows from a missing push run.
+
 ## 3.13.0 — 2026-12-12
 
 ### Changed
