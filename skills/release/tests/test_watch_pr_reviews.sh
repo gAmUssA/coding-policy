@@ -960,6 +960,28 @@ test_e2e_later_pending_keeps_unowed_block() {
 }
 run "e2e: a later PENDING review does not hide an unowed block" test_e2e_later_pending_keeps_unowed_block
 
+# A dismissal is not an all-clear: a separate later DISMISSED review leaves
+# the earlier live CHANGES_REQUESTED gating.
+test_e2e_later_dismissed_review_keeps_unowed_block() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews \
+        "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix"),$(old_review 2 DISMISSED 01 "${CODEX_MARK} All rules pass.")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '["codex-policy"]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: a later separate DISMISSED review does not hide an unowed block" test_e2e_later_dismissed_review_keeps_unowed_block
+
+# The original request itself dismissed: no block remains.
+test_e2e_dismissed_request_clears_unowed_block() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 DISMISSED 00 "${CODEX_MARK} Fix")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "ready" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '[]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: a dismissed original request leaves no unowed block" test_e2e_dismissed_request_clears_unowed_block
+
 test_e2e_stale_positive_unenrolled_ready() {
   local out rc=0
   out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 COMMENTED 00 "${CODEX_MARK} All rules pass.")]") || rc=$?

@@ -40,7 +40,7 @@
 #     "no_hosted_gate": {"eligible": bool, "blockers": ["..."],
 #                        "local_checks_head": "<SHA>|null", "local_checks_match": bool},
 #     "unowed_lane_blocks": ["<lane>"],  // gating lanes not expected on this
-#                              // PR whose latest review, on any commit, is an
+#                              // PR whose latest verdict, on any commit, is an
 #                              // unresolved CHANGES_REQUESTED
 #     "stale_lane_blocks": N,  // lane CHANGES_REQUESTED reviews a later same-lane
 #                              // all-clear superseded; dismiss-stale-reviews.sh

@@ -48,7 +48,9 @@
 #                           COMMENTED or APPROVED from the same lane superseded
 #                           (the reviews dismiss-stale-reviews.sh dismisses);
 #                           `unresolved_lane_blocks($cfg)` lists each gating
-#                           lane whose latest review, PENDING ignored, is
+#                           lane whose latest verdict (CHANGES_REQUESTED,
+#                           APPROVED or COMMENTED only; a separate PENDING or
+#                           DISMISSED review is not an all-clear) is
 #                           CHANGES_REQUESTED on any commit
 # Usage (executed): review-lanes.sh
 # Out:   the lane config JSON on stdout:
@@ -116,7 +118,7 @@ def stale_lane_blocks($cfg):
           then [.[:-1][] | select(.state == "CHANGES_REQUESTED")] | length else 0 end)
   | add // 0;
 def unresolved_lane_blocks($cfg):
-  [.[] | select(type == "object") | select(.state != "PENDING")
+  [.[] | select(type == "object") | select(.state | IN("CHANGES_REQUESTED", "APPROVED", "COMMENTED"))
    | {state, submitted_at, lane: review_lane($cfg)} | select(.lane != null and $cfg[.lane].gating == true)]
   | group_by(.lane)
   | map(select((max_by(.submitted_at)).state == "CHANGES_REQUESTED") | .[0].lane);
