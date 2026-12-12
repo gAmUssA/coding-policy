@@ -11,7 +11,8 @@
 #   - every `skills` entry names a directory whose SKILL.md opens with
 #     front matter carrying `name:` equal to the directory name and a
 #     `description:`
-#   - .codex-plugin/plugin.json is valid JSON and carries the same version
+#   - .codex-plugin/plugin.json exists, is valid JSON and carries the same version
+#   - `rules` and `skills` are arrays of strings; any other shape is an error
 #   - a root agent-plugin.yaml, when present, carries the same version and every
 #     `path:` it declares exists
 #
@@ -60,7 +61,7 @@ main() {
   cd "$root" || { echo "error: cannot enter ${root}" >&2; return 2; }
   [[ -f "$TESSL" ]] || { echo "error: ${TESSL} not found under $(pwd) — run from the plugin repo root or pass its path" >&2; return 2; }
 
-  local version="" name desc p
+  local version="" name desc p field
   if ! jq -e . "$TESSL" >/dev/null 2>&1; then
     err "${TESSL} is not valid JSON"
   else
@@ -68,22 +69,32 @@ main() {
     [[ "$name" =~ $NAME_RE ]] || err "${TESSL}: name '${name}' is not <workspace>/<plugin> in lower case"
     [[ "$version" =~ $VERSION_RE ]] || err "${TESSL}: version '${version}' is not MAJOR.MINOR.PATCH"
     [[ -n "$desc" ]] || err "${TESSL}: description is empty"
-    while IFS= read -r p; do
-      [[ -z "$p" ]] && continue
-      [[ -f "$p" ]] || err "${TESSL}: rule '${p}' is not a file"
-    done < <(jq -r '(.rules // [])[]' "$TESSL")
-    while IFS= read -r p; do
-      [[ -z "$p" ]] && continue
-      check_skill "$p"
-    done < <(jq -r '(.skills // [])[]' "$TESSL")
+    local list
+    for field in rules skills; do
+      # A wrong-typed field is an error, never an empty list: the check must reach a verdict.
+      if ! jq -e --arg f "$field" '(.[$f] // []) | type == "array" and all(type == "string")' "$TESSL" >/dev/null 2>&1; then
+        err "${TESSL}: '${field}' must be an array of path strings"
+        continue
+      fi
+      list=$(jq -r --arg f "$field" '(.[$f] // [])[]' "$TESSL") \
+        || { err "${TESSL}: cannot read '${field}'"; continue; }
+      while IFS= read -r p; do
+        [[ -z "$p" ]] && continue
+        if [[ "$field" == rules ]]; then
+          [[ -f "$p" ]] || err "${TESSL}: rule '${p}' is not a file"
+        else
+          check_skill "$p"
+        fi
+      done <<<"$list"
+    done
   fi
 
-  if [[ -f "$CODEX" ]]; then
-    if ! jq -e . "$CODEX" >/dev/null 2>&1; then
-      err "${CODEX} is not valid JSON"
-    elif [[ "$(jq -r '.version // empty' "$CODEX")" != "$version" ]]; then
-      err "${CODEX}: version '$(jq -r '.version // empty' "$CODEX")' differs from ${TESSL} '${version}'"
-    fi
+  if [[ ! -f "$CODEX" ]]; then
+    err "${CODEX} is missing — the release assembler writes both manifests; restore it"
+  elif ! jq -e . "$CODEX" >/dev/null 2>&1; then
+    err "${CODEX} is not valid JSON"
+  elif [[ "$(jq -r '.version // empty' "$CODEX")" != "$version" ]]; then
+    err "${CODEX}: version '$(jq -r '.version // empty' "$CODEX")' differs from ${TESSL} '${version}'"
   fi
 
   if [[ -f "$ACR" ]]; then

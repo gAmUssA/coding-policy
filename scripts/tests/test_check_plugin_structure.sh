@@ -13,6 +13,8 @@
 #   7. bad version and bad name                  -> exit 1, both reported
 #   8. codex version differs                     -> exit 1
 #   9. ACR version differs, declared path absent -> exit 1, both reported
+#   9b. rules a string, skills a boolean         -> exit 1 each
+#   9d. codex manifest missing                   -> exit 1
 #  10. no tessl manifest                         -> exit 2, empty stdout
 #  11. this repository                           -> exit 0
 #
@@ -84,6 +86,15 @@ main() {
   tree "$TMP/9"; printf 'schemaVersion: 2\nversion: 9.9.9\nartifacts:\n  rules:\n    - id: a\n      path: rules/gone.md\n' > "$TMP/9/agent-plugin.yaml"; run "$TMP/9"
   if [[ $RC -eq 1 ]] && jq -e '(.errors | map(test("agent-plugin.yaml: version")) | any) and (.errors | map(test("rules/gone.md. does not exist")) | any)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "acr manifest: RC=$RC OUT=$OUT"; fi
 
+  tree "$TMP/9b"; jq '.rules = "rules/a.md"' "$TMP/9b/.tessl-plugin/plugin.json" > "$TMP/9b.json" && mv "$TMP/9b.json" "$TMP/9b/.tessl-plugin/plugin.json" || fatal "fixture 9b"; run "$TMP/9b"
+  if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("rules. must be an array")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "string rules: RC=$RC OUT=$OUT"; fi
+
+  tree "$TMP/9c"; jq '.skills = true' "$TMP/9c/.tessl-plugin/plugin.json" > "$TMP/9c.json" && mv "$TMP/9c.json" "$TMP/9c/.tessl-plugin/plugin.json" || fatal "fixture 9c"; run "$TMP/9c"
+  if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("skills. must be an array")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "boolean skills: RC=$RC OUT=$OUT"; fi
+
+  tree "$TMP/9d"; rm "$TMP/9d/.codex-plugin/plugin.json"; run "$TMP/9d"
+  if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("codex-plugin/plugin.json is missing")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "missing codex manifest: RC=$RC OUT=$OUT"; fi
+
   mkdir -p "$TMP/10" || fatal "cannot create $TMP/10"; run "$TMP/10"
   if [[ $RC -eq 2 && -z "$OUT" ]] && grep -q 'not found' <<<"$ERR"; then pass; else fail "no manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
@@ -96,4 +107,6 @@ main() {
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
