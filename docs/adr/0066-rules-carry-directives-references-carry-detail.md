@@ -24,7 +24,7 @@ Each rule keeps only its always-on directives: what to do, when, and every MUST 
 
 - A moved sentence keeps its wording; no requirement is weakened or dropped. Deleting a rule or changing what it means needs the operator.
 - The target is at most about 22,000 bytes of rendered `AGENTS.md`, measured by the gate (`acr publish . --dry-run --json` from a clean tagged checkout), never by summing file sizes. Rules are trimmed one logical change per PR, largest first.
-- A moved reference must resolve from an installed package: it is declared under a shipped skill directory and linked by a path that works from a consumer checkout.
+- A moved reference must resolve from an installed package: it sits under a skill directory the ACR manifest declares (`agent-plugin.yaml` now lists `release`, `onboard-repo` and `rex-teamlead`; ADR 0063 had them join one at a time) and is linked by a path that works from a consumer checkout.
 - `scripts/check-rules-budget.sh` and a per-rule byte test hold the result once the trim is done.
 
 ## Consequences
