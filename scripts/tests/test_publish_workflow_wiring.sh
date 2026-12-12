@@ -48,6 +48,14 @@ main() {
   # shellcheck disable=SC2016 # the workflow expression text is the literal expected value
   if [[ "$(step Publish '.env.LANDED // ""')" == '${{ steps.release.outputs.landed }}' ]]; then pass; else fail "LANDED mapping: $(step Publish '.env.LANDED // ""')"; fi
 
+  local bot_name="github-actions[bot]" bot_email="41898282+github-actions[bot]@users.noreply.github.com" var
+  for var in GIT_AUTHOR_NAME GIT_COMMITTER_NAME; do
+    if [[ "$(step Publish ".env.$var // \"\"")" == "$bot_name" ]]; then pass; else fail "$var is not $bot_name"; fi
+  done
+  for var in GIT_AUTHOR_EMAIL GIT_COMMITTER_EMAIL; do
+    if [[ "$(step Publish ".env.$var // \"\"")" == "$bot_email" ]]; then pass; else fail "$var is not $bot_email"; fi
+  done
+
   cond=$(step "Rehearse the ACR publish" '.if // ""')
   run=$(step "Rehearse the ACR publish" '.run // ""')
   if [[ "$cond" == *"github.event_name != 'push'"* && "$run" == *--dry-run* ]]; then pass; else fail "Rehearsal wiring: $cond / $run"; fi

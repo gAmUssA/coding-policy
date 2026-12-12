@@ -163,6 +163,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ASSEMBLED: ${{ steps.assemble.outputs.assembled }}
+          # The annotated release tag needs a committer identity on the runner.
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           LANDED: ${{ steps.release.outputs.landed }}
           REPO: ${{ github.repository }}
         run: |
