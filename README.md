@@ -1,5 +1,7 @@
 # gamussa/coding-policy
 
+[![GitHub release](https://img.shields.io/github/v/release/gAmUssA/coding-policy)](https://github.com/gAmUssA/coding-policy/releases/latest)
+
 Coding policy plugin for Viktor Gamov's AI agents. Language-agnostic code quality rules, autonomous shipping discipline, stack defaults for JVM, Swift, TypeScript, and Python, plus the hooks, reviewer, and release workflow that enforce them.
 
 A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-policy), with code rules, ship-on-green, session hooks and a Codex policy reviewer. Work runs solo by default. Risky changes may prompt one [Rex](skills/rex-teamlead/SKILL.md) suggestion. Only an explicit request starts workers. Versions are assigned on merge from changelog fragments. See [CHANGELOG.md](CHANGELOG.md) for the release history.
@@ -8,7 +10,7 @@ A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-po
 
 ### ACR from a local checkout
 
-From the consumer repository, run `acr install /absolute/path/to/coding-policy --agent codex --freshness none --non-interactive` and `acr realize`. Keep machine-specific local paths out of commits. Use the appropriate adapter for your client. For Antigravity select Codex and Antigravity together with `sharedSkills: true`. See [consumer setup](docs/consumer-setup.md).
+From the consumer root run `bash /absolute/path/to/coding-policy/skills/onboard-repo/setup.sh guidance codex /absolute/path/to/coding-policy` with a clean checkout. The setup script checks the supported ACR version before installation. Keep machine-specific local paths out of commits. Use the appropriate adapter for your client. For Antigravity select Codex and Antigravity together with `sharedSkills: true`. See [consumer setup](docs/consumer-setup.md).
 
 Read the short rules first. Each points to binding detail under its installed skill directory. Keep git and gh in the consumer checkout. Without native hooks, perform the same sync, tracking, review and cleanup checks directly.
 

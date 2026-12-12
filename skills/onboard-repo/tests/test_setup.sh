@@ -54,6 +54,10 @@ main() {
 #!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
+  "version --json")
+    # renovate: datasource=github-releases depName=jbaruch/agentic-context-registry
+    version=v0.14.0
+    jq -cn --arg v "${fake_version:-${version#v}}" '{ok:true,command:"version",result:{version:$v}}' ;;
   "install github:gamussa/coding-policy --agent codex --freshness none --non-interactive")
     [[ -z "${broken:-}" ]] || exit 1
     [[ ! -e agents.yaml ]]
@@ -89,6 +93,27 @@ case "$*" in
 esac
 STUB
   chmod +x "$tmp/bin/gh" "$tmp/bin/acr"
+
+  consumer prerequisites
+  local tool
+  mkdir "$tmp/limited"
+  for tool in bash dirname; do ln -s "$(command -v "$tool")" "$tmp/limited/$tool"; done
+  for tool in jq acr gh; do
+    local expected="brew install $tool"
+    local -a args=(reviewer "$target")
+    if [[ "$tool" == acr ]]; then
+      args=(guidance codex)
+      expected="go install github.com/jbaruch/agentic-context-registry/cmd/acr@v"
+    fi
+    rc=0
+    out=$(PATH="$tmp/limited" bash "$script" "${args[@]}" 2>"$tmp/err") || rc=$?
+    [[ $rc == 1 && -z "$out" ]] || fail "missing $tool"
+    grep -Fq "$expected" "$tmp/err" || fail "$expected"
+    if [[ "$tool" == jq ]]; then ln -s "$(command -v jq)" "$tmp/limited/jq"; fi
+    passed=$((passed + 1))
+  done
+  fake_version=0.0.1 run_setup 1 "" guidance codex
+  [[ ! -e agents.yaml ]] || fail "no writes on version mismatch"
 
   consumer guidance
   git remote remove origin

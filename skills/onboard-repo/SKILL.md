@@ -29,7 +29,14 @@ If guidance was not requested, proceed immediately to Step 3.
 
 Select the requested ACR adapter (`codex`, `claude-code`, `antigravity`, `cursor` or `grok`). Check existing `agents.yaml` selections, source, freshness, pins and holds before changing anything. Preserve them on updates. If settings conflict with the requested install, report the conflict. Finish here.
 
-Antigravity shares Codex's root instructions. In a new Antigravity project run `acr init --agent codex --agent antigravity --freshness none --non-interactive`. Ensure both agents are selected and set top-level `sharedSkills: true` in `agents.yaml` before installation.
+Antigravity shares Codex's root instructions. Ensure both agents are selected and set top-level `sharedSkills: true` in `agents.yaml` before installation. For a new Antigravity project use this initial configuration.
+
+```yaml
+schemaVersion: 6
+agents: [codex, antigravity]
+sharedSkills: true
+freshness: none
+```
 
 For each selected adapter, install and realize the published package. For an explicitly selected local package append the absolute path to a clean checkout without build outputs. Reuse the selected source on updates.
 

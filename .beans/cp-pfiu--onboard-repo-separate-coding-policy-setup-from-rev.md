@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T15:30:13Z
+updated_at: 2026-12-12T15:45:11Z
 ---
 
 Installing coding guidance should work without opting a project into a hosted reviewer. Preserve the full automated path when review is requested.
@@ -37,3 +37,10 @@ ADR 0070 separates ACR guidance, web and opt-in reviewer setup. The setup harnes
 - [x] Repair the onboarding origin contract reference to the release readiness step (Claude advisory on #255).
 
 Verified an existing multi-agent consumer retained freshness outdated and both agent selections. ADR 0008 now references readiness by title.
+
+## PR 256 review
+
+- [x] Guard jq, gh and the supported ACR release before use. Show exact install commands without running them and verify automated renewal.
+- [x] Align the README badge requirement with GitHub Releases after Tessl retirement.
+
+Setup passed all 32 checks. Verified the three Renovate captures against the scripts and publish workflow, then realized a fresh Antigravity and Codex project with the documented config.

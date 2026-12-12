@@ -50,6 +50,18 @@ authorize_reviewer() {
   esac
 }
 
+check_acr() {
+  local version install
+  # renovate: datasource=github-releases depName=jbaruch/agentic-context-registry
+  version=v0.14.0
+  install="go install github.com/jbaruch/agentic-context-registry/cmd/acr@$version"
+  command -v acr >/dev/null || fail "Missing acr. Run '$install' and put the Go bin directory on PATH."
+  acr version --json | jq -e --arg version "$version" '
+    .ok == true and .command == "version" and
+    (.result.version | ltrimstr("v")) == ($version | ltrimstr("v"))' >/dev/null \
+    || fail "Select acr $version on PATH or run '$install'."
+}
+
 main() {
   local scope="${1:-}" dir target="" secret=unused files='[]' result override=0
   local -a flags=() checks=()
@@ -58,10 +70,11 @@ main() {
   [[ -n "$scope" ]] || usage
   shift
   dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || fail "Restore the onboard-repo directory."
-  command -v jq >/dev/null || fail "Install jq before setup."
+  command -v jq >/dev/null || fail "Missing jq. Run 'brew install jq' on macOS or 'apt install jq' on Debian/Ubuntu."
   case "$scope" in
     guidance)
       [[ $# == 1 || ( $# == 2 && "$2" == /* ) ]] || usage
+      check_acr
       adapters=(--agent "$1")
       if [[ "$1" == antigravity ]]; then adapters+=(--agent codex); fi
       if [[ ! -e agents.yaml ]]; then freshness=(--freshness none); fi
@@ -86,6 +99,7 @@ main() {
         flags+=("$arg")
       done
       if [[ "$scope" == reviewer ]]; then
+        command -v gh >/dev/null || fail "Missing gh. Run 'brew install gh' on macOS or 'apt install gh' on Debian/Ubuntu."
         authorize_reviewer "$target"
         if (( override )); then
           [[ -f .github/workflows/review-codex.yml ]] || fail "No reviewer to refresh. Request enrollment first."
