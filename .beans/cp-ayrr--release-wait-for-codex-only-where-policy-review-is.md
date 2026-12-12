@@ -1,13 +1,13 @@
 ---
 # cp-ayrr
 title: 'release: wait for Codex only where policy review is enabled'
-status: todo
+status: completed
 type: feature
 priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T02:27:30Z
+updated_at: 2026-12-12T03:09:44Z
 ---
 
 A small fix in an owned repo with ordinary CI should merge when its checks pass. A configured policy reviewer still owes a verdict on the current head.
@@ -20,11 +20,20 @@ A small fix in an owned repo with ordinary CI should merge when its checks pass.
 
 ## Acceptance
 
-- [ ] Determine enrollment from trusted repo settings or workflow configuration. Honor the onboarding PR adding the reviewer. A missing check, a PR deleting the workflow, or failed discovery cannot silently disable an existing gate.
-- [ ] Make poll and watch use the same decision. Test a passing CI-only PR with no bot, an enrolled PR missing its verdict, a stale verdict and an active change request. Keep reading feedback from every reviewer.
-- [ ] For a small fix in an owned repo with no CI or reviewer, accept relevant passing local checks for this head only after confirming no required gates. An empty or failed checks query alone proves nothing. Treat pending checks as pending.
-- [ ] Update the release instructions and review lane contract together. No new per-repo config should be needed for the usual case.
+- [x] Determine enrollment from trusted repo settings or workflow configuration. Honor the onboarding PR adding the reviewer. A missing check, a PR deleting the workflow, or failed discovery cannot silently disable an existing gate.
+- [x] Make poll and watch use the same decision. Test a passing CI-only PR with no bot, an enrolled PR missing its verdict, a stale verdict and an active change request. Keep reading feedback from every reviewer.
+- [x] For a small fix in an owned repo with no CI or reviewer, accept relevant passing local checks for this head only after confirming no required gates. An empty or failed checks query alone proves nothing. Treat pending checks as pending.
+- [x] Update the release instructions and review lane contract together. No new per-repo config should be needed for the usual case.
 
 From the solo workflow review cp-lfkf at 23349d9.
 
 Defensive test only. A simulated gh pr checks returning pending JSON with exit 8 produced ci.status none and ready when Codex had posted (poll-pr-reviews.sh:345-356). Pending JSON with exit 0 correctly stayed pending. The [gh 2.106.1 JSON exporter](https://github.com/cli/cli/blob/v2.106.1/pkg/cmd/pr/checks/checks.go#L171-L178) returns before the normal status handling. The simulation does not establish a live failure. Do not interpret an unexpected nonzero exit as proof of no required checks.
+
+## Summary of Changes
+
+- `skills/release/review-lanes.sh` gains `CODEX_POLICY_WORKFLOW` and `CODEX_POLICY_WORKFLOW_PATH`. The lane config carries `workflow` and `workflow_path` per lane.
+- `skills/release/poll-pr-reviews.sh` enrolls the Codex lane from `.github/workflows/review-codex.yml` at the exact base or head OID, or from its check running on head. It reads both in one variable-only GraphQL query that fails closed on any error, missing field, non-Blob object, unresolved commit or moved head. It reads `gh pr checks` with stdout and stderr apart: exit 8 never reads success or none, and only gh's exact no-checks message reads empty. New snapshot fields: `base_sha`, `review_decision`, `ci.reported`, `enrollment`, and `no_hosted_gate` with named blockers and the `--local-checks-head` match.
+- `skills/release/watch-pr-reviews.sh` waits only for owed lanes; missing metadata reads as owed. A Codex block gates whether owed or not. Hosted ready needs `ci.status` success. The new `local_checks_required` result covers eligible no-hosted-gate PRs without matching local proof.
+- `skills/release/SKILL.md` Steps 4-6 and `REVIEW_DETAILS.md` describe enrollment and the clean-checkout local-proof procedure. `rules/ci-safety.md` names the local path, and `rules/review-severity.md` points at ADR 0065.
+- `docs/adr/0065-codex-lane-owed-where-enrolled.md` supersedes 0014 and restates its standing decisions. Changelog fragment `changelog.d/cp-ayrr.md` (minor).
+- Tests: review-lanes 9, poll 96, watch 53 (fake-gh end-to-end included), all passing. Fail-first is shown against the base scripts and by eleven guard mutations.

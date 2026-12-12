@@ -36,7 +36,7 @@ description: Review findings carry a severity — blocking gates the merge, advi
 - The merge watcher gates on the policy reviewer's or a gating lane's `CHANGES_REQUESTED`, and on any reviewer's outside every lane (see `skills/release/watch-pr-reviews.sh` header)
 - Each verdict is read per review lane, never per login (`skills/release/review-lanes.sh`)
 - A `CHANGES_REQUESTED` outside every lane in `skills/release/review-lanes.sh`, human or bot (Copilot), gates until resolved through review (`rules/ci-safety.md` Never Skip Tests)
-- The Claude quality lane is advisory until an ADR superseding `docs/adr/0014-retire-copilot-lane.md` promotes it
+- The Claude quality lane is advisory until an ADR superseding `docs/adr/0065-codex-lane-owed-where-enrolled.md` promotes it
 
 ## Judge-Accepted Defect Carve-Out
 

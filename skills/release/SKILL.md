@@ -74,7 +74,7 @@ Proceed immediately to Step 4.
 
 ## Step 4 — Reviews Fire
 
-Opening the PR, or pushing further commits, automatically triggers the policy reviewer (`.github/workflows/review-codex.yml`), which reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). Mechanics and the APPROVE limitation:
+In a repo that carries the policy reviewer (`.github/workflows/review-codex.yml`), opening the PR or pushing further commits triggers it; it reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). A repo without either owes no verdict: the watcher reads enrollment from the PR's own base and head commits (`docs/adr/0065-codex-lane-owed-where-enrolled.md`). Mechanics and the APPROVE limitation:
 
 ```text
 skills/release/REVIEW_DETAILS.md
@@ -87,20 +87,26 @@ Proceed immediately to Step 5.
 Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI):
 
 ```bash
-skills/release/watch-pr-reviews.sh <owner> <repo> <pr-number>
+skills/release/watch-pr-reviews.sh [--local-checks-head <sha>] <owner> <repo> <pr-number>
 ```
 
-It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elapsed_seconds": N}`. Branch on `.watch.result`:
+It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elapsed_seconds": N}`. Exit 2 is a validation or poll failure, failed enrollment discovery included: never a pass, re-run once the stderr cause is fixed. Branch on `.watch.result`:
 
 - `ready` (exit 0) — the watcher's ready predicate held (see the `skills/release/watch-pr-reviews.sh` header)
   - Verdicts are read per review lane (`skills/release/review-lanes.sh`); only a lane with `gating: true` gates
-  - A lane with `expected: true` has posted before `ready`, gating or not
+  - A lane with `expected: true` has posted before `ready`, gating or not; the policy lane is expected where `enrollment["codex-policy"].enrolled` is true
   - Read every non-empty `lanes.*.body` and `other_reviews[].reviews[].body` — a `COMMENTED` verdict with zero inline comments still carries a body (`rules/reviewer-feedback-reading.md`)
   - Proceed to Step 6
+- `local_checks_required` (exit 0) — no hosted check, no enrolled reviewer, and the poll proved no required gate (`no_hosted_gate.eligible`). The relevant local checks are owed on this exact head:
+  1. Use a checkout of the PR branch where `git status --porcelain` prints nothing
+  2. Confirm `git rev-parse HEAD` equals the snapshot's `.head_sha`
+  3. Run the repository's relevant checks there: its documented test, lint and diagnostics commands (Step 1)
+  4. Every check green: re-run the watcher with `--local-checks-head <head_sha>`
+  - A failing or skipped check is fixed and pushed, never attested; a push needs a fresh run on the new head
 - `changes_requested` (exit 0) — the policy reviewer, a gating lane, or a reviewer in `other_reviews` (human or bot) requested changes. Step 6, push, re-run the watcher.
 - `ci_failure` (exit 0) — a check failed. Fix it (Step 6), push, re-run the watcher.
 - `dirty` (exit 0) — the branch conflicts with the base and GitHub skipped the `pull_request:` workflows. Rebase, resolve, force-push, re-run the watcher.
-- `pending_at_budget` (exit 1) — a signal never arrived. Inspect which field is still `none`/`pending` in the snapshot. If an expected Claude lane never posted, check `gh run list --repo github.com/<owner>/<repo> --workflow review-claude.yml` and its `CLAUDE_CODE_OAUTH_TOKEN` secret. If the policy reviewer never posted, check `gh run list --repo github.com/<owner>/<repo> --workflow review-codex.yml` — a missing or expired `CODEX_AUTH_JSON` secret is the usual cause (`gh secret set CODEX_AUTH_JSON --repo github.com/<owner>/<repo> < ~/.codex/auth.json`). Re-run the watcher once the cause is understood.
+- `pending_at_budget` (exit 1) — a signal never arrived. Inspect which field is still `none`/`pending` in the snapshot, and `no_hosted_gate.blockers` when `ci.status` is `none`. If an expected Claude lane never posted, check `gh run list --repo github.com/<owner>/<repo> --workflow review-claude.yml` and its `CLAUDE_CODE_OAUTH_TOKEN` secret. If the policy lane is enrolled and never posted, check `gh run list --repo github.com/<owner>/<repo> --workflow review-codex.yml` — a missing or expired `CODEX_AUTH_JSON` secret is the usual cause (`gh secret set CODEX_AUTH_JSON --repo github.com/<owner>/<repo> < ~/.codex/auth.json`). Re-run the watcher once the cause is understood.
 
 ## Step 6 — Address Feedback
 
@@ -112,7 +118,7 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
   - Declined: `Declining — <reason with cited evidence>`
   - Advisory deferred: `Acknowledged — deferred to <follow-up ref>`
 - Push fixes to the same branch; the policy reviewer re-runs automatically
-- Repeat Step 5 until the policy reviewer carries no blocking finding and every thread has a reply
+- Repeat Step 5 until no gating lane carries a blocking finding and every thread has a reply
 
 ## Step 7 — Merge + Cleanup
 

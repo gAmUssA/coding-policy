@@ -2,9 +2,13 @@
 # Snapshot CI status, bot review states + bodies, and inline comment counts for a PR.
 # Non-blocking — call repeatedly to observe transitions.
 #
-# Usage: poll-pr-reviews.sh <owner> <repo> <pr-number>
+# Usage: poll-pr-reviews.sh [--local-checks-head <sha>] <owner> <repo> <pr-number>
+#   --local-checks-head  the commit SHA (40 or 64 lowercase hex) on which the
+#                        caller ran the repository's relevant checks green from
+#                        a clean checkout; data only, never a command
 # Out:   one JSON object on stdout with the schema below.
-# Exit:  0 on successful query; non-zero with stderr diagnostic on failure
+# Exit:  0 on successful query; 2 on a usage error; non-zero with stderr
+#        diagnostic on any failed or ambiguous query (fail closed)
 #
 # `reviews.*.body` carries the full review body text — a review's state classifies
 # whether it gates the merge, not whether its body must be read. A COMMENTED review
@@ -14,7 +18,10 @@
 #   {
 #     "pr_number": N,
 #     "head_sha": "<PR head commit SHA>",
-#     "ci":   {"status": "pending|success|failure|none", "checks": [...]},
+#     "base_sha": "<PR base commit SHA>",
+#     "review_decision": "APPROVED|REVIEW_REQUIRED|CHANGES_REQUESTED|null",
+#     "ci":   {"status": "pending|success|failure|none", "checks": [...],
+#              "reported": bool},  // false: gh said no check is reported on head
 #     "reviews": {
 #       "codex":   {"state": "APPROVED|CHANGES_REQUESTED|COMMENTED|none",
 #                   "submitted_at": "ISO-8601|null", "body": "text|null",
@@ -22,10 +29,16 @@
 #                   "stale": bool, "requested": bool}
 #     },
 #     "lanes": {   // every review lane (skills/release/review-lanes.sh)
-#       "codex-policy":   {<same fields as reviews.codex>,   "gating": bool, "expected": true},
+#       "codex-policy":   {<same fields as reviews.codex>, "gating": bool, "expected": bool},
 #       "claude-quality": {state, submitted_at, body, commit_id, stale, "gating": bool,
 #                          "expected": bool}
 #     },
+#     "enrollment": {
+#       "codex-policy": {"workflow_path": "...", "at_base": bool, "at_head": bool,
+#                        "check_on_head": bool, "enrolled": bool}
+#     },
+#     "no_hosted_gate": {"eligible": bool, "blockers": ["..."],
+#                        "local_checks_head": "<SHA>|null", "local_checks_match": bool},
 #     "other_reviews": [   // active verdict per login no lane claims, oldest first
 #       {"login": "...", "is_bot": bool,
 #        "state": "APPROVED|CHANGES_REQUESTED|COMMENTED|none",
@@ -45,7 +58,7 @@
 # no lane claims (a human, or Copilot where a consumer repo still enables it)
 # is reported under `other_reviews` so its body is still read
 # (rules/reviewer-feedback-reading.md); no lane gate reads it
-# (docs/adr/0014-retire-copilot-lane.md). An `other_reviews` entry is NOT
+# (docs/adr/0065-codex-lane-owed-where-enrolled.md). An `other_reviews` entry is NOT
 # collapsed against head: GitHub keeps a human CHANGES_REQUESTED active
 # across pushes until that login APPROVES or it is dismissed, and a later
 # COMMENTED review (a thread reply is one) never clears it. `state` is that
@@ -56,10 +69,45 @@
 # lists every review that login posted, oldest first, with raw GitHub states,
 # so each body can still be read (rules/reviewer-feedback-reading.md).
 #
-# A lane is `expected` when its verdict is owed on this head: the codex-policy
-# lane always; a lane with a `workflow` in review-lanes.sh when a check from
-# that workflow is pass, fail or pending on head. The watcher waits for every
-# gating or expected lane.
+# A lane is `expected` when its verdict is owed on this head. The codex-policy
+# lane is expected when it is enrolled: its `workflow_path` file exists at the
+# PR's base commit or its head commit, or a check from its `workflow` is pass,
+# fail or pending on head. Base OR head keeps an onboarding PR (file only at
+# head) and a deletion PR (file only at base) enrolled. Absence needs both
+# commits resolved at their exact OIDs and both lookups null; any failed,
+# malformed or ambiguous lookup exits non-zero, never "unenrolled". A lane
+# with only a `workflow` is expected when its check is pass, fail or pending
+# on head. Expectation never waives gating: a gating lane's CHANGES_REQUESTED
+# blocks the watcher whether or not the lane is expected.
+#
+# `ci` reads `gh pr checks --json`: exit 0 or 8 with a JSON array of objects
+# is a result, and exit 8 (pending) never reads success or none; exit 1 with
+# the exact "no checks reported on the '<branch>' branch" message reads an
+# empty, unreported list. Anything else exits non-zero. An empty list proves
+# only that no hosted check has appeared, never that no gate exists.
+#
+# `no_hosted_gate.eligible` is true only when every blocker below is absent;
+# `blockers` names each one present:
+#   hosted_checks_present   gh listed a check on head, or exited 8 (pending)
+#   workflow_files_present  a .yml/.yaml file sits in .github/workflows at
+#                           base or head, so hosted CI may still register
+#   reviewer_enrolled       a review lane is expected
+#   not_owner               the viewer neither owns the repository's user
+#                           namespace nor administers its organization
+#   cross_repository        the PR head lives in another repository
+#   protection:<field>      the base branch protection rule requires status
+#                           checks, approving or code-owner reviews, or deployments
+#   ruleset:<TYPE>          a ruleset rule on the base branch outside
+#                           NON_GATING_RULE_TYPES; `ruleset:truncated` when the
+#                           rule list is incomplete
+#   review_decision:<X>     reviewDecision is neither null nor APPROVED
+#   review_requested        a review request is still pending
+#   changes_requested       any lane or other review is CHANGES_REQUESTED
+#   merge_state:<X>         mergeStateStatus is not CLEAN
+#   mergeable:<X>           mergeable is not MERGEABLE
+# `local_checks_head` echoes --local-checks-head; `local_checks_match` is true
+# only when it equals head_sha. Poll runs no command the caller supplies.
+#
 # `inline_comments.other` counts top-level inline comments from every author
 # outside CODEX_COMMENT_LOGINS, each of which needs a reply before merge.
 #
@@ -275,15 +323,137 @@ toplevel_comments_excluding() {
         | length'
 }
 
-# Also carries the PR head SHA (headRefOid) so review verdicts can be bound to
-# the commit they reviewed — folded into this call rather than a second
-# `gh pr view` so head and merge-state come from one consistent read. main
-# splits head_sha to a top-level field and keeps merge_state as {status,
-# mergeable}.
+# Also carries the PR head and base SHAs and the review decision so review
+# verdicts, enrollment and gate evidence bind to one consistent read. main
+# splits head_sha, base_sha and review_decision to top-level fields and keeps
+# merge_state as {status, mergeable}. reviewDecision reads "" for null.
 fetch_merge_state() {
   local owner="$1" repo="$2" pr="$3"
-  gh pr view "$pr" --repo "github.com/${owner}/${repo}" --json mergeStateStatus,mergeable,headRefOid \
-    | jq -c '{status: .mergeStateStatus, mergeable: .mergeable, head_sha: .headRefOid}'
+  gh pr view "$pr" --repo "github.com/${owner}/${repo}" --json mergeStateStatus,mergeable,headRefOid,baseRefOid,reviewDecision \
+    | jq -c '{status: .mergeStateStatus, mergeable: .mergeable, head_sha: .headRefOid,
+              base_sha: .baseRefOid, review_decision: (if (.reviewDecision // "") == "" then null else .reviewDecision end)}'
+}
+
+# `gh pr checks --json` with stdout and stderr kept apart, classified per the
+# header's `ci` contract. Prints {"checks": [...], "reported": bool,
+# "pending_exit": bool}. gh 2.106.1 returns the no-checks error before its JSON
+# exporter, and exits 8 for pending only outside it; both shapes are handled.
+fetch_checks() {
+  local owner="$1" repo="$2" pr="$3" tmp out err rc=0
+  tmp=$(mktemp -d) \
+    || { echo "error: could not create a temp dir for 'gh pr checks' output — check that \$TMPDIR is writable" >&2; return 1; }
+  gh pr checks "$pr" --repo "github.com/${owner}/${repo}" --json name,bucket,workflow >"${tmp}/out" 2>"${tmp}/err" || rc=$?
+  out=$(<"${tmp}/out")
+  err=$(<"${tmp}/err")
+  if ! rm -rf "$tmp"; then
+    echo "warning: could not remove ${tmp} — remove it by hand" >&2
+  fi
+  if (( rc == 0 || rc == 8 )) && jq -e 'type == "array" and all(.[]; type == "object")' >/dev/null 2>&1 <<<"$out"; then
+    jq -c --argjson pending "$( (( rc == 8 )) && echo true || echo false )" \
+      '{checks: ., reported: true, pending_exit: $pending}' <<<"$out"
+  elif (( rc == 1 )) && [[ -z "$out" && "$err" != *$'\n'* && "$err" =~ ^no\ checks\ reported\ on\ the\ \'.*\'\ branch$ ]]; then
+    echo '{"checks": [], "reported": false, "pending_exit": false}'
+  else
+    echo "error: gh pr checks ${pr} --repo github.com/${owner}/${repo} --json name,bucket,workflow failed or returned no JSON array (rc=${rc}): stdout='${out}' stderr='${err}' — run it directly to inspect, then re-run" >&2
+    return 1
+  fi
+}
+
+# Ruleset rule types that never hold a merge back. Every other type, and any
+# type GitHub adds later, counts as a gate (fail closed).
+NON_GATING_RULE_TYPES=("CREATION" "DELETION" "NON_FAST_FORWARD")
+
+# One read of everything enrollment and the no-hosted-gate decision need, at
+# the exact base and head OIDs from fetch_merge_state. Every value travels as a
+# GraphQL variable; the object expressions are `<oid>:<path>` strings.
+# shellcheck disable=SC2016 # `$owner` and the rest are GraphQL variables, not shell expansions
+GATE_EVIDENCE_QUERY='
+  query($owner: String!, $repo: String!, $pr: Int!, $base: GitObjectID!, $head: GitObjectID!,
+        $baseWorkflow: String!, $headWorkflow: String!, $baseDir: String!, $headDir: String!) {
+    viewer { login }
+    repository(owner: $owner, name: $repo) {
+      owner { __typename login ... on Organization { viewerCanAdminister } }
+      pullRequest(number: $pr) {
+        isCrossRepository
+        headRefOid
+        baseRef {
+          branchProtectionRule { requiresStatusChecks requiresApprovingReviews requiresCodeOwnerReviews requiresDeployments }
+          rules(first: 100) { totalCount nodes { type } }
+        }
+      }
+      baseCommit: object(oid: $base) { __typename oid }
+      headCommit: object(oid: $head) { __typename oid }
+      baseWorkflow: object(expression: $baseWorkflow) { __typename oid }
+      headWorkflow: object(expression: $headWorkflow) { __typename oid }
+      baseWorkflowDir: object(expression: $baseDir) { __typename ... on Tree { entries { name type } } }
+      headWorkflowDir: object(expression: $headDir) { __typename ... on Tree { entries { name type } } }
+    }
+  }'
+
+# Validates the raw response and normalizes it; any missing field, invalid
+# object or GraphQL error raises, so the caller fails closed.
+# shellcheck disable=SC2016 # jq program, not shell expansions
+GATE_EVIDENCE_JQ='
+  def fail($m): error("gate evidence: " + $m);
+  def boolean($v; $what): if ($v | type) == "boolean" then $v else fail("\($what) is not a boolean") end;
+  def commit($o; $oid; $what):
+    if ($o | type) == "object" and $o.__typename == "Commit" and $o.oid == $oid then true
+    else fail("the \($what) commit \($oid) did not resolve to that Commit") end;
+  def file($o; $what):
+    if $o == null then false
+    elif ($o | type) == "object" and $o.__typename == "Blob" then true
+    else fail("the \($what) workflow path is not a file") end;
+  def yaml_files($o; $what):
+    if $o == null then 0
+    elif ($o | type) == "object" and $o.__typename == "Tree" and ($o.entries | type) == "array"
+    then [$o.entries[] | select(.type == "blob" and ((.name // "") | test("\\.ya?ml$")))] | length
+    else fail("the \($what) .github/workflows path is not a directory") end;
+  if (.errors // []) != [] then fail("GraphQL errors: \(.errors | tostring)") else . end
+  | (.data // fail("no data")) as $d
+  | ($d.viewer.login // fail("no viewer login")) as $viewer
+  | ($d.repository // fail("repository not found")) as $r
+  | ($r.pullRequest // fail("pull request not found")) as $p
+  | (if $p.headRefOid == $head then . else fail("the PR head moved during the snapshot; re-run") end)
+  | ($p.baseRef // fail("the base branch was not found")) as $b
+  | ($b.rules // fail("no ruleset rules field")) as $rules
+  | (if ($rules.totalCount | type) == "number" and ($rules.nodes | type) == "array"
+         and all($rules.nodes[]; (.type | type) == "string")
+     then . else fail("malformed ruleset rules") end)
+  | ($b.branchProtectionRule) as $bp
+  | (if $bp == null or ($bp | type) == "object" then . else fail("malformed branch protection rule") end)
+  | ($r.owner // fail("no repository owner")) as $o
+  | (if ($o.__typename | IN("User", "Organization")) and ($o.login | type) == "string"
+     then . else fail("unrecognized repository owner") end)
+  | commit($r.baseCommit; $base; "base") as $_b
+  | commit($r.headCommit; $head; "head") as $_h
+  | {viewer: $viewer,
+     owner: {type: $o.__typename, login: $o.login,
+             can_administer: (if $o.__typename == "Organization"
+                              then boolean($o.viewerCanAdminister; "viewerCanAdminister") else false end)},
+     cross_repository: boolean($p.isCrossRepository; "isCrossRepository"),
+     protection: (if $bp == null then null else
+       {requires_status_checks: boolean($bp.requiresStatusChecks; "requiresStatusChecks"),
+        requires_approving_reviews: boolean($bp.requiresApprovingReviews; "requiresApprovingReviews"),
+        requires_code_owner_reviews: boolean($bp.requiresCodeOwnerReviews; "requiresCodeOwnerReviews"),
+        requires_deployments: boolean($bp.requiresDeployments; "requiresDeployments")} end),
+     rules: {total: $rules.totalCount, types: [$rules.nodes[].type]},
+     workflow_at_base: file($r.baseWorkflow; "base"),
+     workflow_at_head: file($r.headWorkflow; "head"),
+     workflow_files: (yaml_files($r.baseWorkflowDir; "base") + yaml_files($r.headWorkflowDir; "head"))}'
+
+fetch_gate_evidence() { # <owner> <repo> <pr> <base-sha> <head-sha> <workflow-path>
+  local owner="$1" repo="$2" pr="$3" base="$4" head="$5" path="$6" raw
+  local sha_re='^[0-9a-f]{40}([0-9a-f]{24})?$'
+  if [[ ! "$pr" =~ ^[1-9][0-9]*$ || ! "$base" =~ $sha_re || ! "$head" =~ $sha_re ]]; then
+    echo "error: gate evidence needs a positive PR number and full base/head SHAs; got pr='${pr}' base='${base}' head='${head}'" >&2
+    return 1
+  fi
+  raw=$(gh api --hostname github.com graphql -f query="$GATE_EVIDENCE_QUERY" \
+          -f owner="$owner" -f repo="$repo" -F pr="$pr" -f base="$base" -f head="$head" \
+          -f baseWorkflow="${base}:${path}" -f headWorkflow="${head}:${path}" \
+          -f baseDir="${base}:.github/workflows" -f headDir="${head}:.github/workflows") \
+    || { echo "error: the gate-evidence GraphQL query failed for ${owner}/${repo}#${pr}" >&2; return 1; }
+  jq -c --arg base "$base" --arg head "$head" "$GATE_EVIDENCE_JQ" <<<"$raw"
 }
 
 # Logins with a review request still pending on the PR, lowercased and with the
@@ -331,33 +501,62 @@ requested_among() { # <requested-json> <login...>
      | any(.[]; . as $have | $want | index($have) != null)'
 }
 
+# The no-hosted-gate blockers (see the header), from one snapshot's parts.
+# shellcheck disable=SC2016 # jq program, not shell expansions
+NO_HOSTED_GATE_JQ='
+  def owner_ok:
+    ($ev.owner.type == "User" and ($ev.owner.login | ascii_downcase) == ($ev.viewer | ascii_downcase))
+    or ($ev.owner.type == "Organization" and $ev.owner.can_administer == true);
+  [ (if ($ci.checks | length) > 0 or $ci.pending_exit then "hosted_checks_present" else empty end),
+    (if $ev.workflow_files > 0 then "workflow_files_present" else empty end),
+    (if any($lanes[]; .expected) then "reviewer_enrolled" else empty end),
+    (if owner_ok then empty else "not_owner" end),
+    (if $ev.cross_repository then "cross_repository" else empty end),
+    (if $ev.protection == null then empty else
+       ($ev.protection | to_entries[] | select(.value == true) | "protection:\(.key)") end),
+    ($ev.rules.types[] | select(IN($non_gating[]) | not) | "ruleset:\(.)"),
+    (if $ev.rules.total > ($ev.rules.types | length) then "ruleset:truncated" else empty end),
+    (if $ms.review_decision == null or $ms.review_decision == "APPROVED" then empty
+     else "review_decision:\($ms.review_decision)" end),
+    (if ($requested | length) > 0 then "review_requested" else empty end),
+    (if any($lanes[]; .state == "CHANGES_REQUESTED") or any($others[]; .state == "CHANGES_REQUESTED")
+     then "changes_requested" else empty end),
+    (if $ms.status == "CLEAN" then empty else "merge_state:\($ms.status)" end),
+    (if $ms.mergeable == "MERGEABLE" then empty else "mergeable:\($ms.mergeable)" end)
+  ] | unique
+  | {eligible: (length == 0), blockers: .,
+     local_checks_head: $local, local_checks_match: ($local != null and $local == $ms.head_sha)}'
+
 main() {
-  if [[ $# -ne 3 ]]; then
-    echo "usage: $0 <owner> <repo> <pr-number>" >&2
+  local local_checks_head=""
+  local -a positional=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --local-checks-head)
+        [[ $# -ge 2 ]] || { echo "usage: $0 [--local-checks-head <sha>] <owner> <repo> <pr-number>" >&2; exit 2; }
+        local_checks_head="$2"; shift 2 ;;
+      *) positional+=("$1"); shift ;;
+    esac
+  done
+  if [[ ${#positional[@]} -ne 3 ]]; then
+    echo "usage: $0 [--local-checks-head <sha>] <owner> <repo> <pr-number>" >&2
     exit 2
   fi
-  local owner="$1" repo="$2" pr_number="$3"
+  local owner="${positional[0]}" repo="${positional[1]}" pr_number="${positional[2]}"
   if [[ ! "$pr_number" =~ ^[1-9][0-9]*$ ]]; then
     echo "error: pr-number must be a positive integer; got '${pr_number}' — pass the PR's number, e.g. '$0 ${owner} ${repo} 42'" >&2
     exit 2
   fi
-
-  # gh pr checks exits 8 when no checks are configured — distinguish that from real errors.
-  local checks_json checks_raw rc=0
-  checks_raw=$(gh pr checks "$pr_number" --repo "github.com/${owner}/${repo}" --json name,bucket,workflow 2>&1) || rc=$?
-  if [[ $rc -eq 0 ]]; then
-    checks_json="$checks_raw"
-  # Here-string, not `echo | grep -qi`: `-q` makes grep exit at the first
-  # match and close the pipe on a still-writing echo, so under `pipefail` the
-  # pipeline can carry echo's SIGPIPE (141) while grep matched — turning this
-  # no-checks branch false and routing a valid state into the error exit
-  # below (rules/error-handling.md Shell Error Handling).
-  elif [[ $rc -eq 8 ]] || grep -qi "no check" <<<"$checks_raw"; then
-    checks_json='[]'
-  else
-    echo "error: gh pr checks ${pr_number} --repo github.com/${owner}/${repo} failed (rc=${rc}): ${checks_raw}" >&2
-    exit 1
+  if [[ -n "$local_checks_head" && ! "$local_checks_head" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+    echo "error: --local-checks-head must be a full lowercase commit SHA (40 or 64 hex); got '${local_checks_head}' — pass the output of 'git rev-parse HEAD' from the clean checkout the checks ran on" >&2
+    exit 2
   fi
+
+  local checks_result checks_json pending_exit
+  checks_result=$(fetch_checks "$owner" "$repo" "$pr_number") \
+    || { echo "error: could not read hosted checks for ${owner}/${repo}#${pr_number} — run 'gh auth status --hostname github.com', then 'gh pr checks ${pr_number} --repo github.com/${owner}/${repo} --json name,bucket,workflow' to inspect" >&2; exit 1; }
+  checks_json=$(jq -c '.checks' <<<"$checks_result")
+  pending_exit=$(jq -r '.pending_exit' <<<"$checks_result")
 
   # `cancel` is NOT failure. Pushing a fix to an open PR auto-cancels the prior
   # SHA's in-flight runs, and a re-dispatched workflow cancels its own earlier
@@ -370,8 +569,9 @@ main() {
   # replacement never appears is bounded by the watcher's own budget
   # (watch-pr-reviews.sh pending_at_budget), never an agent-chosen timeout.
   # `skipping` stays success-equivalent (a skipped required check is a pass).
+  # gh's exit 8 says a check is pending: it never reads success or none.
   local ci_status
-  ci_status=$(echo "$checks_json" | jq -r '
+  ci_status=$(echo "$checks_json" | jq -r --argjson pending_exit "$pending_exit" '
     (map(select(.bucket != "cancel"))) as $live
     | (map(select(.bucket == "cancel") | .name) - ($live | map(.name))) as $unreplaced
     | if (. | length) == 0 then "none"
@@ -379,21 +579,31 @@ main() {
       elif ($live | any(.bucket == "pending")) then "pending"
       elif ($unreplaced | length) > 0 then "pending"
       else "success" end
+    | if $pending_exit and (. == "success" or . == "none") then "pending" else . end
   ')
 
   local merge_state
   merge_state=$(fetch_merge_state "$owner" "$repo" "$pr_number") \
-    || { echo "error: failed to fetch merge state for ${owner}/${repo}#${pr_number} — run 'gh auth status --hostname github.com' to verify auth, then retry 'gh pr view ${pr_number} --repo github.com/${owner}/${repo} --json mergeStateStatus,mergeable,headRefOid' to inspect the failing call directly" >&2; exit 1; }
+    || { echo "error: failed to fetch merge state for ${owner}/${repo}#${pr_number} — run 'gh auth status --hostname github.com' to verify auth, then retry 'gh pr view ${pr_number} --repo github.com/${owner}/${repo} --json mergeStateStatus,mergeable,headRefOid,baseRefOid,reviewDecision' to inspect the failing call directly" >&2; exit 1; }
 
   # Head SHA binds every review verdict to the commit it reviewed. Refuse to
   # proceed without it: an empty head would mark every real review stale and
   # silently void the review gate — the opposite of the fail-safe intent.
-  local head_sha
+  local head_sha base_sha
   head_sha=$(printf '%s' "$merge_state" | jq -r '.head_sha // empty')
   if [[ -z "$head_sha" ]]; then
     echo "error: 'gh pr view ${pr_number} --repo github.com/${owner}/${repo}' returned no headRefOid — cannot bind review verdicts to the PR head; verify the PR number and 'gh auth status --hostname github.com', then retry" >&2
     exit 1
   fi
+  base_sha=$(printf '%s' "$merge_state" | jq -r '.base_sha // empty')
+
+  local lanes_cfg codex_path codex_workflow evidence
+  lanes_cfg=$(review_lanes_config) \
+    || { echo "error: failed to build the review-lane config" >&2; exit 1; }
+  codex_path=$(jq -r '.["codex-policy"].workflow_path' <<<"$lanes_cfg")
+  codex_workflow=$(jq -r '.["codex-policy"].workflow' <<<"$lanes_cfg")
+  evidence=$(fetch_gate_evidence "$owner" "$repo" "$pr_number" "$base_sha" "$head_sha" "$codex_path") \
+    || { echo "error: could not decide policy-review enrollment for ${owner}/${repo}#${pr_number} — run 'gh auth status --hostname github.com', confirm 'gh pr view ${pr_number} --repo github.com/${owner}/${repo} --json baseRefOid,headRefOid' returns both SHAs, then re-run; the gate stays closed until this read succeeds" >&2; exit 1; }
 
   local requested_logins codex_requested
   requested_logins=$(fetch_requested_logins "$owner" "$repo" "$pr_number") \
@@ -401,13 +611,11 @@ main() {
   codex_requested=$(requested_among "$requested_logins" "${CODEX_REVIEW_LOGINS[@]}") \
     || { echo "error: could not match the policy reviewer against the pending review requests on ${owner}/${repo}#${pr_number} — inspect the list with 'gh api --hostname github.com graphql' for that PR's reviewRequests, then re-run this snapshot once it returns an array of reviewer logins" >&2; exit 1; }
 
-  local codex_review claude_review codex_comments lanes_cfg
+  local codex_review claude_review codex_comments
   codex_review=$(latest_review_in_lane   "$owner" "$repo" "$pr_number" "codex-policy") \
     || { echo "error: failed to fetch Codex review state" >&2; exit 1; }
   claude_review=$(latest_review_in_lane  "$owner" "$repo" "$pr_number" "claude-quality") \
     || { echo "error: failed to fetch Claude review state" >&2; exit 1; }
-  lanes_cfg=$(review_lanes_config) \
-    || { echo "error: failed to build the review-lane config" >&2; exit 1; }
   # Resolve each verdict against head — stale reviews collapse to "none".
   codex_review=$(resolve_review_against_head   "$codex_review"   "$head_sha")
   claude_review=$(resolve_review_against_head  "$claude_review"  "$head_sha")
@@ -420,29 +628,51 @@ main() {
   other_comments=$(toplevel_comments_excluding "$owner" "$repo" "$pr_number" "${CODEX_COMMENT_LOGINS[@]}") \
     || { echo "error: failed to count inline comments from other reviewers" >&2; exit 1; }
 
+  local enrollment lanes no_hosted_gate non_gating
+  enrollment=$(jq -cn --argjson ev "$evidence" --argjson checks "$checks_json" \
+      --arg path "$codex_path" --arg wf "$codex_workflow" '
+    any($checks[]; .workflow == $wf and (.bucket | IN("pass", "fail", "pending"))) as $seen
+    | {"codex-policy": {workflow_path: $path, at_base: $ev.workflow_at_base, at_head: $ev.workflow_at_head,
+                        check_on_head: $seen,
+                        enrolled: ($ev.workflow_at_base or $ev.workflow_at_head or $seen)}}')
+  lanes=$(jq -cn --argjson codex "$codex_review" --argjson claude "$claude_review" \
+      --argjson cfg "$lanes_cfg" --argjson checks "$checks_json" --argjson enrollment "$enrollment" '
+    {"codex-policy":   ($codex  + {gating: $cfg["codex-policy"].gating,
+                                   expected: $enrollment["codex-policy"].enrolled}),
+     "claude-quality": ($claude + {gating: $cfg["claude-quality"].gating,
+                                   expected: ($cfg["claude-quality"].workflow as $wf
+                                     | $wf != null and any($checks[]; .workflow == $wf and (.bucket | IN("pass", "fail", "pending"))))})}')
+  non_gating=$(jq -cn '$ARGS.positional' --args "${NON_GATING_RULE_TYPES[@]}")
+  no_hosted_gate=$(jq -cn --argjson ev "$evidence" --argjson ci "$checks_result" --argjson lanes "$lanes" \
+      --argjson ms "$merge_state" --argjson requested "$requested_logins" --argjson others "$other_reviews" \
+      --argjson non_gating "$non_gating" \
+      --argjson local "$(if [[ -n "$local_checks_head" ]]; then jq -cn --arg s "$local_checks_head" '$s'; else echo null; fi)" \
+      "$NO_HOSTED_GATE_JQ")
+
   jq -n \
     --argjson pr_number "$pr_number" \
     --arg head_sha "$head_sha" \
     --arg ci_status "$ci_status" \
     --argjson checks "$checks_json" \
+    --argjson reported "$(jq '.reported' <<<"$checks_result")" \
     --argjson codex "$codex_review" \
     --argjson codex_comments "$codex_comments" \
     --argjson merge_state "$merge_state" \
-    --argjson claude "$claude_review" \
-    --argjson cfg "$lanes_cfg" \
+    --argjson lanes "$lanes" \
+    --argjson enrollment "$enrollment" \
+    --argjson no_hosted_gate "$no_hosted_gate" \
     --argjson other_reviews "$other_reviews" \
     --argjson other_comments "$other_comments" \
     '{
       pr_number: $pr_number,
       head_sha: $head_sha,
-      ci: {status: $ci_status, checks: $checks},
+      base_sha: $merge_state.base_sha,
+      review_decision: $merge_state.review_decision,
+      ci: {status: $ci_status, checks: $checks, reported: $reported},
       reviews: {codex: $codex},
-      lanes: {
-        "codex-policy":   ($codex   + {gating: $cfg["codex-policy"].gating, expected: true}),
-        "claude-quality": ($claude  + {gating: $cfg["claude-quality"].gating,
-                                       expected: ($cfg["claude-quality"].workflow as $wf
-                                         | $wf != null and any($checks[]; .workflow == $wf and (.bucket | IN("pass", "fail", "pending"))))})
-      },
+      lanes: $lanes,
+      enrollment: $enrollment,
+      no_hosted_gate: $no_hosted_gate,
       other_reviews: $other_reviews,
       inline_comments: {codex: $codex_comments, other: $other_comments},
       merge_state: ($merge_state | {status, mergeable})

@@ -27,7 +27,17 @@
 # lane starts advisory (ADR 0010 trial); flipping CLAUDE_QUALITY_GATES is the
 # promotion. A reviewer outside every lane (Copilot, where a consumer repo
 # still enables it) classifies null; no lane gate reads it, and the poll
-# snapshot reports it under other_reviews (docs/adr/0014-retire-copilot-lane.md).
+# snapshot reports it under other_reviews (docs/adr/0065-codex-lane-owed-where-enrolled.md).
+#
+# Expectation: a lane's verdict is owed on a PR only where the repository
+# runs its reviewer. `workflow` is the reviewer's workflow display name, as
+# `gh pr checks --json workflow` reports it; `workflow_path` is the workflow
+# file whose presence at the PR's base or head commit enrolls the lane. The
+# Codex lane carries both: poll-pr-reviews.sh enrolls it when the file exists
+# at base or head, or its check ran on head
+# (docs/adr/0065-codex-lane-owed-where-enrolled.md). The Claude lane carries
+# only `workflow`: it is expected exactly when its check ran on head. Gating and expectation are separate: a
+# gating lane's CHANGES_REQUESTED blocks whether or not the lane is expected.
 #
 # Usage (sourced): defines the constants plus
 #   review_lanes_config  -> prints the lane config JSON (below) on stdout
@@ -35,8 +45,10 @@
 #                           lane name or null for the input review object
 # Usage (executed): review-lanes.sh
 # Out:   the lane config JSON on stdout:
-#   {"codex-policy":   {"marker": "...", "logins": [...], "gating": true,  "workflow": null},
-#    "claude-quality": {"marker": "...", "logins": [...], "gating": false, "workflow": "..."}}
+#   {"codex-policy":   {"marker": "...", "logins": [...], "gating": true,
+#                       "workflow": "...", "workflow_path": "..."},
+#    "claude-quality": {"marker": "...", "logins": [...], "gating": false,
+#                       "workflow": "...", "workflow_path": null}}
 # Exit:  0 on success; 2 with a stderr diagnostic when jq is missing.
 
 set -euo pipefail
@@ -49,10 +61,11 @@ CLAUDE_QUALITY_MARKER="<!-- coding-policy:claude-quality-review:v1 -->"
 CODEX_POLICY_LOGINS=("github-actions[bot]")
 CLAUDE_QUALITY_LOGINS=("github-actions[bot]")
 
-# The workflow whose check run on the PR head means a lane's verdict is owed
-# (`gh pr checks --json workflow`). The Claude reviewer is push-triggered but
-# only some repos run it, so its lane is expected exactly when its check
-# exists; the Codex lane is always expected and carries no workflow.
+# Workflow display names (`gh pr checks --json workflow`) and the Codex
+# workflow file that enrolls its lane; see Expectation above. The names match
+# `.github/workflows/review-*.yml` and the onboard-repo template.
+CODEX_POLICY_WORKFLOW="PR Policy Review (Codex, subscription)"
+CODEX_POLICY_WORKFLOW_PATH=".github/workflows/review-codex.yml"
 CLAUDE_QUALITY_WORKFLOW="PR Code Review (Claude, subscription)"
 
 CODEX_POLICY_GATES=true
@@ -65,12 +78,16 @@ review_lanes_config() {
   jq -cn \
     --arg codex_marker "$CODEX_POLICY_MARKER" \
     --arg claude_marker "$CLAUDE_QUALITY_MARKER" \
+    --arg codex_workflow "$CODEX_POLICY_WORKFLOW" \
+    --arg codex_workflow_path "$CODEX_POLICY_WORKFLOW_PATH" \
     --arg claude_workflow "$CLAUDE_QUALITY_WORKFLOW" \
     --argjson codex "$codex" --argjson claude "$claude" \
     --argjson codex_gates "$CODEX_POLICY_GATES" \
     --argjson claude_gates "$CLAUDE_QUALITY_GATES" \
-    '{"codex-policy":   {marker: $codex_marker,  logins: $codex,  gating: $codex_gates,  workflow: null},
-      "claude-quality": {marker: $claude_marker, logins: $claude, gating: $claude_gates, workflow: $claude_workflow}}'
+    '{"codex-policy":   {marker: $codex_marker,  logins: $codex,  gating: $codex_gates,
+                         workflow: $codex_workflow, workflow_path: $codex_workflow_path},
+      "claude-quality": {marker: $claude_marker, logins: $claude, gating: $claude_gates,
+                         workflow: $claude_workflow, workflow_path: null}}'
 }
 
 review_lanes_jq() {

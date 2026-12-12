@@ -36,6 +36,7 @@ alwaysApply: true
 - After every push, watch the CI run to completion — never assume it will pass
 - If CI fails, inspect the logs immediately, fix the issue, and push again
 - A task is not done until CI is green
+- A PR with no hosted check and no enrolled reviewer is green only on local checks run on its exact head (`skills/release/watch-pr-reviews.sh` `local_checks_required`)
 - Watch the event, not a stopwatch: bind the watch to the terminal signal it awaits — a run's `conclusion`, a review verdict posted — never to an agent-chosen elapsed time
 - Poll interval and give-up budget are script-owned constants, never numbers an agent picks per run
 - Never wrap a watch in an invented wall-clock `timeout` — a watcher gives up only at its own documented budget
@@ -44,7 +45,7 @@ alwaysApply: true
 - Reading an open PR's current gate evidence without merging runs `skills/release/poll-pr-reviews.sh` once, never the blocking watch
 - The snapshot's `requested` is exactly one fact: a review request for that login is still pending on the PR
 - It is false for a review that already posted, and false for a push-triggered reviewer, which is never requested at all
-- Resolve a reviewer's arrival by how it is triggered: a push-triggered review is owed by the push, a request-triggered one only once requested
+- Resolve a reviewer's arrival by how it is triggered: a push-triggered review is owed by the push where the repository enrolls it, a request-triggered one only once requested
 - A request-triggered lane with no posted review and no pending request is diagnosed and named, never waited out
 - Never wait on a request-triggered review the waiting role has no scope to request
 - A bot review is complete when its verdict posts (state leaves `none`), zero inline comments included — never wait for comments to appear
