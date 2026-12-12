@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.12.0 — 2026-12-12
+
+### Changed
+
+- Fit the daily rules into the shared instruction budget while keeping the full requirements in linked skill references (ADR 0066). Resolve release and Rex commands from installed skills in the consumer checkout.
+
 ## 3.11.0 — 2026-12-12
 
 ### Changed
