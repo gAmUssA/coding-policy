@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.7.0 — 2026-12-12
+
+### Added
+
+- **Rules-only `agent-plugin.yaml`**. The 30 rules, with their activation, are declared for the ACR registry. `acr validate .` reports the package valid. Skills and hooks stay out until each stops assuming Tessl. ADR 0063 records the staged move from Tessl to ACR.
+
 ## 3.6.0 — 2026-12-11
 
 ### Changed
