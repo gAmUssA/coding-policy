@@ -56,8 +56,11 @@ set -euo pipefail
 case "$*" in
   "install github:gamussa/coding-policy --agent codex --freshness none --non-interactive")
     [[ -z "${broken:-}" ]] || exit 1
+    [[ ! -e agents.yaml ]]
     echo policy > agents.yaml ;;
-  "install /fixture --agent antigravity --agent codex --freshness none --non-interactive") echo shared > agents.yaml ;;
+  "install github:gamussa/coding-policy --agent codex --non-interactive")
+    [[ -z "${broken:-}" && -s agents.yaml ]] || exit 1 ;;
+  "install /fixture --agent antigravity --agent codex --non-interactive") echo shared > agents.yaml ;;
   "realize --agent antigravity --agent codex") cp agents.yaml AGENTS.md ;;
   "realize --agent codex") test -e agents.yaml; echo installed > AGENTS.md ;;
   *) exit 88 ;;
@@ -93,6 +96,9 @@ STUB
     CODEX_AUTH_FILE="$tmp/absent" run_setup 0 '.scope=="guidance" and .secret=="unused"' guidance codex
     [[ -s AGENTS.md && ! -e .github && ! -s "$calls" ]] || fail "only local guidance"
   done
+  echo 'freshness: outdated' > agents.yaml
+  run_setup 0 '.scope=="guidance"' guidance codex
+  [[ $(cat agents.yaml) == 'freshness: outdated' ]] || fail "preserved freshness"
   run_setup 0 '.scope=="guidance"' guidance antigravity /fixture
   [[ $(cat AGENTS.md) == shared && ! -s "$calls" ]] || fail "shared Antigravity host"
   broken=1 run_setup 1 "" guidance codex

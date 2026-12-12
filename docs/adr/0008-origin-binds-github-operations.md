@@ -25,7 +25,7 @@ Options considered:
 
 - Every GitHub operation targets `github.com`, the only host `origin-repo.sh` accepts, pinned per call: `--repo github.com/<owner>/<repo>` on every repository-scoped command, `--hostname github.com` on every `gh api` and `gh auth status` call.
 - `skills/release/origin-repo.sh` prints origin's GitHub repository as `{"repo", "owner", "name", "host", "target"}`, where `target` is the host-qualified `github.com/<owner>/<repo>`. It refuses an origin that is not a GitHub repository URL, and a push URL naming a different repository than the fetch URL. It never prints the remote URL or suggests a command that does, since the URL can carry credentials.
-- `skills/release/SKILL.md` Step 1 resolves `<owner>/<repo>` with that script, and every gh command the release skill, the onboard skill, the reviewer workflow and its consumer template, the example environment file, and `rules/ci-safety.md` show carries `--repo github.com/<owner>/<repo>`. `gh repo set-default` is never consulted.
+- The Verify Readiness step of `skills/release/SKILL.md` resolves `<owner>/<repo>` with that script, and every gh command the release skill, the onboard skill, the reviewer workflow and its consumer template, the example environment file, and `rules/ci-safety.md` show carries `--repo github.com/<owner>/<repo>`. `gh repo set-default` is never consulted.
 - Calls whose repository comes from another authority are pinned to the host the same way: the reviewer's `post-review.sh` posts to the workflow's own `github.repository`, the onboard preflight checks `gh auth status --hostname github.com`, and the Herdr `verify-authority.sh` reads the slug its brief names.
 - Scripts that call gh take `<owner> <repo>` arguments and pin every call and every recovery hint they print to `github.com`. `verify-publish-landed.sh` changes from `<workspace> <plugin> <pre-baseline> <run-id>` to `<workspace> <plugin> <pre-baseline> <run-id> <owner> <repo>`; the four-argument call exits 2.
 
@@ -33,6 +33,6 @@ Options considered:
 
 - A fork's `gh repo set-default` can never be targeted: the flows act on the repository the branch was pushed to, and an operator who wants another target changes `origin` deliberately.
 - `GH_HOST` can never redirect a call, so a credential or a PR never reaches another server. The plugin's GitHub flows are github.com-only; supporting a GitHub Enterprise origin would need a new decision that resolves the host from `origin` too.
-- An origin that is not on GitHub, or whose push and fetch URLs disagree, stops the release at Step 1 instead of guessing.
+- An origin that is not on GitHub, or whose push and fetch URLs disagree, stops the release during readiness verification.
 - Callers of `verify-publish-landed.sh` must pass the two new arguments; the scenario-5 eval criteria follow the new call.
 - Later work must honor this contract: a new gh call in a shipped skill, script, template, or diagnostic names its host — `--repo github.com/<owner>/<repo>` from `origin-repo.sh` or from `<owner> <repo>` the caller resolved with it, or `--hostname github.com` — never gh's default repository or a hostless target. The release suites run their gh mocks behind `skills/release/tests/gh_pin_gate.sh` with `GH_HOST` set elsewhere.

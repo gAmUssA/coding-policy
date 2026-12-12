@@ -5,7 +5,7 @@ status: in-progress
 type: epic
 priority: low
 created_at: 2026-12-11T16:59:11Z
-updated_at: 2026-12-12T15:27:21Z
+updated_at: 2026-12-12T15:30:13Z
 ---
 
 Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agentic-context-registry) (pre-alpha, Apache-2.0, `acr` CLI; reads `agent-plugin.yaml` plus a GitHub Release; agents: claude-code, codex, cursor, grok). Read-only research so far; nothing installed, nothing published to or from ACR. Sources: ACR README, `docs/migration-producer.md`, `docs/package-manifest.md`.
@@ -68,3 +68,5 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 ## Consumer enrollment (cp-pfiu, ADR 0070)
 
 ACR guidance installs and updates independently. The hosted reviewer is an explicit opt-in, web-only setup needs no reviewer, and refresh preserves secrets. Keep Beans adoption and historical ADR work in cp-l3pv separate. Verified repeat installs and installed web scaffolding on all five ACR adapter layouts.
+
+Local ACR 0.14 installs can pick up ignored Rust target files from a developer checkout. Use a clean source checkout without build output for local onboarding. Confirmed the published package file set stays at 202 files under acr validate .

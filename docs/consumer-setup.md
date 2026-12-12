@@ -8,7 +8,7 @@ Start from the consumer root. Use the [onboarding skill](../skills/onboard-repo/
 bash "$ONBOARD_DIR/setup.sh" guidance codex
 ```
 
-ACR installs the published package and realizes local instructions. For a local package, append the absolute checkout path. Keep machine-specific paths out of commits. Reuse the same source for upgrades. Existing projects should keep their adapter selections, freshness settings, pins and holds. Check these before installation.
+ACR installs the published package and realizes local instructions. For a local package, append the absolute path of a clean checkout without build outputs. Keep machine-specific paths out of commits. Reuse the same source for upgrades. Existing projects should keep their adapter selections, freshness settings, pins and holds. Check these before installation.
 
 Use `claude-code`, `grok` or `cursor` for those clients. For Antigravity, select both `antigravity` and `codex` in `agents.yaml` with top-level `sharedSkills: true`, then use `guidance antigravity`. The clients share root instructions.
 
@@ -22,7 +22,7 @@ Export `RELEASE_DIR` as the absolute directory containing the matching release s
 bash "$ONBOARD_DIR/setup.sh" reviewer "$target"
 ```
 
-Enrollment checks ownership before any upload ([ADR 0070](adr/0070-opt-in-reviewer-enrollment.md)). A missing repository secret needs a ChatGPT sign-in via `codex login`. Only enroll where you trust same-repo workflow writers. Document an empty `CODEX_AUTH_JSON=` in `.env.example` with its purpose, source and the [Actions secrets settings](https://github.com/<owner>/<repo>/settings/secrets/actions) URL for the actual repo. Never commit the credential.
+Enrollment checks ownership before any upload ([ADR 0070](adr/0070-opt-in-reviewer-enrollment.md)). A missing repository secret needs a ChatGPT sign-in via `codex login`. Only enroll where you trust same-repo workflow writers. Document an empty `CODEX_AUTH_JSON=` in `.env.example` with its purpose, source and the actual `https://github.com/<owner>/<repo>/settings/secrets/actions` URL. Never commit the credential.
 
 The workflow and `.github/codex-review/` files review same-repo PRs against the current public policy checkout. Check renewal of action and CLI pins in the consumer. Blocking findings request changes. A clean review may post a comment because GitHub restricts bot approvals.
 

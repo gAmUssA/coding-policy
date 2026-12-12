@@ -54,7 +54,7 @@ main() {
   local scope="${1:-}" dir target="" secret=unused files='[]' result override=0
   local -a flags=() checks=()
   local arg
-  local -a adapters
+  local -a adapters freshness=()
   [[ -n "$scope" ]] || usage
   shift
   dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || fail "Restore the onboard-repo directory."
@@ -64,7 +64,8 @@ main() {
       [[ $# == 1 || ( $# == 2 && "$2" == /* ) ]] || usage
       adapters=(--agent "$1")
       if [[ "$1" == antigravity ]]; then adapters+=(--agent codex); fi
-      acr install "${2:-github:gamussa/coding-policy}" "${adapters[@]}" --freshness none --non-interactive >&2 \
+      if [[ ! -e agents.yaml ]]; then freshness=(--freshness none); fi
+      acr install "${2:-github:gamussa/coding-policy}" "${adapters[@]}" "${freshness[@]+"${freshness[@]}"}" --non-interactive >&2 \
         || fail "Check the ACR source and agent, then retry installation."
       acr realize "${adapters[@]}" >&2 || fail "Resolve the ACR realization failure, then retry."
       ;;

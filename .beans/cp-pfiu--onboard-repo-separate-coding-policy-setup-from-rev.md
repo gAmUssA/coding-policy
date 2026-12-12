@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T15:27:32Z
+updated_at: 2026-12-12T15:30:13Z
 ---
 
 Installing coding guidance should work without opting a project into a hosted reviewer. Preserve the full automated path when review is requested.
@@ -29,4 +29,11 @@ From the solo workflow review cp-lfkf at 23349d9.
 
 ## Summary of Changes
 
-ADR 0070 separates ACR guidance, web and opt-in reviewer setup. The setup harness passed 27 cases with fake GitHub and fixture credentials. Verified local ACR repeat installs and web scaffolding across Codex, Claude Code, Cursor, Grok and Antigravity with its Codex host. Updated cp-7dfu without adding adoption prerequisites.
+ADR 0070 separates ACR guidance, web and opt-in reviewer setup. The setup harness passed 28 cases with fake GitHub and fixture credentials. Verified local ACR repeat installs and web scaffolding across Codex, Claude Code, Cursor, Grok and Antigravity with its Codex host. Updated cp-7dfu without adding adoption prerequisites.
+
+## Existing consumer verification
+
+- [x] Preserve configured freshness on repeats. ACR 0.14 changed outdated to none when passed the initial setup default.
+- [x] Repair the onboarding origin contract reference to the release readiness step (Claude advisory on #255).
+
+Verified an existing multi-agent consumer retained freshness outdated and both agent selections. ADR 0008 now references readiness by title.
