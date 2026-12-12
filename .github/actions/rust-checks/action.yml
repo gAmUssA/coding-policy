@@ -5,9 +5,40 @@ description: >-
   bootstrap tests (docs/adr/0047-rexlead-in-rust.md). macOS Apple Silicon
   runners only.
 
+inputs:
+  suite:
+    description: >-
+      `all` runs every check; `crate` runs rustfmt, clippy and cargo test;
+      `bootstrap` runs the build-rexlead.sh bootstrap tests alone, so the two
+      halves can run on separate runners at once.
+    required: false
+    default: all
+  cache:
+    description: >-
+      `true` restores and saves the cargo registry and the crate's target
+      directory. The publish gate leaves it `false` and builds from nothing.
+    required: false
+    default: "false"
+
 runs:
   using: composite
   steps:
+    - name: Reject an unknown suite
+      shell: bash
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/check-rust-suite.sh" "$SUITE"
+
+    - name: Restore the cargo cache
+      if: inputs.cache == 'true' && inputs.suite != 'bootstrap'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          skills/rex-teamlead/rexlead/target
+        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('skills/rex-teamlead/rexlead/Cargo.lock', 'skills/rex-teamlead/rexlead/rust-toolchain.toml') }}
+
     # rustup reads the pin from rust-toolchain.toml in the working directory;
     # Renovate renews it there (.github/renovate.json).
     - name: Install the pinned Rust toolchain
@@ -20,17 +51,20 @@ runs:
         cargo --version
 
     - name: rustfmt
+      if: inputs.suite != 'bootstrap'
       shell: bash
       working-directory: skills/rex-teamlead/rexlead
       run: cargo fmt --check
 
     - name: clippy
+      if: inputs.suite != 'bootstrap'
       shell: bash
       working-directory: skills/rex-teamlead/rexlead
       run: cargo clippy --all-targets --locked -- -D warnings
 
     # The guard fails a run that executed zero tests, not only a failing one.
     - name: cargo test
+      if: inputs.suite != 'bootstrap'
       shell: bash
       working-directory: skills/rex-teamlead/rexlead
       run: bash ../../../scripts/run-cargo-tests.sh Cargo.toml
@@ -38,5 +72,6 @@ runs:
     # The bootstrap builds with the runner's default toolchain, as a
     # consumer's machine would, from a private cache under a temp HOME.
     - name: Bootstrap tests
+      if: inputs.suite != 'crate'
       shell: bash
       run: bash skills/rex-teamlead/tests/test_build_rexlead.sh
