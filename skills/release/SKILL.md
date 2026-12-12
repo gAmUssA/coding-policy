@@ -48,7 +48,7 @@ Proceed immediately to Step 2.
 
 - Push the branch: `git push -u origin <branch>`
 - For push-only requests, watch any triggered CI to completion without opening a PR. Report the branch and check results within the write limit. Finish here.
-- Create the PR with `gh pr create --repo github.com/<owner>/<repo>`:
+- Create the PR with `gh pr create --repo github.com/<owner>/<repo> --base "$base"`:
   - **Title**: `<type>(<scope>): <imperative summary>`
   - **Body** (the repo's own `.github/pull_request_template.md` wins when one exists):
     ```
@@ -186,11 +186,20 @@ gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch --match
 gh pr view <N> --repo github.com/<owner>/<repo> --json state,baseRefName,headRefOid,mergeCommit
 ```
 
-- Require `MERGED`, the reviewed head and the intended base. Use the returned `baseRefName` as `base` and `mergeCommit.oid` as `merge_sha`.
-- Fetch the actual base and confirm `git merge-base --is-ancestor "$merge_sha" "origin/$base"`. Stop on any mismatch or fetch failure.
-- Inspect the workflows at that merge commit and the push diff against its first parent. Identify every expected push workflow, accounting for branch and path filters, including assignment and publication. Pass each workflow name or filename as a separate argument.
+- Require `MERGED`, the reviewed head and the intended base.
+- Use the returned `baseRefName` as `base` and `mergeCommit.oid` as `merge_sha`.
+- Fetch the actual base.
+- Confirm `git merge-base --is-ancestor "$merge_sha" "origin/$base"`.
+- Stop on any mismatch or fetch failure.
+- Inspect the workflows at that merge commit and the push diff against its first parent.
+- Identify every expected push workflow, accounting for branch and path filters, including assignment and publication.
+- Pass each workflow name or filename as a separate argument.
 - Only when none apply, such as PR-only CI, pass `--no-push-workflows` instead of the list and report why. An empty run listing or uncertain trigger never proves absence.
-- Run the verifier below. Require exit 0 and matching base and merge SHA. Missing, failed or ambiguous runs block completion. Verify other CI providers separately on the same commit.
+- Run the read-only verifier below. Its header defines the contract.
+- Exit 0 emits one JSON object on stdout with `base`, `merge_sha` and `runs` (the verified run IDs).
+- Require a matching base and merge SHA.
+- Exit 1 means failed or unknown evidence. Exit 2 means invalid arguments. Resolve the stderr diagnostic and repeat verification before cleanup.
+- Verify other CI providers separately on the same commit.
 
 ```bash
 bash "${RELEASE_DIR:?}/verify-merge-ci.sh" <owner> <repo> <N> <head_sha> "$base" <workflows...>

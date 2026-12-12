@@ -20,7 +20,8 @@ main() {
       return 2
     fi
   done
-  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) ||
+    { echo "error: cannot locate release scripts — verify the installation" >&2; return 1; }
   data=$(gh pr view "$pr" --repo "$target" --json state,headRefOid,baseRefName,mergeCommit) ||
     { echo "error: cannot read PR $pr from $target — check gh access and retry" >&2; return 1; }
   if ! sha=$(jq -er --arg base "$base" --arg head "$head" '
@@ -41,7 +42,8 @@ main() {
       echo "error: $workflow run $id for $sha on $base ended in ${conclusion:-unknown} — inspect its logs" >&2
       return 1
     fi
-    runs=$(jq -c --argjson id "$id" '. + [$id]' <<<"$runs")
+    runs=$(jq -c --argjson id "$id" '. + [$id]' <<<"$runs") ||
+      { echo "error: failed to record run $id — verify jq and retry" >&2; return 1; }
   done
   jq -cn --arg base "$base" --arg sha "$sha" --argjson runs "$runs" \
     '{base:$base,merge_sha:$sha,runs:$runs}'

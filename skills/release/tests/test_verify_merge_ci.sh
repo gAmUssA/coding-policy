@@ -6,9 +6,9 @@ unset TEST_SUMMARY_TOKEN
 
 main() {
   local dir script result rc passed=0
-  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
   script="$dir/../verify-merge-ci.sh"
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d) || { echo "error: cannot create fixture directory" >&2; exit 2; }
   trap 'rm -rf "$tmp" || echo "warning: remove $tmp" >&2' EXIT
   export GH_HOST=ghe.example.invalid RESOLVE_PUBLISH_RUN_INTERVAL_SEC=1 RESOLVE_PUBLISH_RUN_BUDGET_SEC=1
   export PATH="$tmp:$PATH" LOG="$tmp/calls"
