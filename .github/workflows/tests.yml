@@ -12,12 +12,14 @@ name: Tests
 #      replaces `tessl plugin lint`.
 #   2. unit-tests   — every module's shell and Python suite via scripts/run-tests.sh
 #      (rules/testing-standards.md). Gated on diagnostics passing.
-#   3. rust-macos   — the rexlead crate on a macOS Apple Silicon runner, the
-#      one platform it builds on (docs/adr/0047-rexlead-in-rust.md): the
-#      pinned toolchain, rustfmt, clippy, cargo test and the build-rexlead.sh
-#      bootstrap tests (.github/actions/rust-checks). The Ubuntu jobs skip the
-#      Cargo checks and the cargo-building bootstrap cases, which select on
-#      `uname`.
+#   3. rust-macos and bootstrap-macos — the rexlead crate on macOS Apple Silicon
+#      runners, the one platform it builds on (docs/adr/0047-rexlead-in-rust.md):
+#      the pinned toolchain, rustfmt, clippy and cargo test with a cargo cache
+#      on one runner, the build-rexlead.sh bootstrap tests on another
+#      (.github/actions/rust-checks). Both are skipped on a pull request that
+#      changes no Rust input (the `changes` job, scripts/rust-relevant-changes.sh).
+#      The Ubuntu jobs skip the Cargo checks and the cargo-building bootstrap
+#      cases, which select on `uname`.
 #   4. changelog-fragment — PR only: a change to shipped content carries a
 #      changelog.d/ fragment, and the PR edits no manifest version and adds no
 #      CHANGELOG version heading; publish.yml assigns the version on merge.
@@ -61,13 +63,56 @@ jobs:
       - name: Run unit test suites
         run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh
 
+  # Decides whether the macOS jobs run: a pull request that changes no Rust
+  # input skips them (scripts/rust-relevant-changes.sh); every other event runs them.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.diff.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Does the change touch a Rust input
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "pull_request" ]]; then
+            out=$(bash scripts/rust-relevant-changes.sh "origin/${BASE_REF}" "$HEAD_SHA")
+          else
+            out=$(bash scripts/rust-relevant-changes.sh --always)
+          fi
+          echo "$out"
+          echo "rust=$(jq -r .rust <<<"$out")" >> "$GITHUB_OUTPUT"
+
+  # The crate checks and the bootstrap tests are independent, so they run on
+  # two runners at once.
   rust-macos:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     # macos-15 is an arm64 image. GitHub retires runner labels with notice;
     # move this to the next arm64 macOS label then.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust-checks
+        with:
+          suite: crate
+          cache: "true"
+
+  bootstrap-macos:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-checks
+        with:
+          suite: bootstrap
 
   changelog-fragment:
     if: github.event_name == 'pull_request'
