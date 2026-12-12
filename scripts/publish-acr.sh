@@ -7,6 +7,9 @@
 # equals the manifest version, and that tag pushed; this script makes each true,
 # then runs it.
 #
+# HEAD must be the `chore(release): <version>` commit (or already carry the tag),
+# so a merge that assigned nothing can never publish under an old version.
+#
 # Behavior, in order:
 #   1. The version is the single top-level `version:` line of agent-plugin.yaml.
 #   2. Already released: the highest published release (skills/release/
@@ -100,6 +103,14 @@ main() {
   if [[ -n "$released" ]] && ! version_gt "$version" "$released"; then
     if [[ "$check" == true ]]; then check_out false "$version" "already released: highest published release is ${released}"; return; fi
     out false "$version" "already released: highest published release is ${released}"; return
+  fi
+  local subject head_tags
+  subject=$(git log -1 --format=%s) || { echo "error: cannot read the HEAD subject" >&2; return 1; }
+  head_tags=$(git tag --points-at HEAD) || { echo "error: cannot list the tags at HEAD" >&2; return 1; }
+  if [[ "$subject" != "chore(release): ${version}" && "$head_tags" != "$tag" ]]; then
+    if [[ "$check" == true ]]; then check_out false "$version" "HEAD is not the release commit of ${version}"; return; fi
+    echo "error: HEAD is not the 'chore(release): ${version}' commit and carries no ${tag} tag — publishing it would ship unreleased changes under ${version}; wait for the run that assigns the next version" >&2
+    return 1
   fi
   if [[ "$check" == true ]]; then check_out true "$version" "version ${version} is above the highest published release (${released:-none})"; return; fi
 

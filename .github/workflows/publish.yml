@@ -147,7 +147,7 @@ jobs:
           set -euo pipefail
           out=$(bash scripts/publish-acr.sh "${REPO%%/*}" "${REPO#*/}" --check)
           echo "$out"
-          if ! publish=$(jq -er 'if (.publish | type) == "boolean" then .publish else error("publish is not a boolean") end' <<<"$out"); then
+          if ! publish=$(jq -r 'if (.publish | type) == "boolean" then (.publish | tostring) else error("publish is not a boolean") end' <<<"$out"); then
             echo "::error::publish-acr.sh --check gave no boolean 'publish' — re-run ALL jobs"
             exit 1
           fi

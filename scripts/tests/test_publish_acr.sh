@@ -15,6 +15,7 @@
 #   7. acr publish fails                -> exit 1, tag remains, actionable stderr
 #   8. --dry-run                        -> acr validate only, nothing tagged
 #   8b. --check, version released / unreleased  -> publish false / true, nothing tagged or run
+#   8d. HEAD is not the release commit           -> --check false; publish exits 1, nothing tagged
 #   9. release list unreadable          -> exit 1, nothing tagged, acr not run
 #  10. two version lines, bad usage     -> exit 1 / exit 2
 #
@@ -90,7 +91,7 @@ main() {
     && grep -q 'publish' <<<"$(acr_log "$TMP/4")"; then pass; else fail "re-run: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   repo "$TMP/5"
-  if ! { git -C "$TMP/5/work" commit -q --allow-empty -m other && git -C "$TMP/5/work" tag v1.2.3 HEAD~1 \
+  if ! { git -C "$TMP/5/work" commit -q --allow-empty -m "chore(release): 1.2.3" && git -C "$TMP/5/work" tag v1.2.3 HEAD~1 \
     && git -C "$TMP/5/work" push -q origin v1.2.3 && git -C "$TMP/5/work" tag -d v1.2.3 >/dev/null; }; then fatal "fixture 5"; fi
   run "$TMP/5" acme demo
   if [[ $RC -eq 1 && -z "$(acr_log "$TMP/5")" ]] && grep -q 'remote tag v1.2.3 points at another commit' <<<"$ERR"; then pass; else fail "remote tag elsewhere: RC=$RC ERR=$ERR"; fi
@@ -109,6 +110,12 @@ main() {
   if [[ $RC -eq 0 ]] && jq -e '.publish == false' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8b/work" tag)" && -z "$(acr_log "$TMP/8b")" ]]; then pass; else fail "check released: RC=$RC OUT=$OUT"; fi
   repo "$TMP/8c" '[{"tag_name":"v1.2.2","draft":false}]'; run "$TMP/8c" acme demo --check
   if [[ $RC -eq 0 ]] && jq -e '.publish == true' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8c/work" tag)" && -z "$(acr_log "$TMP/8c")" ]]; then pass; else fail "check unreleased: RC=$RC OUT=$OUT"; fi
+
+  repo "$TMP/8d"; git -C "$TMP/8d/work" commit -q --allow-empty -m "feat: later merge" || fatal "fixture 8d"
+  run "$TMP/8d" acme demo --check
+  if [[ $RC -eq 0 ]] && jq -e '.publish == false and (.reason | test("not the release commit"))' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "check not release commit: RC=$RC OUT=$OUT"; fi
+  run "$TMP/8d" acme demo
+  if [[ $RC -eq 1 && -z "$(git -C "$TMP/8d/work" tag)" && -z "$(acr_log "$TMP/8d")" ]] && grep -q 'HEAD is not the' <<<"$ERR"; then pass; else fail "publish not release commit: RC=$RC ERR=$ERR"; fi
 
   repo "$TMP/9"; GH_EXIT=1 run "$TMP/9" acme demo
   if [[ $RC -eq 1 && -z "$(git -C "$TMP/9/work" tag)" && -z "$(acr_log "$TMP/9")" ]] && grep -q 'cannot read the published releases' <<<"$ERR"; then pass; else fail "release list: RC=$RC ERR=$ERR"; fi

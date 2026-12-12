@@ -216,11 +216,18 @@ run_json=$(skills/release/resolve-publish-run.sh <owner> <repo> "$merge_sha" "<a
 run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
 gh run watch "$run_id" --repo github.com/<owner>/<repo>
-git fetch origin main && git log --format=%s "$merge_sha"..origin/main
+outcome_rc=0
+outcome_json=$(skills/release/publish-outcome.sh <owner> <repo> "$run_id") || outcome_rc=$?
+git fetch origin main && skills/release/assigned-version.sh "$merge_sha" origin/main
+```
+
+Branch on the classifier as for a Tessl publication: exit 2, `failed` or `ambiguous` is no release; `no_publication` ends the check, reporting the version only when `assigned-version.sh` found one; `published` continues:
+
+```bash
 skills/release/verify-github-release.sh <owner> <repo> "v<version>" "$run_id"
 ```
 
-`<version>` is the one in the `chore(release):` subject the log lists; with no such subject nothing was assigned.
+`<version>` is the one `assigned-version.sh` printed.
 
 A skipped `Publish` step is `no_publication` (`skills/release/publish-outcome.sh`), never a release.
 
