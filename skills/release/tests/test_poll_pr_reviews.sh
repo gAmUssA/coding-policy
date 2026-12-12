@@ -1122,6 +1122,20 @@ CLAUDE_OK='{"id":3,"user":{"login":"github-actions[bot]","type":"Bot"},"state":"
 t_stale_block_superseded_by_same_lane() { assert_eq "stale" "1" "$(stale_blocks_with "[${CODEX_CR},${CODEX_OK}]")"; }
 t_stale_block_not_superseded_by_other_lane() { assert_eq "stale" "0" "$(stale_blocks_with "[${CODEX_CR},${CLAUDE_OK}]")"; }
 
+# unowed_lane_blocks keeps an unresolved gating-lane block a lane no longer
+# owed would otherwise lose to head binding (test-1).
+unowed_with() { # <reviews-json>
+  poll_json '.unowed_lane_blocks' MOCK_MERGE_STATE=clean MOCK_WF_BASE=absent MOCK_WF_HEAD=absent "MOCK_REVIEWS_BODY=$1"
+}
+CLAUDE_CR='{"id":4,"user":{"login":"github-actions[bot]","type":"Bot"},"state":"CHANGES_REQUESTED","submitted_at":"2026-10-20T10:00:00Z","commit_id":"'"$OLD_SHA"'","body":"<!-- coding-policy:claude-quality-review:v1 -->\nA bug."}'
+t_unowed_codex_block_kept() { assert_eq "unowed" '["codex-policy"]' "$(unowed_with "[${CODEX_CR}]")"; }
+t_unowed_dismissed_block_dropped() { assert_eq "unowed" '[]' "$(unowed_with "[$(jq -c '.state = "DISMISSED"' <<<"$CODEX_CR")]")"; }
+t_unowed_superseded_block_dropped() { assert_eq "unowed" '[]' "$(unowed_with "[${CODEX_CR},${CODEX_OK}]")"; }
+t_unowed_advisory_block_ignored() { assert_eq "unowed" '[]' "$(unowed_with "[${CLAUDE_CR}]")"; }
+t_owed_lane_block_not_listed() {
+  assert_eq "unowed" '[]' "$(poll_json '.unowed_lane_blocks' MOCK_MERGE_STATE=clean "MOCK_REVIEWS_BODY=[${CODEX_CR}]")"
+}
+
 # --- driver ---
 
 echo "== poll-pr-reviews.sh tests =="
@@ -1253,6 +1267,11 @@ run "requests: an omitted reviewRequests list fails closed"           t_review_r
 run "no gate: a request with a null reviewer still blocks"            t_blocker "review_requested" 'MOCK_REQUESTED_RAW={"data":{"repository":{"pullRequest":{"reviewRequests":{"nodes":[{"requestedReviewer":null}]}}}}}'
 run "stale_lane_blocks: a same-lane all-clear supersedes a block"   t_stale_block_superseded_by_same_lane
 run "stale_lane_blocks: another lane's all-clear does not"            t_stale_block_not_superseded_by_other_lane
+run "unowed_lane_blocks: an unowed Codex block is kept"               t_unowed_codex_block_kept
+run "unowed_lane_blocks: a dismissed block is dropped"                t_unowed_dismissed_block_dropped
+run "unowed_lane_blocks: a same-lane all-clear drops the block"       t_unowed_superseded_block_dropped
+run "unowed_lane_blocks: an advisory lane's block is ignored"         t_unowed_advisory_block_ignored
+run "unowed_lane_blocks: an owed lane's block is not listed"          t_owed_lane_block_not_listed
 run "ci: two JSON arrays on stdout fail closed"                       t_ci_record $'[{"name":"unit","bucket":"pass","workflow":"Tests"}]\n[]'
 
 echo "== summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed =="

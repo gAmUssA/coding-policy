@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T03:55:38Z
+updated_at: 2026-12-12T04:13:37Z
 ---
 
 A small fix in an owned repo with ordinary CI should merge when its checks pass. A configured policy reviewer still owes a verdict on the current head.
@@ -55,3 +55,7 @@ Defensive test only. A simulated gh pr checks returning pending JSON with exit 8
 ## Correction after review-2
 
 - A `.github/workflows` tree entry's type must be `blob`, `tree` or `commit`; an empty or unknown type fails the poll.
+
+## Correction after test-1
+
+- A gating lane that is no longer owed keeps its unresolved `CHANGES_REQUESTED` from an older commit in the new snapshot field `unowed_lane_blocks`. Its latest review, PENDING ignored, decides it. The watch returns `changes_requested` before either ready path, and local eligibility gets the `changes_requested` blocker. An owed lane's stale block still waits for a fresh verdict, and a stale positive review leaves an unenrolled PR free.

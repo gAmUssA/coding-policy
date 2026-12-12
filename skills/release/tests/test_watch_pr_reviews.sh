@@ -146,6 +146,7 @@ snap() {
       inline_comments: {codex: $ghc},
       review_decision: null,
       stale_lane_blocks: 0,
+      unowed_lane_blocks: [],
       merge_state: {status: $mstatus, mergeable: $mergeable}
     }'
 }
@@ -922,6 +923,74 @@ test_e2e_superseded_codex_block() {
   assert_eq "stale blocks" "1" "$(echo "$out" | jq -r '.stale_lane_blocks')"
 }
 run "e2e: a superseded Codex block returns stale_review_block" test_e2e_superseded_codex_block
+
+# --- Test 18: an unresolved block on a lane no longer owed (test-1) ---------
+# The workflow was added, Codex requested changes, then a push removed the
+# workflow again: neither base nor head enrolls the lane, and head binding
+# reads the older block as "none". It must still block.
+old_review() { # <id> <state> <minute> <body>
+  review_json "$1" 'github-actions[bot]' "$2" "$3" "$4" | jq -c --arg old "$OTHER" '.commit_id = $old'
+}
+
+test_e2e_unowed_block_not_hosted_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '["codex-policy"]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: an unowed lane's unresolved block is never hosted-ready" test_e2e_unowed_block_not_hosted_ready
+
+test_e2e_unowed_block_not_local_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 FAKE_GH_CHECKS_RC=1 FAKE_GH_CHECKS_STDERR="$NO_CHECKS_MSG" \
+        watch_with_reviews "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix")]" '' --local-checks-head "$HEAD") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")" || return 1
+  assert_eq "eligible" '[false,["changes_requested"]]' "$(echo "$out" | jq -c '[.no_hosted_gate.eligible, .no_hosted_gate.blockers]')"
+}
+run "e2e: an unowed lane's unresolved block is never local-ready" test_e2e_unowed_block_not_local_ready
+
+test_e2e_later_pending_keeps_unowed_block() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews \
+        "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix"),$(review_json 2 'github-actions[bot]' PENDING 01 "${CODEX_MARK} draft")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")"
+}
+run "e2e: a later PENDING review does not hide an unowed block" test_e2e_later_pending_keeps_unowed_block
+
+test_e2e_stale_positive_unenrolled_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 COMMENTED 00 "${CODEX_MARK} All rules pass.")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "ready" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '[]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: a stale positive review leaves an unenrolled PR free" test_e2e_stale_positive_unenrolled_ready
+
+test_e2e_owed_stale_block_still_waits() {
+  local out rc=0
+  out=$(watch_with_reviews "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix")]") || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '[]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: an owed lane's stale block still waits for a fresh verdict" test_e2e_owed_stale_block_still_waits
+
+test_missing_unowed_list_holds_ready() {
+  watch_once "$(codex_snap success none false | jq -c 'del(.unowed_lane_blocks)')"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot without unowed_lane_blocks is not ready" test_missing_unowed_list_holds_ready
+
+test_missing_unowed_list_holds_local_ready() {
+  watch_once "$(local_snap true "\"$HEAD\"" | jq -c 'del(.unowed_lane_blocks)')" --local-checks-head "$HEAD"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot without unowed_lane_blocks never takes the local path" test_missing_unowed_list_holds_local_ready
 
 echo
 echo "results: ${PASS_COUNT} pass, ${FAIL_COUNT} fail"

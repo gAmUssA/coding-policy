@@ -39,6 +39,9 @@
 #     },
 #     "no_hosted_gate": {"eligible": bool, "blockers": ["..."],
 #                        "local_checks_head": "<SHA>|null", "local_checks_match": bool},
+#     "unowed_lane_blocks": ["<lane>"],  // gating lanes not expected on this
+#                              // PR whose latest review, on any commit, is an
+#                              // unresolved CHANGES_REQUESTED
 #     "stale_lane_blocks": N,  // lane CHANGES_REQUESTED reviews a later same-lane
 #                              // all-clear superseded; dismiss-stale-reviews.sh
 #                              // dismisses them (review-lanes.sh stale_lane_blocks)
@@ -107,7 +110,8 @@
 #                           rule list is incomplete
 #   review_decision:<X>     reviewDecision is neither null nor APPROVED
 #   review_requested        a review request is still pending
-#   changes_requested       any lane or other review is CHANGES_REQUESTED
+#   changes_requested       any lane or other review is CHANGES_REQUESTED,
+#                           or `unowed_lane_blocks` is non-empty
 #   merge_state:<X>         mergeStateStatus is not CLEAN
 #   mergeable:<X>           mergeable is not MERGEABLE
 # `local_checks_head` echoes --local-checks-head; `local_checks_match` is true
@@ -563,6 +567,7 @@ NO_HOSTED_GATE_JQ='
      else "review_decision:\($ms.review_decision)" end),
     (if ($requested | length) > 0 then "review_requested" else empty end),
     (if any($lanes[]; .state == "CHANGES_REQUESTED") or any($others[]; .state == "CHANGES_REQUESTED")
+        or ($unowed | length) > 0
      then "changes_requested" else empty end),
     (if $ms.status == "CLEAN" then empty else "merge_state:\($ms.status)" end),
     (if $ms.mergeable == "MERGEABLE" then empty else "mergeable:\($ms.mergeable)" end)
@@ -669,11 +674,17 @@ main() {
   codex_review=$(printf '%s' "$codex_review" | jq --argjson r "$codex_requested" '. + {requested: $r}')
   codex_comments=$(toplevel_comments_by "$owner" "$repo" "$pr_number" "${CODEX_COMMENT_LOGINS[@]}") \
     || { echo "error: failed to count Codex inline comments" >&2; exit 1; }
-  local stale_blocks lanes_jq
+  local stale_blocks unresolved_blocks lanes_jq all_reviews
   lanes_jq=$(review_lanes_jq)
-  stale_blocks=$(slurp_api_array "repos/${owner}/${repo}/pulls/${pr_number}/reviews?per_page=100" "review" \
-      | jq --argjson cfg "$lanes_cfg" "${lanes_jq} stale_lane_blocks(\$cfg)") \
+  all_reviews=$(slurp_api_array "repos/${owner}/${repo}/pulls/${pr_number}/reviews?per_page=100" "review") \
+    || { echo "error: failed to fetch reviews for the lane block counts" >&2; exit 1; }
+  stale_blocks=$(jq --argjson cfg "$lanes_cfg" "${lanes_jq} stale_lane_blocks(\$cfg)" <<<"$all_reviews") \
     || { echo "error: failed to count superseded lane reviews" >&2; exit 1; }
+  # Head binding reads a CHANGES_REQUESTED on an older commit as "none", which
+  # an owed lane waits out. A lane that is no longer owed never posts again,
+  # so its unresolved block is kept here instead.
+  unresolved_blocks=$(jq -c --argjson cfg "$lanes_cfg" "${lanes_jq} unresolved_lane_blocks(\$cfg)" <<<"$all_reviews") \
+    || { echo "error: failed to find unresolved lane change requests" >&2; exit 1; }
   local other_reviews other_comments
   other_reviews=$(unlaned_reviews "$owner" "$repo" "$pr_number" "$head_sha") \
     || { echo "error: failed to fetch reviews outside the review lanes" >&2; exit 1; }
@@ -694,10 +705,13 @@ main() {
      "claude-quality": ($claude + {gating: $cfg["claude-quality"].gating,
                                    expected: ($cfg["claude-quality"].workflow as $wf
                                      | $wf != null and any($checks[]; .workflow == $wf and (.bucket | IN("pass", "fail", "pending"))))})}')
+  local unowed_blocks
+  unowed_blocks=$(jq -cn --argjson lanes "$lanes" --argjson u "$unresolved_blocks" \
+    '[$u[] | select($lanes[.].expected != true)]')
   non_gating=$(jq -cn '$ARGS.positional' --args "${NON_GATING_RULE_TYPES[@]}")
   no_hosted_gate=$(jq -cn --argjson ev "$evidence" --argjson ci "$checks_result" --argjson lanes "$lanes" \
       --argjson ms "$merge_state" --argjson requested "$requested_logins" --argjson others "$other_reviews" \
-      --argjson non_gating "$non_gating" \
+      --argjson non_gating "$non_gating" --argjson unowed "$unowed_blocks" \
       --argjson local "$(if [[ -n "$local_checks_head" ]]; then jq -cn --arg s "$local_checks_head" '$s'; else echo null; fi)" \
       "$NO_HOSTED_GATE_JQ")
 
@@ -714,6 +728,7 @@ main() {
     --argjson enrollment "$enrollment" \
     --argjson no_hosted_gate "$no_hosted_gate" \
     --argjson stale_blocks "$stale_blocks" \
+    --argjson unowed_blocks "$unowed_blocks" \
     --argjson other_reviews "$other_reviews" \
     --argjson other_comments "$other_comments" \
     '{
@@ -726,6 +741,7 @@ main() {
       lanes: $lanes,
       enrollment: $enrollment,
       no_hosted_gate: $no_hosted_gate,
+      unowed_lane_blocks: $unowed_blocks,
       stale_lane_blocks: $stale_blocks,
       other_reviews: $other_reviews,
       inline_comments: {codex: $codex_comments, other: $other_comments},

@@ -46,7 +46,10 @@
 #                           `stale_lane_blocks($cfg)` counts, over an input
 #                           array of reviews, each CHANGES_REQUESTED a later
 #                           COMMENTED or APPROVED from the same lane superseded
-#                           (the reviews dismiss-stale-reviews.sh dismisses)
+#                           (the reviews dismiss-stale-reviews.sh dismisses);
+#                           `unresolved_lane_blocks($cfg)` lists each gating
+#                           lane whose latest review, PENDING ignored, is
+#                           CHANGES_REQUESTED on any commit
 # Usage (executed): review-lanes.sh
 # Out:   the lane config JSON on stdout:
 #   {"codex-policy":   {"marker": "...", "logins": [...], "gating": true,
@@ -112,6 +115,11 @@ def stale_lane_blocks($cfg):
         | if (last.state | IN("COMMENTED", "APPROVED"))
           then [.[:-1][] | select(.state == "CHANGES_REQUESTED")] | length else 0 end)
   | add // 0;
+def unresolved_lane_blocks($cfg):
+  [.[] | select(type == "object") | select(.state != "PENDING")
+   | {state, submitted_at, lane: review_lane($cfg)} | select(.lane != null and $cfg[.lane].gating == true)]
+  | group_by(.lane)
+  | map(select((max_by(.submitted_at)).state == "CHANGES_REQUESTED") | .[0].lane);
 JQ
 }
 

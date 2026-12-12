@@ -61,7 +61,8 @@
 #   rc 0, result "changes_requested" — the policy reviewer's latest verdict
 #                                      (or that of any lane the snapshot marks
 #                                      `gating: true`, or any reviewer in
-#                                      `other_reviews`) is
+#                                      `other_reviews`, or a lane listed in
+#                                      `unowed_lane_blocks`) is
 #                                      CHANGES_REQUESTED (a blocking finding is
 #                                      present — advisory-only reviews post
 #                                      COMMENT, see rules/review-severity.md).
@@ -186,7 +187,7 @@ main() {
     fi
 
     local mergeable mstatus ci codex gating_cr owed_absent unlaned_cr local_path local_match
-    local gates_clear stale_dismissable
+    local gates_clear stale_dismissable unowed_cr blocks_known
     mergeable=$(printf '%s' "$snapshot" | jq -r '.merge_state.mergeable')
     mstatus=$(printf '%s'   "$snapshot" | jq -r '.merge_state.status')
     ci=$(printf '%s'        "$snapshot" | jq -r '.ci.status')
@@ -199,7 +200,12 @@ main() {
     # resolved through review (rules/ci-safety.md Never Skip Tests), on any
     # commit: GitHub keeps it active across pushes.
     unlaned_cr=$(printf '%s'    "$snapshot" | jq -r '[(.other_reviews // [])[] | select(.state == "CHANGES_REQUESTED")] | length > 0')
-    gates_clear=$(printf '%s' "$snapshot" | jq -r '(.merge_state.status | IN("CLEAN", "HAS_HOOKS", "UNSTABLE"))
+    # A gating lane no longer owed keeps an unresolved CHANGES_REQUESTED from
+    # an older commit; a snapshot without the list never reaches ready.
+    unowed_cr=$(printf '%s' "$snapshot" | jq -r '(.unowed_lane_blocks | type) == "array" and (.unowed_lane_blocks | length) > 0')
+    blocks_known=$(printf '%s' "$snapshot" | jq -r '(.unowed_lane_blocks | type) == "array"')
+    gates_clear=$(printf '%s' "$snapshot" | jq -r '(.unowed_lane_blocks | type) == "array"
+      and (.merge_state.status | IN("CLEAN", "HAS_HOOKS", "UNSTABLE"))
       and has("review_decision") and (.review_decision == null or .review_decision == "APPROVED")')
     stale_dismissable=$(printf '%s' "$snapshot" | jq -r '(.stale_lane_blocks | type) == "number" and .stale_lane_blocks > 0
       and has("review_decision") and .review_decision != "REVIEW_REQUIRED"
@@ -224,7 +230,8 @@ main() {
     # advisory-only reviews post COMMENT), whether or not its lane is owed.
     # An advisory lane's verdict never produces this result; the agent still
     # reads its body per rules/reviewer-feedback-reading.md.
-    if [[ "$codex" == "CHANGES_REQUESTED" || "$gating_cr" == "true" || "$unlaned_cr" == "true" ]]; then
+    if [[ "$codex" == "CHANGES_REQUESTED" || "$gating_cr" == "true" || "$unlaned_cr" == "true" \
+          || "$unowed_cr" == "true" ]]; then
       emit_and_exit "changes_requested" "$attempts" "$elapsed" "$snapshot" 0
     fi
 
@@ -247,7 +254,7 @@ main() {
 
     # Local path: no hosted check, no owed lane, and the poll proved no
     # required gate. Ready only on local proof bound to this head.
-    if [[ "$local_path" == "true" && "$ci" == "none" && "$owed_absent" == "false" \
+    if [[ "$local_path" == "true" && "$ci" == "none" && "$owed_absent" == "false" && "$blocks_known" == "true" \
           && "$mergeable" == "MERGEABLE" && "$mstatus" == "CLEAN" ]]; then
       if [[ "$local_match" == "true" ]]; then
         emit_and_exit "ready" "$attempts" "$elapsed" "$snapshot" 0
