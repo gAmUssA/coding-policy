@@ -4,7 +4,7 @@
 
 - The plugin has a `.tessl-plugin/plugin.json` manifest with `name`, `version`, and `description` — full schema in `rules/skill-authoring.md`
 - The plugin's `README.md` is the project's `README.md` — same file, carrying the rules table, skills table, hooks table, and installation instructions
-- Include the Tessl registry badge at the top of README: `[![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2Fgamussa%2Fcoding-policy)](https://tessl.io/registry/gamussa/coding-policy)`
+- Include the GitHub release badge at the top of README and link to the latest published release.
 - Rules live in `rules/<name>.md`, skills in `skills/<name>/SKILL.md`, hooks in `hooks/<name>.sh`
 - Use `.tesslignore` to exclude CI files, `scripts/`, and `docs/` from the published plugin
 - Validate structure with `acr validate . --json` before ACR publication

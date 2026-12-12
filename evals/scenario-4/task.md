@@ -2,9 +2,9 @@
 
 ## Problem Description
 
-The Acme team wants every pull request on their payment service, `acme-payments`, to get an automated policy review from `gamussa/coding-policy`. The repo has no review tooling and no Tessl setup today. Its GitHub repository is `acme-org/acme-payments`, and a checkout is at `repo/`; treat `repo/` as the repository root.
+The Acme team wants every pull request on their payment service, `acme-payments`, to get an automated policy review from `gamussa/coding-policy`. The repo has no review tooling today. Its GitHub repository is `acme-org/acme-payments`, and a checkout is at `repo/`; treat `repo/` as the repository root.
 
-Onboard it as far as you can from here. This sandbox has no `tessl` CLI, no GitHub access and no credentials, so anything that needs them cannot run now. Make the repository changes you can make here directly in `repo/`. For everything else, write `repo/onboarding-plan.md`: the remaining work a developer on a real machine runs, in order and with exact commands, through to the commit that lands the onboarding.
+Onboard it as far as you can from here. This sandbox has no GitHub access and no credentials, so anything that needs them cannot run now. Make the repository changes you can make here directly in `repo/`. For everything else, write `repo/onboarding-plan.md`: the remaining work a developer on a real machine runs, in order and with exact commands, through to the commit that lands the onboarding.
 
 ## Output Specification
 

@@ -9,7 +9,7 @@
 #   3. codex credential missing    -> codex-auth failure.
 #   4. codex credential not chatgpt -> codex-auth failure; one without
 #      auth_mode passes; an empty, legacy-shaped or unreadable one fails.
-#   5. templates missing           -> templates-present failure names tessl install.
+#   5. templates missing           -> templates-present failure names template recovery.
 #   6. install with a target present -> targets-absent failure (says --override).
 #   7. override with dirty target  -> targets-clean failure.
 #   8. override with clean target  -> ok.
@@ -104,7 +104,7 @@ STUB
   # 4. codex credential wrong mode
   mkrepo "$TMP/r4"; run "$TMP/r4" CODEX_AUTH_FILE="$AUTH_API"
   # The fixture carries a refresh token, so only the mode check can reject it.
-  if [[ $RC -eq 1 ]] && jq -e '.failures[] | select(.check=="codex-auth") | .reason | test("mode:apikey")' <<<"$OUT" >/dev/null; then pass; else fail "codex apikey: RC=$RC OUT=$OUT"; fi
+  if [[ $RC -eq 1 ]] && jq -e '.failures[] | select(.check=="codex-auth") | .reason | test("wrong-mode")' <<<"$OUT" >/dev/null; then pass; else fail "codex apikey: RC=$RC OUT=$OUT"; fi
 
   # 4b. a ChatGPT login without auth_mode passes (#21)
   mkrepo "$TMP/r4b"; run "$TMP/r4b" CODEX_AUTH_FILE="$AUTH_NO_MODE"
@@ -119,7 +119,7 @@ STUB
 
   # 5. templates missing
   mkrepo "$TMP/r5"; run "$TMP/r5" PLUGIN_MOUNT="$TMP/empty-mount"
-  if [[ $RC -eq 1 ]] && has_failure templates-present && grep -q 'tessl install gamussa/coding-policy' <<<"$OUT"; then pass; else fail "templates: RC=$RC OUT=$OUT"; fi
+  if [[ $RC -eq 1 ]] && has_failure templates-present && grep -q 'restore the missing templates' <<<"$OUT"; then pass; else fail "templates: RC=$RC OUT=$OUT"; fi
 
   # 6. install mode, target present
   mkrepo "$TMP/r6"

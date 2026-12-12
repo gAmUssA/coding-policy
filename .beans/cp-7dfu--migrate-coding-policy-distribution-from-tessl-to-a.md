@@ -5,7 +5,7 @@ status: in-progress
 type: epic
 priority: low
 created_at: 2026-12-11T16:59:11Z
-updated_at: 2026-12-11T23:53:38Z
+updated_at: 2026-12-12T15:32:32Z
 ---
 
 Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agentic-context-registry) (pre-alpha, Apache-2.0, `acr` CLI; reads `agent-plugin.yaml` plus a GitHub Release; agents: claude-code, codex, cursor, grok). Read-only research so far; nothing installed, nothing published to or from ACR. Sources: ACR README, `docs/migration-producer.md`, `docs/package-manifest.md`.
@@ -64,3 +64,13 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - [x] 3a. Rules-only `agent-plugin.yaml` (acr validate green)
 - [ ] 3b. Add skills and hooks as each stops assuming Tessl (the `onboard-repo` skill runs `tessl install` and `.tessl/plugins` paths; `rex-teamlead` bundle layout under realization)
 - [ ] 4. Hooks: ACR registers children directly, bypassing `hooks/session-start.sh`, which set `SESSION_START_MODE=portable` for non-claude agents that `check-git-sync.sh` reads; `stop-handoff-hygiene.sh` was claude-code and codex only and ACR hooks are agent-neutral. Fix both before declaring them
+
+## Consumer enrollment (cp-pfiu, ADR 0070)
+
+ACR guidance installs and updates independently. The hosted reviewer is an explicit opt-in, web-only setup needs no reviewer, and refresh preserves secrets. Keep Beans adoption and historical ADR work in cp-l3pv separate. Verified repeat installs and installed web scaffolding on all five ACR adapter layouts.
+
+Local ACR 0.14 installs can pick up ignored Rust target files from a developer checkout. Use a clean source checkout without build output for local onboarding. Confirmed the published package file set stays at 202 files under acr validate .
+
+## Release wording for the planned publication migration
+
+When revisiting the release skill, split its description into shorter sentences and separate the hand-bump manifest and CHANGELOG directives. Codex advisories on #255, no behavior change. The readiness cross-reference is corrected in cp-pfiu.

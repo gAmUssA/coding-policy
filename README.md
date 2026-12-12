@@ -1,6 +1,6 @@
 # gamussa/coding-policy
 
-[![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2Fgamussa%2Fcoding-policy)](https://tessl.io/registry/gamussa/coding-policy)
+[![GitHub release](https://img.shields.io/github/v/release/gAmUssA/coding-policy)](https://github.com/gAmUssA/coding-policy/releases/latest)
 
 Coding policy plugin for Viktor Gamov's AI agents. Language-agnostic code quality rules, autonomous shipping discipline, stack defaults for JVM, Swift, TypeScript, and Python, plus the hooks, reviewer, and release workflow that enforce them.
 
@@ -10,9 +10,9 @@ A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-po
 
 ### ACR from a local checkout
 
-From the consumer repository, run `acr install /absolute/path/to/coding-policy --agent codex --freshness none --non-interactive` and `acr realize`. Keep machine-specific local paths out of commits. Use the appropriate adapter for your client. Antigravity uses shared skills with Codex.
+From the consumer root run `bash /absolute/path/to/coding-policy/skills/onboard-repo/setup.sh guidance codex /absolute/path/to/coding-policy` with a clean checkout. The setup script checks the supported ACR version before installation. Keep machine-specific local paths out of commits. Use the appropriate adapter for your client. For Antigravity select Codex and Antigravity together with `sharedSkills: true`. See [consumer setup](docs/consumer-setup.md).
 
-Read the short rules first. Each points to binding detail under its installed skill directory. Keep git and gh in the consumer checkout. Without native hooks, perform the same sync, tracking, review and cleanup checks directly. The legacy `onboard-repo` workflow still targets Tessl.
+Read the short rules first. Each points to binding detail under its installed skill directory. Keep git and gh in the consumer checkout. Without native hooks, perform the same sync, tracking, review and cleanup checks directly.
 
 ### Codex personal marketplace
 
@@ -62,7 +62,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one
 | Skill | Description |
 |-------|-------------|
 | [release](skills/release/SKILL.md) | Ship a branch: readiness checks, PR, Codex policy review plus the advisory Claude quality lane, watch to a verdict, address feedback, merge on green, cleanup, and publish confirmation for plugin repos. |
-| [onboard-repo](skills/onboard-repo/SKILL.md) | Bootstrap a consumer repo: install the plugin at `latest`, gitignore `.tessl/`, scaffold the per-repo Codex reviewer workflow (`--web` adds a static launch-readiness gate for web repos, [ADR 0042](docs/adr/0042-native-launch-readiness-checks.md)), set `CODEX_AUTH_JSON`, open the PR. |
+| [onboard-repo](skills/onboard-repo/SKILL.md) | Install or update guidance with ACR. Opt into Codex PR review or a web launch check separately. Refresh templates without rotating credentials. |
 | [rex-teamlead](skills/rex-teamlead/SKILL.md) | Run a requested Rex round with a developer, independent reviewer and tester as interactive Claude Code, Codex, Grok, Pi, Copilot or Antigravity tabs in one Rex session (Pi seats a developer only), each in its own worktree, awaited on the agent's own program status and a nonce-bound report file. The lead runs the checks itself on the developer's candidate before review, classified `pass`, `fail` or `invalid`, and the lead verifies the operator owns the repository before any write, a judge never runs below a high effort, a Stop hook holds a lead whose round is open, `standup` prints where every worker stands and `retro` saves an immutable retrospective with a computed digest, a replaced lead resumes from the obligations the commands opened and a stowed handoff note, the round's authority, checks, packages and verdicts are kept in a ledger for the pull request body, an exhausted fix loop is diagnosed by a judge on an investigator's assessment, an independent tester verifies the candidate against a review package, `suggest` ranks the installed agent kinds by the seats held now, unused kinds first, then by the usage the optional `openusage` CLI reports, skipping a kind at its limit (`status` and `board` show that usage too), a read-only designer and architect advise before development and gate the candidate afterwards (the architect on a named model at a high effort or above), `board` prints the records-and-usage JSON that the operator's live board, [Trellis](https://github.com/gAmUssA/trellis), reads, and a bounded fix loop precedes the release skill shipping the branch. It runs as a Rust binary that `rex-team.sh` builds with cargo 1.100+ on first use, macOS on Apple Silicon only. Decisions: [ADR 0016](docs/adr/0016-rex-native-team-lead.md), [ADR 0017](docs/adr/0017-lead-runs-the-checks.md), [ADR 0020](docs/adr/0020-rex-tester-role-and-review-package.md), [ADR 0022](docs/adr/0022-rex-authority-check.md), [ADR 0023](docs/adr/0023-rex-judge-seat.md), [ADR 0024](docs/adr/0024-rex-task-ledger.md), [ADR 0025](docs/adr/0025-rex-attention-and-working-memory.md), [ADR 0026](docs/adr/0026-rex-round-tiers.md), [ADR 0027](docs/adr/0027-rex-supervision-stop-gate.md), [ADR 0028](docs/adr/0028-rex-retrospectives-and-standup.md), [ADR 0041](docs/adr/0041-rex-designer-and-architect-roles.md), [ADR 0043](docs/adr/0043-rex-suggests-agent-kinds.md), [ADR 0046](docs/adr/0046-rex-project-board.md), [ADR 0047](docs/adr/0047-rexlead-in-rust.md), [ADR 0049](docs/adr/0049-rexlead-cutover-to-rust.md), [ADR 0050](docs/adr/0050-rex-agent-usage-from-openusage.md). |
 
 ### Hooks
@@ -109,7 +109,7 @@ Every PR that changes shipped content adds a changelog fragment, `changelog.d/<n
 bash scripts/check-changelog-fragment.sh origin/main
 ```
 
-On merge, `.github/workflows/publish.yml` runs `scripts/assemble-release.sh` to assign the version and write the CHANGELOG entry, commits it to `main` as `chore(release): <version>` through `scripts/push-release.sh`. Tessl publication stopped ([ADR 0064](docs/adr/0064-stop-publishing-to-tessl.md)). The ACR publish path is wired but off: it runs only while the repository variable `ACR_PUBLISH` is `true` ([ADR 0065](docs/adr/0065-acr-publish-path-behind-a-switch.md)), so releases publish nowhere by default. A merge with no fragment assigns no version. The version-on-merge decision is recorded in [ADR 0003](docs/adr/0003-version-on-merge.md).
+On merge, `.github/workflows/publish.yml` runs `scripts/assemble-release.sh` to assign the version and write the CHANGELOG entry, commits it to `main` as `chore(release): <version>` through `scripts/push-release.sh`. Tessl publication stopped ([ADR 0064](docs/adr/0064-stop-publishing-to-tessl.md)). The ACR publish path runs only while the repository variable `ACR_PUBLISH` is `true` ([ADR 0065](docs/adr/0065-acr-publish-path-behind-a-switch.md)), so releases publish nowhere by default. A merge with no fragment assigns no version. The version-on-merge decision is recorded in [ADR 0003](docs/adr/0003-version-on-merge.md).
 
 ### Evals
 
