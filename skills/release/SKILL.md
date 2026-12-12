@@ -55,7 +55,7 @@ Applies to repos that publish a package or assign versions on merge. Name the ch
 
 - **Tessl** — a publish path calling `tessl plugin publish`, directly or through a reusable workflow that does
 - A `.tessl-plugin/plugin.json` manifest alone is NOT a channel
-- **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets
+- **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets, or an assigning workflow that tags the release commit and publishes in its own run
 - **No channel** — an assign-on-merge repo still records its entry below and confirms the assigning run after merge (Step 7); any other repo proceeds immediately to Step 4
 
 Decide the level per semver: patch for fixes and rule tightening, minor for a new rule/skill/hook or a process change, major for a removed or contract-breaking one. Then record it by the repo's mode:
@@ -207,7 +207,15 @@ skills/release/verify-moderation-cleared.sh <workspace> <plugin> "$CURRENT"
 
 `verify-publish-landed.sh` exits 0 only when the run concluded `success` AND the registry advanced past `PRE`. From `unpublished`, advancing means the registry shows a published version. `verify-moderation-cleared.sh` exits 0 only when the published version is installable. Its exit 1 means blocked or still pending at budget: an unconfirmed release, never reported as success.
 
-**GitHub tag/asset publication** — push the tag from the fast-forwarded `main`; its workflow fires on the tag, whose run carries the tag name as `headBranch`, so the resolver takes the tag as its fifth argument:
+**GitHub tag/asset publication, workflow-tagged** — the assigning workflow tags the release commit and publishes in its own run. Resolve that run by the merge commit (as for an assign-on-merge repo with no channel), read the tag from the `chore(release): <version>` subject it pushed, and verify the release:
+
+```bash
+skills/release/verify-github-release.sh <owner> <repo> "v<version>" "$run_id"
+```
+
+A skipped `Publish` step is `no_publication` (`skills/release/publish-outcome.sh`), never a release.
+
+**GitHub tag/asset publication, agent-tagged** — push the tag from the fast-forwarded `main`; its workflow fires on the tag, whose run carries the tag name as `headBranch`, so the resolver takes the tag as its fifth argument:
 
 ```bash
 git tag v<version> && git push origin v<version>

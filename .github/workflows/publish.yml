@@ -1,8 +1,9 @@
 name: Publish Plugin
 
 # Assigns the version on every push to main (docs/adr/0003-version-on-merge.md)
-# and publishes nowhere: Tessl is retired and ACR is not wired yet
-# (docs/adr/0064-stop-publishing-to-tessl.md). PRs never edit the manifest
+# and publishes nowhere unless ACR_PUBLISH is on: Tessl is retired
+# (docs/adr/0064-stop-publishing-to-tessl.md) and the ACR path is wired but off
+# (docs/adr/0065-acr-publish-path-behind-a-switch.md). PRs never edit the manifest
 # version or add a CHANGELOG heading; each one carries changelog.d/ fragments
 # instead, gated pre-merge by tests.yml's changelog-fragment job.
 #
@@ -26,6 +27,10 @@ name: Publish Plugin
 #      `chore(release): <version>` as github-actions[bot] and pushes to main.
 #      A push made with the workflow's GITHUB_TOKEN does not trigger new
 #      workflow runs, so the release commit cannot loop back into this workflow.
+#   5. ACR publication, only while the repository variable ACR_PUBLISH is `true`
+#      (docs/adr/0065): scripts/install-acr.sh installs the pinned acr, then
+#      scripts/publish-acr.sh tags the release commit and runs `acr publish`. A
+#      release commit that landed on a newer tip is not published; re-run ALL jobs.
 
 on:
   push:
@@ -108,7 +113,47 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Commit and push the release
+        id: release
         if: steps.assemble.outputs.assembled == 'true' && github.event_name == 'push'
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
-        run: bash scripts/push-release.sh "$VERSION"
+        run: |
+          out=$(bash scripts/push-release.sh "$VERSION")
+          echo "$out"
+          echo "landed=$(jq -r .landed_on_new_tip <<<"$out")" >> "$GITHUB_OUTPUT"
+
+      # ACR publication (docs/adr/0065-acr-publish-path-behind-a-switch.md). Off
+      # until the repository variable ACR_PUBLISH is `true`; every step below is
+      # skipped while it is not, so releases publish nowhere.
+      - name: Install the pinned acr
+        if: vars.ACR_PUBLISH == 'true'
+        env:
+          # renovate: datasource=github-releases depName=jbaruch/agentic-context-registry
+          ACR_VERSION: v0.14.0
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/install-acr.sh "$ACR_VERSION" "$RUNNER_TEMP/acr-bin"
+          echo "$RUNNER_TEMP/acr-bin" >> "$GITHUB_PATH"
+
+      # The step is named `Publish` so skills/release/publish-outcome.sh classifies the run.
+      - name: Publish
+        if: vars.ACR_PUBLISH == 'true' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANDED: ${{ steps.release.outputs.landed }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$LANDED" == "true" ]]; then
+            echo "::error::the release commit landed on a newer tip than the gated source — re-run ALL jobs of this run so the new tip is checked and published"
+            exit 1
+          fi
+          bash scripts/publish-acr.sh "${REPO%%/*}" "${REPO#*/}"
+
+      # A dispatch only validates the package: tagging and publishing need a push run.
+      - name: Rehearse the ACR publish
+        if: vars.ACR_PUBLISH == 'true' && github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash scripts/publish-acr.sh "${REPO%%/*}" "${REPO#*/}" --dry-run
