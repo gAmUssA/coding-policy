@@ -21,7 +21,7 @@ Options considered:
 
 ## Decision
 
-Option 1, approved by the operator on 2026-12-12: each rule keeps its always-on directives; binding detail moves into `references/` files owned by the skill that runs it, and the rule links them.
+Trim every rule to its directives and link skill references for the detail, approved by the operator on 2026-12-12: each rule keeps its always-on directives; binding detail moves into `references/` files owned by the skill that runs it, and the rule links them.
 
 - Binding detail means a carve-out's preconditions, publication forms and procedure mechanics. The rule names the exception, links the reference that holds its preconditions in full and states the default: absent a met precondition the rule applies unchanged.
 - No requirement is weakened or dropped; moved text keeps its wording. Deleting a rule or changing what it means needs the operator.
@@ -34,5 +34,5 @@ Option 1, approved by the operator on 2026-12-12: each rule keeps its always-on 
 
 - Agents read the directives always and the detail when a skill or link sends them there. A requirement living only in a reference binds when its rule or skill points to it.
 - Rules shrink to a list of directives; a reader wanting the reasoning follows the link.
-- Later work must honor: add detail to a reference, never back into a rule; keep a carve-out's preconditions in the rule that grants it.
+- Later work must honor: add detail to a reference, never back into a rule; keep a carve-out's preconditions in full, in the rule that grants it or in the binding reference that rule links.
 - The ACR publish switch (`ACR_PUBLISH`, [ADR 0065](0065-acr-publish-path-behind-a-switch.md)) stays off until a clean tagged dry run passes for both agents.

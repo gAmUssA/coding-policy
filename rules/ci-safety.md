@@ -22,7 +22,8 @@ alwaysApply: true
 
 ## Branch Naming
 
-- Use `<type>/<description>`, lowercase with hyphens; the reference names the accepted alternative
+- Use `<type>/<description>`, lowercase with hyphens
+- The accepted `<type>-<issue-number>` alternative and the merged-branches clause: `skills/release/references/ci-safety-details.md`
 
 ## Always Watch CI
 
@@ -34,7 +35,11 @@ alwaysApply: true
 - A PR with no hosted check and no enrolled reviewer is green only on local checks run on its exact head (`skills/release/watch-pr-reviews.sh` `local_checks_required`)
 - Gate on a reviewer's posted verdict, never on its workflow `conclusion`
 - Never make a fail-open reviewer workflow a required branch-protection check
-- Confirm a release once per publication channel: resolve the run by workflow, exact commit, `push` event and ref (`skills/release/resolve-publish-run.sh`), watch it to a terminal state, require `success`, verify the published artifact
+- Confirm a release once per publication channel, in this order:
+  1. Resolve the run by workflow, exact commit, `push` event and ref (`skills/release/resolve-publish-run.sh`)
+  2. Watch it to a terminal state
+  3. Require `success`
+  4. Verify the published artifact
 - Never read "latest on main" as a release, derive an expected version from the merge SHA's manifest, or invent a moderation state
 - Publication forms, review-trigger rules and the queued-checks diagnosis: `skills/release/references/ci-safety-details.md`
 
