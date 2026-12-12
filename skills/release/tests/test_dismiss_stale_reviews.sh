@@ -289,9 +289,41 @@ t_claude_lane_clears_only_itself() {
   assert_eq "codex block left active" "codex-policy:91" "$(jq -r '.left_active | map("\(.lane):\(.review_id)") | join(",")' <<<"$out")"
 }
 
-# --- runner ---
+t_tied_reviews() {
+  local reviews="$1" expected="$2" input count out cfg defs
+  cfg=$(review_lanes_config) || return 1
+  defs=$(review_lanes_jq) || return 1
+  for input in "$reviews" "$(jq -c reverse <<<"$reviews")"; do
+    count=$(jq --argjson cfg "$cfg" "$defs"' stale_lane_blocks($cfg)' <<<"$input") || return 1
+    assert_eq "stale count" "$expected" "$count" || return 1
+    out=$(MOCK_REVIEWS_BODY="$input" main owner repo 1) || return 1
+    assert_eq "dismissals" "$expected" "$(jq '.dismissed | length' <<<"$out")" || return 1
+  done
+}
+
+t_ambiguous_reviews() {
+  local input="$1" cfg defs
+  cfg=$(review_lanes_config) || return 1
+  defs=$(review_lanes_jq) || return 1
+  if jq --argjson cfg "$cfg" "$defs"' stale_lane_blocks($cfg)' <<<"$input" >/dev/null 2>&1; then
+    echo "    FAIL: counted a tie without usable review IDs" >&2
+    return 1
+  fi
+  if (MOCK_REVIEWS_BODY="$input" main owner repo 1) >/dev/null 2>&1; then
+    echo "    FAIL: accepted a tie without usable review IDs" >&2
+    return 1
+  fi
+  assert_eq "no writes" 0 "$(dismiss_count)"
+}
+
+tie='[{"id":1,"state":"CHANGES_REQUESTED","submitted_at":"2026-01-01T00:00:00Z","user":{"login":"github-actions[bot]"}},
+      {"id":2,"state":"COMMENTED","submitted_at":"2026-01-01T00:00:00Z","user":{"login":"github-actions[bot]"}}]'
 
 echo "test_dismiss_stale_reviews.sh"
+run "higher ID clears a tied request in either order" t_tied_reviews "$tie" 1
+run "higher ID keeps a tied request active in either order" t_tied_reviews "$(jq -c '.[0].id = 3' <<<"$tie")" 0
+run "missing ID in a tie stops counting and dismissal" t_ambiguous_reviews "$(jq -c 'del(.[1].id)' <<<"$tie")"
+run "duplicate IDs in a tie stop counting and dismissal" t_ambiguous_reviews "$(jq -c '.[1].id = 1' <<<"$tie")"
 run "stale CR then COMMENT is dismissed"        t_stale_cr_then_comment_is_dismissed
 run "latest CR is left active"                  t_latest_cr_is_left_active
 run "already-dismissed is skipped"              t_already_dismissed_is_skipped

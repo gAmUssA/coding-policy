@@ -907,7 +907,7 @@ t_claude_lane_not_expected_when_skipped() {
 }
 
 
-# --- enrollment, hosted checks and the no-hosted-gate decision (ADR 0065) ---
+# Enrollment and hosted checks follow ADR 0067.
 # Each case runs main in its own subshell with its knobs exported, so no
 # mock setting leaks into the next case.
 
@@ -1078,7 +1078,7 @@ t_ci_record() { # <stdout>
   poll_fails MOCK_MERGE_STATE=clean MOCK_CHECKS_RC=0 MOCK_CHECKS_STDERR= "MOCK_CHECKS_BODY=$1"
 }
 
-# Finding 1 (review-1): a tree entry without a name or type, or a workflow
+# A tree entry without a name or type, or a workflow
 # lookup that disagrees with its own commit's listing, fails closed.
 LINT_PASS='MOCK_CHECKS_BODY=[{"name":"lint","bucket":"pass","workflow":"Lint"}]'
 t_tree_lists_reviewer_beside_null_lookup() {
@@ -1103,7 +1103,7 @@ t_tree_entry_without_name() {
   poll_fails "${NO_GATE[@]}" 'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"type":"blob"}]}'
 }
 
-# Finding 2 (review-1): a missing or invalid review decision or request
+# A missing or invalid review decision or request
 # list fails closed, and an unresolvable pending request still blocks.
 t_review_decision_omitted() { poll_fails "${NO_GATE[@]}" MOCK_REVIEW_DECISION_OMIT=1; }
 t_review_decision_invalid() { poll_fails "${NO_GATE[@]}" MOCK_REVIEW_DECISION=MAYBE; }
@@ -1123,7 +1123,7 @@ t_stale_block_superseded_by_same_lane() { assert_eq "stale" "1" "$(stale_blocks_
 t_stale_block_not_superseded_by_other_lane() { assert_eq "stale" "0" "$(stale_blocks_with "[${CODEX_CR},${CLAUDE_OK}]")"; }
 
 # unowed_lane_blocks keeps an unresolved gating-lane block a lane no longer
-# owed would otherwise lose to head binding (test-1).
+# owed would otherwise lose to head binding.
 unowed_with() { # <reviews-json>
   poll_json '.unowed_lane_blocks' MOCK_MERGE_STATE=clean MOCK_WF_BASE=absent MOCK_WF_HEAD=absent "MOCK_REVIEWS_BODY=$1"
 }

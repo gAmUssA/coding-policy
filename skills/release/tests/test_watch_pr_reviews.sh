@@ -25,7 +25,7 @@
 #      never ready (pending_at_budget); a cancel replaced by a pass is ready.
 #  15. Review lanes — per-lane gating; an advisory lane never gates or holds
 #      ready; a Copilot review (no lane) is ignored end to end.
-#  16. Enrollment and the local path (ADR 0065) — an unenrolled CI-only PR
+#  16. Enrollment and the local path (ADR 0067) — an unenrolled CI-only PR
 #      is ready; an enrolled one waits for its verdict; missing metadata
 #      never waives a gate; a PR with no hosted gate needs local proof bound
 #      to head; discovery failure exits 2.
@@ -205,7 +205,7 @@ test_zero_comments_ready() {
 }
 run "zero inline comments is a complete review — ready" test_zero_comments_ready
 
-# --- Test 5: ci none is not hosted-ready -------------------------------------
+# Hosted readiness requires a check result.
 # An enrolled reviewer's own run is a check on head, so "none" beside a posted
 # verdict means the checks read lags. Only the poll's no-hosted-gate decision
 # ends a ci "none" watch (Test 16).
@@ -582,7 +582,7 @@ test_gating_claude_block_gates() {
 }
 run "a gating Claude-lane CHANGES_REQUESTED gates" test_gating_claude_block_gates
 
-# Owed and blocking are separate (ADR 0065): a gating lane whose verdict is
+# Owed and blocking are separate (ADR 0067): a gating lane whose verdict is
 # owed holds ready until it posts; one not owed on this PR does not.
 test_gating_lane_absent_is_not_ready() {
   reset_mocks
@@ -640,7 +640,7 @@ test_expected_advisory_lane_posted_is_ready() {
 }
 run "an expected advisory lane is waited for, then ready" test_expected_advisory_lane_posted_is_ready
 
-# --- Test 16: enrollment and the local path (ADR 0065) ----------------------
+# Enrollment and local checks follow ADR 0067.
 HEAD="0123456789abcdef0123456789abcdef01234567"
 OTHER="fedcba9876543210fedcba9876543210fedcba98"
 
@@ -846,7 +846,7 @@ test_e2e_discovery_failure_exits_2() {
 }
 run "e2e: failed enrollment discovery exits 2, never ready" test_e2e_discovery_failure_exits_2
 
-# The lead's probe: a passing check beside an omitted (not null) workflow key.
+# A passing check cannot compensate for a missing workflow key.
 test_e2e_omitted_workflow_key_exits_2() {
   local out rc=0
   out=$(FAKE_GH_WF=absent FAKE_GH_GATE_DEL=.data.repository.baseWorkflow watch_with_reviews '[]') || rc=$?
@@ -863,7 +863,7 @@ test_e2e_empty_check_record_exits_2() {
 }
 run "e2e: an empty check record never reads green" test_e2e_empty_check_record_exits_2
 
-# --- Test 17: unresolved required gates hold hosted ready (review-1 #3) ------
+# Required gates must clear before hosted readiness.
 gate_snap() { # <mstatus> <review_decision-json> <stale-blocks>
   codex_snap success COMMENTED true | jq -c --arg ms "$1" --argjson rd "$2" --argjson sb "$3" \
     '.merge_state.status = $ms | .review_decision = $rd | .stale_lane_blocks = $sb'
@@ -904,7 +904,7 @@ test_stale_block_with_review_required_waits() {
 }
 run "a stale block beside REVIEW_REQUIRED still waits" test_stale_block_with_review_required_waits
 
-# The reviewer's probe: one passing lint check, BLOCKED and REVIEW_REQUIRED.
+# Passing lint cannot satisfy a required review.
 test_e2e_required_gates_hold_ready() {
   local out rc=0
   out=$(FAKE_GH_WF=absent FAKE_GH_MERGE_STATUS=BLOCKED FAKE_GH_REVIEW_DECISION=REVIEW_REQUIRED \
@@ -924,7 +924,7 @@ test_e2e_superseded_codex_block() {
 }
 run "e2e: a superseded Codex block returns stale_review_block" test_e2e_superseded_codex_block
 
-# --- Test 18: an unresolved block on a lane no longer owed (test-1) ---------
+# Removing enrollment preserves unresolved blocks.
 # The workflow was added, Codex requested changes, then a push removed the
 # workflow again: neither base nor head enrolls the lane, and head binding
 # reads the older block as "none". It must still block.

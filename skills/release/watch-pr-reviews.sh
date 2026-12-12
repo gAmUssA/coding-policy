@@ -12,7 +12,7 @@
 # poll-pr-reviews.sh), CI status, merge state, and the poll's enrollment and
 # no-hosted-gate decisions. It never rediscovers enrollment itself.
 #
-# Owed versus blocking (docs/adr/0065-codex-lane-owed-where-enrolled.md): a
+# Owed versus blocking (docs/adr/0067-codex-lane-owed-where-enrolled.md): a
 # lane's verdict is OWED when `lanes.<lane>.expected` is true, and the watcher
 # waits for every owed lane. A lane BLOCKS when it is `gating` (or is the
 # codex-policy lane) and its verdict is CHANGES_REQUESTED, owed or not. A

@@ -74,7 +74,7 @@ Proceed immediately to Step 4.
 
 ## Step 4 — Reviews Fire
 
-In a repo that carries the policy reviewer (`.github/workflows/review-codex.yml`), opening the PR or pushing further commits triggers it; it reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). A repo without either owes no verdict: the watcher reads enrollment from the PR's own base and head commits (`docs/adr/0065-codex-lane-owed-where-enrolled.md`). Mechanics and the APPROVE limitation:
+In a repo that carries the policy reviewer (`.github/workflows/review-codex.yml`), opening the PR or pushing further commits triggers it; it reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). A repo without either owes no verdict: the watcher reads enrollment from the PR's own base and head commits (`docs/adr/0067-codex-lane-owed-where-enrolled.md`). Mechanics and the APPROVE limitation:
 
 ```text
 skills/release/REVIEW_DETAILS.md

@@ -27,7 +27,7 @@
 # lane starts advisory (ADR 0010 trial); flipping CLAUDE_QUALITY_GATES is the
 # promotion. A reviewer outside every lane (Copilot, where a consumer repo
 # still enables it) classifies null; no lane gate reads it, and the poll
-# snapshot reports it under other_reviews (docs/adr/0065-codex-lane-owed-where-enrolled.md).
+# snapshot reports it under other_reviews (docs/adr/0067-codex-lane-owed-where-enrolled.md).
 #
 # Expectation: a lane's verdict is owed on a PR only where the repository
 # runs its reviewer. `workflow` is the reviewer's workflow display name, as
@@ -35,7 +35,7 @@
 # file whose presence at the PR's base or head commit enrolls the lane. The
 # Codex lane carries both: poll-pr-reviews.sh enrolls it when the file exists
 # at base or head, or its check ran on head
-# (docs/adr/0065-codex-lane-owed-where-enrolled.md). The Claude lane carries
+# (docs/adr/0067-codex-lane-owed-where-enrolled.md). The Claude lane carries
 # only `workflow`: it is expected exactly when its check ran on head. Gating and expectation are separate: a
 # gating lane's CHANGES_REQUESTED blocks whether or not the lane is expected.
 #
@@ -43,6 +43,8 @@
 #   review_lanes_config  -> prints the lane config JSON (below) on stdout
 #   review_lanes_jq      -> prints jq defs: `review_lane($cfg)` returns the
 #                           lane name or null for the input review object;
+#                           `ordered_lane_reviews` orders one lane by
+#                           submission time and breaks ties by review ID.
 #                           `stale_lane_blocks($cfg)` counts, over an input
 #                           array of reviews, each CHANGES_REQUESTED a later
 #                           COMMENTED or APPROVED from the same lane superseded
@@ -54,7 +56,7 @@
 #                           CHANGES_REQUESTED on any commit; ordered by
 #                           [submitted_at, id]; it raises when a lane with
 #                           several verdicts lacks a submitted_at, or when
-#                           verdicts tied at the latest time lack an id
+#                           tied reviews lack distinct positive integer IDs
 # Usage (executed): review-lanes.sh
 # Out:   the lane config JSON on stdout:
 #   {"codex-policy":   {"marker": "...", "logins": [...], "gating": true,
@@ -113,10 +115,18 @@ def review_lane($cfg):
     elif has_login("codex-policy") and marked("codex-policy") then "codex-policy"
     elif has_login("codex-policy") then "codex-policy"
     else null end;
+def ordered_lane_reviews:
+  if length > 1 and any(.[]; (.submitted_at | type) != "string" or .submitted_at == "")
+  then error("review-lanes: missing submitted_at in \(.[0].lane), cannot order reviews") else . end
+  | if any(group_by(.submitted_at)[];
+           length > 1 and (any(.[].id; type != "number" or . <= 0 or floor != .)
+                           or (unique_by(.id) | length) != length))
+    then error("review-lanes: tied reviews in \(.[0].lane) need distinct positive integer IDs")
+    else sort_by([.submitted_at, .id]) end;
 def stale_lane_blocks($cfg):
-  [.[] | select(type == "object") | {state, submitted_at, lane: review_lane($cfg)} | select(.lane != null)]
+  [.[] | select(type == "object") | {id, state, submitted_at, lane: review_lane($cfg)} | select(.lane != null)]
   | group_by(.lane)
-  | map(sort_by(.submitted_at)
+  | map(ordered_lane_reviews
         | if (last.state | IN("COMMENTED", "APPROVED"))
           then [.[:-1][] | select(.state == "CHANGES_REQUESTED")] | length else 0 end)
   | add // 0;
@@ -124,12 +134,7 @@ def unresolved_lane_blocks($cfg):
   [.[] | select(type == "object") | select(.state | IN("CHANGES_REQUESTED", "APPROVED", "COMMENTED"))
    | {id, state, submitted_at, lane: review_lane($cfg)} | select(.lane != null and $cfg[.lane].gating == true)]
   | group_by(.lane)
-  | map(if length > 1 and any(.[]; (.submitted_at | type) != "string" or .submitted_at == "")
-        then error("review-lanes: a \(.[0].lane) verdict lacks submitted_at; cannot order it") else . end
-      | (map(.submitted_at) | max) as $t
-      | if ([.[] | select(.submitted_at == $t)] | length > 1 and any(.[]; (.id | type) != "number"))
-        then error("review-lanes: tied \(.[0].lane) verdicts lack an id; cannot order them") else . end
-      | select((max_by([.submitted_at, .id])).state == "CHANGES_REQUESTED") | .[0].lane);
+  | map(ordered_lane_reviews | last | select(.state == "CHANGES_REQUESTED") | .lane);
 JQ
 }
 

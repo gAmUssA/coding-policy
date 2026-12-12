@@ -64,7 +64,7 @@
 # no lane claims (a human, or Copilot where a consumer repo still enables it)
 # is reported under `other_reviews` so its body is still read
 # (rules/reviewer-feedback-reading.md); no lane gate reads it
-# (docs/adr/0065-codex-lane-owed-where-enrolled.md). An `other_reviews` entry is NOT
+# (docs/adr/0067-codex-lane-owed-where-enrolled.md). An `other_reviews` entry is NOT
 # collapsed against head: GitHub keeps a human CHANGES_REQUESTED active
 # across pushes until that login APPROVES or it is dismissed, and a later
 # COMMENTED review (a thread reply is one) never clears it. `state` is that
@@ -214,7 +214,7 @@ slurp_api_array() {
 # OWN latest review, then if ANY of those is CHANGES_REQUESTED surface that
 # (an active block from one identity must never be masked by a later clean
 # review from another); otherwise surface the newest among them.
-# `max_by(.submitted_at)` for the per-login latest, NOT `last`: jq `group_by`
+# `max_by([.submitted_at, .id])` for the per-login latest: jq `group_by`
 # sorts only by the group key and preserves input order within a group, so
 # `last` returns the newest review only when the API happened to return that
 # login's reviews in chronological order. A merge gate must not rest on that
@@ -224,9 +224,9 @@ slurp_api_array() {
 # latest_review_by and latest_review_in_lane.
 # shellcheck disable=SC2016 # jq program, not shell expansions
 LATEST_REVIEW_JQ='
-        | (group_by(.user.login) | map(max_by(.submitted_at))) as $per_login_latest
+        | (group_by(.user.login) | map(max_by([.submitted_at, .id]))) as $per_login_latest
         | ( ($per_login_latest | map(select(.state == "CHANGES_REQUESTED")) | first)
-            // ($per_login_latest | sort_by(.submitted_at) | last) )
+            // ($per_login_latest | max_by([.submitted_at, .id])) )
         # Normalize to the documented schema states. GitHub also emits
         # DISMISSED and PENDING; neither is a live verdict, but the watcher
         # treats any non-"none" state as "a bot posted" and would let a
@@ -679,7 +679,7 @@ main() {
   all_reviews=$(slurp_api_array "repos/${owner}/${repo}/pulls/${pr_number}/reviews?per_page=100" "review") \
     || { echo "error: failed to fetch reviews for the lane block counts" >&2; exit 1; }
   stale_blocks=$(jq --argjson cfg "$lanes_cfg" "${lanes_jq} stale_lane_blocks(\$cfg)" <<<"$all_reviews") \
-    || { echo "error: failed to count superseded lane reviews" >&2; exit 1; }
+    || { echo "error: cannot order reviews for ${owner}/${repo}#${pr_number} — inspect timestamps and IDs with 'gh api --hostname github.com --paginate repos/${owner}/${repo}/pulls/${pr_number}/reviews?per_page=100', then re-run" >&2; exit 1; }
   # Head binding reads a CHANGES_REQUESTED on an older commit as "none", which
   # an owed lane waits out. A lane that is no longer owed never posts again,
   # so its unresolved block is kept here instead.
