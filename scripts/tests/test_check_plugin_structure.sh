@@ -17,6 +17,7 @@
 #   9d. codex manifest missing                   -> exit 1
 #   9e. front matter never closed                -> exit 1
 #   9f. description block scalar with no text    -> exit 1
+#   9g. ACR manifest unreadable                  -> exit 1 (skipped as root)
 #  10. no tessl manifest                         -> exit 2, empty stdout
 #  11. this repository                           -> exit 0
 #
@@ -108,6 +109,12 @@ main() {
 
   tree "$TMP/9d"; rm "$TMP/9d/.codex-plugin/plugin.json"; run "$TMP/9d"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("codex-plugin/plugin.json is missing")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "missing codex manifest: RC=$RC OUT=$OUT"; fi
+
+  if (( EUID != 0 )); then
+    tree "$TMP/9g"; chmod 000 "$TMP/9g/agent-plugin.yaml" || fatal "cannot chmod the ACR fixture"; run "$TMP/9g"
+    chmod 644 "$TMP/9g/agent-plugin.yaml" || fatal "cannot restore the ACR fixture"
+    if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("cannot be read")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "unreadable ACR manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  fi
 
   mkdir -p "$TMP/10" || fatal "cannot create $TMP/10"; run "$TMP/10"
   if [[ $RC -eq 2 && -z "$OUT" ]] && grep -q 'not found' <<<"$ERR"; then pass; else fail "no manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi

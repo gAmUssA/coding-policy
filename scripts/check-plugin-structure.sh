@@ -117,12 +117,18 @@ main() {
   fi
 
   if [[ -f "$ACR" ]]; then
-    local acr_version
-    acr_version=$(awk '/^version: / { print $2; exit }' "$ACR")
-    [[ "$acr_version" == "$version" ]] || err "${ACR}: version '${acr_version}' differs from ${TESSL} '${version}'"
-    while IFS= read -r p; do
-      [[ -e "$p" ]] || err "${ACR}: declared path '${p}' does not exist"
-    done < <(awk '/^ *(- )?path: / { sub(/^ *(- )?path: */, ""); print }' "$ACR")
+    local acr_version acr_paths
+    # An unreadable manifest is an error, never an empty scan: the check must reach a verdict.
+    if ! acr_version=$(awk '/^version: / { print $2; exit }' "$ACR") \
+      || ! acr_paths=$(awk '/^ *(- )?path: / { sub(/^ *(- )?path: */, ""); print }' "$ACR"); then
+      err "${ACR}: cannot be read — check its permissions and re-run"
+    else
+      [[ "$acr_version" == "$version" ]] || err "${ACR}: version '${acr_version}' differs from ${TESSL} '${version}'"
+      while IFS= read -r p; do
+        [[ -z "$p" ]] && continue
+        [[ -e "$p" ]] || err "${ACR}: declared path '${p}' does not exist"
+      done <<<"$acr_paths"
+    fi
   fi
 
   local out
