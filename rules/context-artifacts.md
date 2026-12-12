@@ -7,7 +7,9 @@ applyTo: ".tessl-plugin/plugin.json, .codex-plugin/plugin.json, agent-plugin.yam
 
 ## Policy files
 
-- Use one concept per rule, scoped frontmatter and an H1.
+- Use one concept per rule.
+- Scope rules in frontmatter.
+- Use an H1 matching the filename.
 - Keep auto-loaded directives compact.
 - Put binding detail in linked skill references.
 - Preserve every requirement and exception condition.

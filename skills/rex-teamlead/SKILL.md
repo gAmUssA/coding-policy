@@ -1,12 +1,10 @@
 ---
 name: rex-teamlead
 description: >
-  Run a Rex-native team round: a developer and an independent reviewer as
-  interactive agent tabs (Claude Code, Codex, Grok, Pi, Copilot, Antigravity) in one Rex session, each in
-  its own worktree, dispatched with a brief and awaited on the agent's own Rex
-  program status plus a nonce-bound report file. Use when the operator asks to
-  run the team, dispatch workers, or have a change built and reviewed by
-  separate agents inside Rex. Standalone tasks skip this skill.
+  Run an explicitly requested Rex round with a developer, independent reviewer
+  and tester in separate tabs and worktrees, followed by a retrospective and
+  release within scope. Use when the operator requests a team or asks to
+  dispatch workers in Rex. A suggestion alone never starts a round.
 ---
 
 # Rex Team Lead Skill
@@ -60,8 +58,11 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" stow --task <task> --note <note-file>
 
 A round needs a Rex terminal (`REX_SESSION` or `REX_BLOCK` set), a git repository and an
 explicit request for a team round. A terminal that exports only `REX_BLOCK` gets its session from
-`rex whoami --json` (`skills/rex-teamlead/rex-session.sh`). Without all three, do the task directly
-and finish here. An agent's trust prompt for a new worktree surfaces at
+`rex whoami --json` (`skills/rex-teamlead/rex-session.sh`). A suggestion never authorizes a round. Without an explicit request, continue standalone and finish this skill here.
+
+If a requested round lacks a repository, a reachable Rex session or a supported host, report the missing prerequisite. Keep required team checks outstanding. Continue only separately authorized work and finish this skill here.
+
+Carry the operator's task limits through every brief and release decision. An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 
 Pick a short task id (`[a-z][a-z0-9-]{0,30}`, never starting with `lead-`). Trust no agent kind.
@@ -235,7 +236,7 @@ immediately to Step 6, and cite each spec report in the developer brief.
 
 ## Step 6 — Write the Developer Brief
 
-Fill `skills/rex-teamlead/templates/brief-developer.md` for this task into a
+Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-developer.md"` for this task into a
 file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
 path and nonce; the brief never names them. Proceed immediately to Step 7.
 
@@ -374,7 +375,7 @@ immediately to Step 12.
 
 ## Step 12 — Write the Reviewer Brief
 
-Fill `skills/rex-teamlead/templates/brief-reviewer.md` with the task, the
+Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-reviewer.md"` with the task, the
 candidate SHA, the base from Step 2 and the check commands that passed in
 Step 10 into a file outside the repository.
 Proceed immediately to Step 13.
@@ -477,7 +478,7 @@ Handle `no_agent`, `not_ready`, `agent_failed` and `not_independent` as in Step 
 
 ## Step 18 — Dispatch the Tester
 
-Fill `skills/rex-teamlead/templates/brief-tester.md` with the task, the
+Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-tester.md"` with the task, the
 candidate SHA, the base, the package path and the check commands that passed
 in Step 10 into a file outside the repository, then send it:
 
@@ -588,6 +589,8 @@ Offer the operator the task's own Rex session to close; close it only on their y
 Proceed immediately to Step 24, unless the route that brought you here says to finish after this step.
 
 ## Step 24 — Release the Branch
+
+For local-only or review-only work, report the verified result and retained worktree and finish here. For a narrower delivery limit, pass it to the release skill and stop at that boundary.
 
 Run `ledger`, and put its authority, check, review and test entries and each
 diagnosis in the pull request body's Policy and risks section, one line each:

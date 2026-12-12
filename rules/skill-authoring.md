@@ -14,7 +14,9 @@ applyTo: "skills/**/SKILL.md, skills/**/*.md, .tessl-plugin/plugin.json — when
 ## References
 
 - Keep workflows compact.
-- Link detailed procedures, invoke skills with typed calls and resolve scripts from the installed skill.
+- Link detailed procedures.
+- Invoke skills with typed calls.
+- Resolve scripts from the installed skill.
 - Keep manifests aligned.
 
 ## Binding detail
