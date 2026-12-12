@@ -64,8 +64,10 @@ check_skill() {
     err "skill ${dir}: SKILL.md front matter is missing or never closed — open and close it with '---' lines"
     return 0
   fi
-  fname=$(front_matter_field "$skill" name)
-  fdesc=$(front_matter_field "$skill" description)
+  if ! fname=$(front_matter_field "$skill" name) || ! fdesc=$(front_matter_field "$skill" description); then
+    err "skill ${dir}: SKILL.md cannot be read — check its permissions and re-run"
+    return 0
+  fi
   if [[ "$fname" != "$(basename "$dir")" ]]; then
     err "skill ${dir}: front matter name '${fname}' must equal the directory name '$(basename "$dir")'"
   fi
@@ -80,7 +82,7 @@ main() {
   cd "$root" || { echo "error: cannot enter ${root}" >&2; return 2; }
   [[ -f "$TESSL" ]] || { echo "error: ${TESSL} not found under $(pwd) — run from the plugin repo root or pass its path" >&2; return 2; }
 
-  local version="" name desc p field
+  local version="" name desc p field codex_version
   if ! jq -e . "$TESSL" >/dev/null 2>&1; then
     err "${TESSL} is not valid JSON"
   else
@@ -116,8 +118,11 @@ main() {
     err "${CODEX} is missing — the release assembler writes both manifests; restore it"
   elif ! jq -e . "$CODEX" >/dev/null 2>&1; then
     err "${CODEX} is not valid JSON"
-  elif [[ "$(jq -r '.version // empty' "$CODEX")" != "$version" ]]; then
-    err "${CODEX}: version '$(jq -r '.version // empty' "$CODEX")' differs from ${TESSL} '${version}'"
+  elif ! codex_version=$(jq -r '.version // empty' "$CODEX"); then
+    echo "error: jq could not read the version from ${CODEX} — check the file is a JSON object and re-run" >&2
+    return 2
+  elif [[ "$codex_version" != "$version" ]]; then
+    err "${CODEX}: version '${codex_version}' differs from ${TESSL} '${version}'"
   fi
 
   if [[ -f "$ACR" ]]; then

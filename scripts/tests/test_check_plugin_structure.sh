@@ -13,6 +13,7 @@
 #   6b. manifest valid JSON but not an object    -> exit 2, actionable stderr
 #   7. bad version and bad name                  -> exit 1, both reported
 #   8. codex version differs                     -> exit 1
+#   8b. codex manifest valid JSON, not an object -> exit 2, actionable stderr
 #   9. ACR version differs, declared path absent -> exit 1, both reported
 #   9b. rules a string, skills a boolean         -> exit 1 each
 #   9d. codex manifest missing                   -> exit 1
@@ -95,6 +96,9 @@ main() {
 
   tree "$TMP/8"; printf '{"name":"acme-demo","version":"1.2.4"}\n' > "$TMP/8/.codex-plugin/plugin.json"; run "$TMP/8"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("codex-plugin.*differs")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "codex version: RC=$RC OUT=$OUT"; fi
+
+  tree "$TMP/8b"; printf '[1]' > "$TMP/8b/.codex-plugin/plugin.json"; run "$TMP/8b"
+  if [[ $RC -eq 2 && -z "$OUT" ]] && grep -q 'jq could not read the version' <<<"$ERR"; then pass; else fail "array codex manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   tree "$TMP/9"; printf 'schemaVersion: 2\nversion: 9.9.9\nartifacts:\n  rules:\n    - id: a\n      path: rules/gone.md\n' > "$TMP/9/agent-plugin.yaml"; run "$TMP/9"
   if [[ $RC -eq 1 ]] && jq -e '(.errors | map(test("agent-plugin.yaml: version")) | any) and (.errors | map(test("rules/gone.md. does not exist")) | any)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "acr manifest: RC=$RC OUT=$OUT"; fi
