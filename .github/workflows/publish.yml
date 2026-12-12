@@ -162,14 +162,12 @@ jobs:
         if: vars.ACR_PUBLISH == 'true' && github.event_name == 'push' && steps.acr.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSEMBLED: ${{ steps.assemble.outputs.assembled }}
           LANDED: ${{ steps.release.outputs.landed }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if [[ "$LANDED" == "true" ]]; then
-            echo "::error::the release commit landed on a newer tip than the gated source — re-run ALL jobs of this run so the new tip is checked and published"
-            exit 1
-          fi
+          bash scripts/require-gated-tip.sh "$ASSEMBLED" "$LANDED"
           bash scripts/publish-acr.sh "${REPO%%/*}" "${REPO#*/}"
 
       # A dispatch only validates the package: tagging and publishing need a push run.

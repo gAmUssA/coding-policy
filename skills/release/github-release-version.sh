@@ -5,6 +5,9 @@
 # asks it "what has already been released" so a re-run publishes a version
 # whose earlier publish failed and never publishes one twice. Only tags named
 # `vMAJOR.MINOR.PATCH` count; drafts and prereleases of other shapes do not.
+# A release counts only with at least one asset and every asset `uploaded`: a
+# release whose assets are missing or failed is unreleased, so a re-run
+# republishes it.
 #
 # Usage: github-release-version.sh <owner> <repo>
 # Out:   {"version":"x.y.z"} or {"version":null} when no such release exists
@@ -24,7 +27,9 @@ main() {
   fi
   if ! out=$(jq -s '
       (if (.[0] | type) == "array" then add else error("not a release list") end)
-      | map(select(.draft == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))))
+      | map(select(.draft == false
+          and ((.assets // []) | length > 0 and all(.state == "uploaded"))
+          and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))))
       | map(.tag_name[1:] | split(".") | map(tonumber))
       | sort | (if length == 0 then null else .[-1] | map(tostring) | join(".") end)
       | {version: .}' <<<"$raw" 2>&1); then

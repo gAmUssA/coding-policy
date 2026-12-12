@@ -125,7 +125,10 @@ ${dirty}" >&2; return 1; }
   if [[ -n "$tags" && "$tags" != "$tag" ]]; then
     echo "error: HEAD already carries tag(s) '${tags}' that are not ${tag} — acr publish needs exactly one tag at HEAD; remove the stray tag" >&2; return 1
   fi
-  if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+  local tag_ref
+  tag_ref=$(git for-each-ref --format='%(refname)' "refs/tags/${tag}") \
+    || { echo "error: cannot read local tag ${tag} — repair the repository and re-run" >&2; return 1; }
+  if [[ -n "$tag_ref" ]]; then
     [[ "$(git rev-parse "${tag}^{commit}")" == "$head" ]] \
       || { echo "error: local tag ${tag} points at another commit — delete it or release a new version" >&2; return 1; }
   else

@@ -271,16 +271,20 @@ run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
 gh run watch "$run_id" --repo github.com/<owner>/<repo>
 outcome_rc=0
 outcome_json=$(bash "${RELEASE_DIR:?}/publish-outcome.sh" <owner> <repo> "$run_id") || outcome_rc=$?
-git fetch origin "$base" && bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base"
+git fetch origin "$base" || { echo "Cannot fetch $base — fix the remote and re-run" >&2; exit 1; }
+assigned_json=$(bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base") \
+  || { echo "assigned-version.sh failed — see stderr" >&2; exit 1; }
+version=$(jq -r '.version // empty' <<<"$assigned_json") \
+  || { echo "assigned-version.sh output is not JSON" >&2; exit 1; }
 ```
 
 Branch on the classifier as for a Tessl publication: exit 2, `failed` or `ambiguous` is no release; `no_publication` ends the check, reporting the version only when `assigned-version.sh` found one; `published` continues:
 
 ```bash
-bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v<version>" "$run_id"
+bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v${version:?no assigned version}" "$run_id"
 ```
 
-`<version>` is the one `assigned-version.sh` printed.
+`$version` is the one `assigned-version.sh` printed. A failed lookup stops here with its stderr. An empty `$version` after a successful lookup means no assignment was confirmed: report that as unconfirmed, never as a release, and stop.
 
 A skipped `Publish` step is `no_publication` (`"${RELEASE_DIR:?}/publish-outcome.sh"`), never a release.
 

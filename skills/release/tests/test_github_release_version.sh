@@ -8,7 +8,8 @@
 #   4. several pages            -> the pages are joined
 #   5. gh fails                 -> exit 1, empty stdout, never "none"
 #   6. gh prints a non-list     -> exit 1, empty stdout
-#   7. usage                    -> exit 2
+#   7. assets missing or not uploaded -> not released
+#   8. usage                    -> exit 2
 #
 # Run: bash skills/release/tests/test_github_release_version.sh
 set -uo pipefail
@@ -48,11 +49,11 @@ main() {
   TMP="$(mktemp -d)" || fatal "cannot create a temp dir"
   trap cleanup EXIT
 
-  body b1 '[{"tag_name":"v1.9.0","draft":false},{"tag_name":"v1.10.0","draft":false},{"tag_name":"v0.2.1","draft":false}]'
+  body b1 '[{"tag_name":"v1.9.0","draft":false,"assets":[{"state":"uploaded"}]},{"tag_name":"v1.10.0","draft":false,"assets":[{"state":"uploaded"}]},{"tag_name":"v0.2.1","draft":false,"assets":[{"state":"uploaded"}]}]'
   stub "$TMP/b1" 0; run o r
   if [[ $RC -eq 0 ]] && jq -e '.version == "1.10.0"' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "highest: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
-  body b2 '[{"tag_name":"v9.9.9","draft":true},{"tag_name":"nightly","draft":false},{"tag_name":"v2.0.0-rc1","draft":false},{"tag_name":"v1.0.0","draft":false}]'
+  body b2 '[{"tag_name":"v9.9.9","draft":true,"assets":[{"state":"uploaded"}]},{"tag_name":"nightly","draft":false,"assets":[{"state":"uploaded"}]},{"tag_name":"v2.0.0-rc1","draft":false,"assets":[{"state":"uploaded"}]},{"tag_name":"v1.0.0","draft":false,"assets":[{"state":"uploaded"}]}]'
   stub "$TMP/b2" 0; run o r
   if [[ $RC -eq 0 ]] && jq -e '.version == "1.0.0"' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "drafts and odd tags: RC=$RC OUT=$OUT"; fi
 
@@ -60,7 +61,7 @@ main() {
   stub "$TMP/b3" 0; run o r
   if [[ $RC -eq 0 ]] && jq -e '.version == null' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "none: RC=$RC OUT=$OUT"; fi
 
-  body b4 '[{"tag_name":"v1.0.0","draft":false}][{"tag_name":"v1.1.0","draft":false}]'
+  body b4 '[{"tag_name":"v1.0.0","draft":false,"assets":[{"state":"uploaded"}]}][{"tag_name":"v1.1.0","draft":false,"assets":[{"state":"uploaded"}]}]'
   stub "$TMP/b4" 0; run o r
   if [[ $RC -eq 0 ]] && jq -e '.version == "1.1.0"' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "pages: RC=$RC OUT=$OUT"; fi
 
@@ -71,6 +72,10 @@ main() {
   body b6 '{"message":"Not Found"}'
   stub "$TMP/b6" 0; run o r
   if [[ $RC -eq 1 && -z "$OUT" ]] && grep -q 'not readable' <<<"$ERR"; then pass; else fail "non-list: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  body b7 '[{"tag_name":"v3.0.0","draft":false,"assets":[]},{"tag_name":"v2.9.0","draft":false,"assets":[{"state":"uploaded"},{"state":"starter"}]},{"tag_name":"v2.8.0","draft":false}]'
+  stub "$TMP/b7" 0; run o r
+  if [[ $RC -eq 0 ]] && jq -e '.version == null' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "incomplete assets: RC=$RC OUT=$OUT"; fi
 
   run onlyone
   if [[ $RC -eq 2 && -z "$OUT" ]] && grep -q usage <<<"$ERR"; then pass; else fail "usage: RC=$RC OUT=$OUT ERR=$ERR"; fi
