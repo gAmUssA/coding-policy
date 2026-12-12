@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Fail when the plugin's manifests or declared artifacts are malformed.
+#
+# Replaces `tessl plugin lint` in CI (docs/adr/0064-stop-publishing-to-tessl.md):
+# a deterministic structure check that needs no registry and no token.
+#
+# Checks, each reported as one error string:
+#   - .tessl-plugin/plugin.json is valid JSON with a `<workspace>/<plugin>`
+#     name, a MAJOR.MINOR.PATCH version and a non-empty description
+#   - every `rules` entry names an existing regular file
+#   - every `skills` entry names a directory whose SKILL.md opens with
+#     front matter carrying `name:` equal to the directory name and a
+#     `description:`
+#   - .codex-plugin/plugin.json is valid JSON and carries the same version
+#   - a root agent-plugin.yaml, when present, carries the same version and every
+#     `path:` it declares exists
+#
+# Usage:  scripts/check-plugin-structure.sh [repo-dir]
+#   repo-dir  defaults to this script's repository; tests point it at a fixture.
+# stdout: {"ok": bool, "errors": ["..."]}
+# stderr: an actionable diagnostic on a setup error.
+# Exit:   0 clean; 1 one or more errors; 2 setup error (jq absent, no manifest).
+
+set -euo pipefail
+
+readonly TESSL=".tessl-plugin/plugin.json"
+readonly CODEX=".codex-plugin/plugin.json"
+readonly ACR="agent-plugin.yaml"
+readonly VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
+readonly NAME_RE='^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$'
+
+ERRORS=()
+err() { ERRORS+=("$1"); }
+
+# front_matter_field <file> <key> -> the key's raw value from the opening front matter block
+front_matter_field() {
+  awk -v key="$2" '
+    NR == 1 { if ($0 != "---") exit; infm = 1; next }
+    infm && $0 == "---" { exit }
+    infm && index($0, key ":") == 1 { sub("^" key ":[ ]*", ""); print; found = 1; exit }
+  ' "$1"
+}
+
+check_skill() {
+  local dir="$1" skill="$1/SKILL.md" fname fdesc
+  if [[ ! -f "$skill" ]]; then err "skill ${dir}: SKILL.md is missing — add it or drop the entry from ${TESSL}"; return 0; fi
+  fname=$(front_matter_field "$skill" name)
+  fdesc=$(front_matter_field "$skill" description)
+  if [[ "$fname" != "$(basename "$dir")" ]]; then
+    err "skill ${dir}: front matter name '${fname}' must equal the directory name '$(basename "$dir")'"
+  fi
+  if [[ -z "$fdesc" ]]; then err "skill ${dir}: front matter has no description — add 'description:' to ${skill}"; fi
+  return 0
+}
+
+main() {
+  local root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+  command -v jq >/dev/null 2>&1 \
+    || { echo "error: jq is not installed; install with 'brew install jq' or 'apt install jq' and re-run" >&2; return 2; }
+  cd "$root" || { echo "error: cannot enter ${root}" >&2; return 2; }
+  [[ -f "$TESSL" ]] || { echo "error: ${TESSL} not found under $(pwd) — run from the plugin repo root or pass its path" >&2; return 2; }
+
+  local version="" name desc p
+  if ! jq -e . "$TESSL" >/dev/null 2>&1; then
+    err "${TESSL} is not valid JSON"
+  else
+    name=$(jq -r '.name // empty' "$TESSL"); version=$(jq -r '.version // empty' "$TESSL"); desc=$(jq -r '.description // empty' "$TESSL")
+    [[ "$name" =~ $NAME_RE ]] || err "${TESSL}: name '${name}' is not <workspace>/<plugin> in lower case"
+    [[ "$version" =~ $VERSION_RE ]] || err "${TESSL}: version '${version}' is not MAJOR.MINOR.PATCH"
+    [[ -n "$desc" ]] || err "${TESSL}: description is empty"
+    while IFS= read -r p; do
+      [[ -z "$p" ]] && continue
+      [[ -f "$p" ]] || err "${TESSL}: rule '${p}' is not a file"
+    done < <(jq -r '(.rules // [])[]' "$TESSL")
+    while IFS= read -r p; do
+      [[ -z "$p" ]] && continue
+      check_skill "$p"
+    done < <(jq -r '(.skills // [])[]' "$TESSL")
+  fi
+
+  if [[ -f "$CODEX" ]]; then
+    if ! jq -e . "$CODEX" >/dev/null 2>&1; then
+      err "${CODEX} is not valid JSON"
+    elif [[ "$(jq -r '.version // empty' "$CODEX")" != "$version" ]]; then
+      err "${CODEX}: version '$(jq -r '.version // empty' "$CODEX")' differs from ${TESSL} '${version}'"
+    fi
+  fi
+
+  if [[ -f "$ACR" ]]; then
+    local acr_version
+    acr_version=$(awk '/^version: / { print $2; exit }' "$ACR")
+    [[ "$acr_version" == "$version" ]] || err "${ACR}: version '${acr_version}' differs from ${TESSL} '${version}'"
+    while IFS= read -r p; do
+      [[ -e "$p" ]] || err "${ACR}: declared path '${p}' does not exist"
+    done < <(awk '/^ *(- )?path: / { sub(/^ *(- )?path: */, ""); print }' "$ACR")
+  fi
+
+  local out
+  if (( ${#ERRORS[@]} == 0 )); then
+    jq -n '{ok: true, errors: []}'
+    return 0
+  fi
+  out=$(printf '%s\n' "${ERRORS[@]}" | jq -R . | jq -s '{ok: false, errors: .}')
+  printf '%s\n' "$out"
+  printf '%s\n' "${ERRORS[@]}" >&2
+  return 1
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi

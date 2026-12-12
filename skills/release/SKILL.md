@@ -51,11 +51,11 @@ Proceed immediately to Step 3.
 
 ## Step 3 — Record the Release Entry (publishing repos)
 
-Applies to repos that publish a package. Name the channels first, by reading the publish workflow and the manifest; a repo can publish on more than one:
+Applies to repos that publish a package or assign versions on merge. Name the channels first, by reading the publish workflow; a repo can publish on more than one:
 
-- **Tessl** — a `.tessl-plugin/plugin.json` manifest, or a publish path calling `tessl plugin publish`
+- **Tessl** — a publish path calling `tessl plugin publish`; a `.tessl-plugin/plugin.json` manifest alone is not a channel
 - **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets
-- **Neither** — proceed immediately to Step 4
+- **No channel** — an assign-on-merge repo still records its entry below and, after merge, follows the ordinary-repo path of Step 7; any other repo proceeds immediately to Step 4
 
 Decide the level per semver: patch for fixes and rule tightening, minor for a new rule/skill/hook or a process change, major for a removed or contract-breaking one. Then record it by the repo's mode:
 
@@ -124,7 +124,7 @@ Only proceed when Step 5 returned `ready`, every non-empty review body has been 
 skills/release/dismiss-stale-reviews.sh <owner> <repo> <pr-number>
 ```
 
-**Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication skips this:
+**Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication, or a repo with no channel, skips this:
 
 ```bash
 baseline_json=$(skills/release/capture-registry-baseline.sh <workspace> <plugin>) \
@@ -155,7 +155,7 @@ git branch -d <branch>
 git remote prune origin
 ```
 
-**After merge — ordinary repos:** confirm `main` advanced (`git log -1 --oneline` shows the merge) and watch CI on `main` to green (the run id from `gh run list --repo github.com/<owner>/<repo> --branch main --limit 5`, then `gh run watch <run-id> --repo github.com/<owner>/<repo>`). Report the merged PR URL. Finish here.
+**After merge — ordinary repos and repos with no channel:** confirm `main` advanced (`git log -1 --oneline` shows the merge) and watch CI on `main` to green (the run id from `gh run list --repo github.com/<owner>/<repo> --branch main --limit 5`, then `gh run watch <run-id> --repo github.com/<owner>/<repo>`). Report the merged PR URL. Finish here.
 
 **After merge — publishing repos:** the confirmation is owed once per publication, each read from the channel that carried it (`rules/ci-safety.md` Always Watch CI). A green GitHub release confirms nothing about a pending Tessl moderation, and a cleared Tessl publish confirms nothing about an absent GitHub asset. Bind every run to its exact commit, never "latest on main".
 

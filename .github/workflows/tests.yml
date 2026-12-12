@@ -4,10 +4,12 @@ name: Tests
 #   1. diagnostics  — shellcheck over every first-party shell script and
 #      pyright over first-party Python, at zero findings
 #      (rules/language-diagnostics.md). Runs first: static checks are fast
-#      and cheap (rules/code-formatting.md CI Integration). Two repo checks
+#      and cheap (rules/code-formatting.md CI Integration). Three repo checks
 #      run ahead of the engines in the same job: the rules/ byte budget
-#      (scripts/check-rules-budget.sh) and leftover merge-conflict markers
-#      in tracked files (scripts/check-conflict-markers.sh).
+#      (scripts/check-rules-budget.sh), leftover merge-conflict markers
+#      in tracked files (scripts/check-conflict-markers.sh), and the manifests
+#      and declared artifacts (scripts/check-plugin-structure.sh), which
+#      replaces `tessl plugin lint`.
 #   2. unit-tests   — every module's shell and Python suite via scripts/run-tests.sh
 #      (rules/testing-standards.md). Gated on diagnostics passing.
 #   3. rust-macos   — the rexlead crate on a macOS Apple Silicon runner, the
@@ -40,6 +42,8 @@ jobs:
         run: bash scripts/check-rules-budget.sh
       - name: No leftover merge-conflict markers
         run: bash scripts/check-conflict-markers.sh
+      - name: Plugin manifests and declared artifacts are well formed
+        run: bash scripts/check-plugin-structure.sh
       - uses: ./.github/actions/setup-diagnostics
       - name: Run language-diagnostics gate
         run: bash scripts/run-diagnostics.sh
