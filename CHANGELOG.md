@@ -5,6 +5,17 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.17.0 — 2026-12-12
+
+### Changed
+
+- **Install guidance independently of hosted review.** ACR guidance and web-only checks need no Codex credential. Explicit reviewer enrollment verifies the destination and authority before seeding a missing secret. Refresh leaves credentials alone (ADR 0070).
+- **Check setup tools before use.** Guidance requires the supported ACR release. The README badge now links to GitHub Releases.
+
+### Fixed
+
+- **Check dependency renewal in the consumer.** The reviewer now checks action tags and CLI pins separately, including the scope of any custom manager.
+
 ## 3.16.0 — 2026-12-12
 
 ### Changed
