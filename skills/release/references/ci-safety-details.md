@@ -1,6 +1,6 @@
 # CI Safety Details
 
-Procedures and mechanics behind `rules/ci-safety.md`. The rule keeps the directives; the release skill (`skills/release/SKILL.md` Steps 5 and 7) points here. Every bullet below is binding and read with the rule.
+Procedures and mechanics behind `rules/ci-safety.md`. The rule carries every directive; this file keeps the mechanics and wording behind them, read with the rule. The release skill (`skills/release/SKILL.md` Steps 5 and 7) points here.
 
 ## Always Watch CI
 
