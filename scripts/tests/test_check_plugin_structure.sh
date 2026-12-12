@@ -49,6 +49,12 @@ tree() {
   printf 'schemaVersion: 2\nname: acme/demo\nversion: 1.2.3\nartifacts:\n  rules:\n    - id: a\n      path: rules/a.md\n      activation:\n        mode: always\n  skills:\n    - id: demo\n      path: skills/demo\n' > "$d/agent-plugin.yaml" || fatal "write acr manifest"
 }
 
+# retype <dir> <jq filter>: rewrite the tessl manifest through the filter.
+retype() {
+  if ! jq "$2" "$1/.tessl-plugin/plugin.json" > "$1/m.json"; then fatal "cannot edit the manifest in $1"; fi
+  if ! mv "$1/m.json" "$1/.tessl-plugin/plugin.json"; then fatal "cannot replace the manifest in $1"; fi
+}
+
 # run <dir|""> -> OUT, ERR, RC
 run() {
   OUT="$(bash "$SCRIPT" ${1:+"$1"} 2>"$TMP/err")"; RC=$?
@@ -86,10 +92,10 @@ main() {
   tree "$TMP/9"; printf 'schemaVersion: 2\nversion: 9.9.9\nartifacts:\n  rules:\n    - id: a\n      path: rules/gone.md\n' > "$TMP/9/agent-plugin.yaml"; run "$TMP/9"
   if [[ $RC -eq 1 ]] && jq -e '(.errors | map(test("agent-plugin.yaml: version")) | any) and (.errors | map(test("rules/gone.md. does not exist")) | any)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "acr manifest: RC=$RC OUT=$OUT"; fi
 
-  tree "$TMP/9b"; jq '.rules = "rules/a.md"' "$TMP/9b/.tessl-plugin/plugin.json" > "$TMP/9b.json" && mv "$TMP/9b.json" "$TMP/9b/.tessl-plugin/plugin.json" || fatal "fixture 9b"; run "$TMP/9b"
+  tree "$TMP/9b"; retype "$TMP/9b" '.rules = "rules/a.md"'; run "$TMP/9b"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("rules. must be an array")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "string rules: RC=$RC OUT=$OUT"; fi
 
-  tree "$TMP/9c"; jq '.skills = true' "$TMP/9c/.tessl-plugin/plugin.json" > "$TMP/9c.json" && mv "$TMP/9c.json" "$TMP/9c/.tessl-plugin/plugin.json" || fatal "fixture 9c"; run "$TMP/9c"
+  tree "$TMP/9c"; retype "$TMP/9c" '.skills = true'; run "$TMP/9c"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("skills. must be an array")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "boolean skills: RC=$RC OUT=$OUT"; fi
 
   tree "$TMP/9d"; rm "$TMP/9d/.codex-plugin/plugin.json"; run "$TMP/9d"
