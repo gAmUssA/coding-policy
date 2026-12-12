@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.16.0 — 2026-12-12
+
+### Changed
+
+- **Prepare the release entry before verification.** The first push includes the checked entry. Reuse a pending entry and skip fragments for internal-only changes.
+
 ## 3.15.4 — 2026-12-12
 
 ### Fixed
