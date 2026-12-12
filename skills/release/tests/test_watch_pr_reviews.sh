@@ -325,7 +325,7 @@ run "non-JSON snapshot exits 2" test_non_json
 # Runs `bash watch-pr-reviews.sh` as a subprocess, so the real fetch_snapshot
 # calls the real poll-pr-reviews.sh. Only `gh` is faked, at the process
 # boundary: it refuses any call not pinned to github.com and answers with the
-# `gh pr checks --json name,bucket` shape GitHub returns. The policy reviewer
+# `gh pr checks --json name,bucket,workflow` shape GitHub returns. The policy reviewer
 # posted at head (beside a Copilot review no lane claims) and the branch is
 # mergeable, so ci.status alone decides ready.
 # Every setup step is checked: a half-built fake would let PATH fall through
@@ -339,6 +339,7 @@ cat > "$FAKE_BIN/gh" <<'FAKEGH' \
 # Knobs: FAKE_GH_WF present (default) | absent | head-only — the Codex
 # workflow file at base/head; FAKE_GH_DIRS 1 (default) | 0 — workflow files
 # in .github/workflows; FAKE_GH_GATE_FAIL=1 fails the gate-evidence read;
+# FAKE_GH_GATE_DEL is a jq path the gate response omits;
 # FAKE_GH_CHECKS_RC / FAKE_GH_CHECKS_STDERR shape `gh pr checks`.
 set -euo pipefail
 head="0123456789abcdef0123456789abcdef01234567"
@@ -364,12 +365,12 @@ case "$1 ${2:-}" in
         def dir: if $dirs == 1 then {__typename: "Tree", entries: [{name: "tests.yml", type: "blob"}]} else null end;
         {data: {viewer: {login: "gamussa"}, repository: {
           owner: {__typename: "User", login: "gamussa"},
-          pullRequest: {isCrossRepository: false, headRefOid: $h,
+          pullRequest: {isCrossRepository: false, headRefOid: $h, baseRefOid: $b,
                         baseRef: {branchProtectionRule: null, rules: {totalCount: 0, nodes: []}}},
           baseCommit: {__typename: "Commit", oid: $b}, headCommit: {__typename: "Commit", oid: $h},
           baseWorkflow: (if $wf == "present" then blob else null end),
           headWorkflow: (if $wf == "absent" then null else blob end),
-          baseWorkflowDir: dir, headWorkflowDir: dir}}}'
+          baseWorkflowDir: dir, headWorkflowDir: dir}}}' | jq -c "del(${FAKE_GH_GATE_DEL:-.__unset})"
     elif [[ "$args" == *" graphql "* ]]; then
       filter=""
       while [[ $# -gt 0 ]]; do [[ "$1" == --jq ]] && filter="$2"; shift; done
@@ -419,7 +420,7 @@ assert_watch_rc() {
 
 test_e2e_unreplaced_cancel_never_ready() {
   local out rc=0
-  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests"},{"bucket":"pass","name":"review"},{"bucket":"pass","name":"lint"},{"bucket":"pass","name":"diagnostics"}]') || rc=$?
+  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"},{"bucket":"pass","name":"diagnostics","workflow":"Tests"}]') || rc=$?
   assert_watch_rc "1" "$rc" || return 1
   assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
   assert_eq "ci" "pending" "$(echo "$out" | jq -r '.ci.status')" || return 1
@@ -428,7 +429,7 @@ run "e2e: an unreplaced cancelled check is never ready" test_e2e_unreplaced_canc
 
 test_e2e_replaced_cancel_is_ready() {
   local out rc=0
-  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests"},{"bucket":"pass","name":"unit-tests"},{"bucket":"pass","name":"review"},{"bucket":"pass","name":"lint"}]') || rc=$?
+  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"}]') || rc=$?
   assert_watch_rc "0" "$rc" || return 1
   assert_eq "result" "ready" "$(result_of "$out")" || return 1
 }
@@ -436,7 +437,7 @@ run "e2e: a cancel replaced by a pass is ready" test_e2e_replaced_cancel_is_read
 
 test_e2e_replaced_by_fail_is_ci_failure() {
   local out rc=0
-  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests"},{"bucket":"fail","name":"unit-tests"},{"bucket":"pass","name":"review"}]') || rc=$?
+  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"fail","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"}]') || rc=$?
   assert_watch_rc "0" "$rc" || return 1
   assert_eq "result" "ci_failure" "$(result_of "$out")" || return 1
 }
@@ -450,7 +451,7 @@ run "e2e: a cancel replaced by a fail is ci_failure" test_e2e_replaced_by_fail_i
 # (docs/adr/0014-retire-copilot-lane.md).
 CODEX_MARK='<!-- coding-policy:codex-policy-review:v1 -->'
 CLAUDE_MARK='<!-- coding-policy:claude-quality-review:v1 -->'
-PASSING_CHECKS='[{"bucket":"pass","name":"unit-tests"},{"bucket":"pass","name":"review"}]'
+PASSING_CHECKS='[{"bucket":"pass","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"}]'
 
 watch_with_reviews() { # <reviews-json> [checks-json [watch option...]]
   printf '%s' "$1" > "$TMPDIR_TEST/reviews.json" \
@@ -787,7 +788,7 @@ run "e2e: a stale Codex verdict on an enrolled PR is absent" test_e2e_stale_code
 
 test_e2e_exit8_pending_checks_wait() {
   local out rc=0
-  out=$(FAKE_GH_CHECKS_RC=8 watch_with_checks '[{"bucket":"pending","name":"unit-tests"},{"bucket":"pass","name":"review"}]') || rc=$?
+  out=$(FAKE_GH_CHECKS_RC=8 watch_with_checks '[{"bucket":"pending","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"}]') || rc=$?
   assert_watch_rc "1" "$rc" || return 1
   assert_eq "ci" "pending" "$(echo "$out" | jq -r '.ci.status')"
 }
@@ -837,6 +838,23 @@ test_e2e_discovery_failure_exits_2() {
   assert_eq "stdout" "" "$out"
 }
 run "e2e: failed enrollment discovery exits 2, never ready" test_e2e_discovery_failure_exits_2
+
+# The lead's probe: a passing check beside an omitted (not null) workflow key.
+test_e2e_omitted_workflow_key_exits_2() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_GATE_DEL=.data.repository.baseWorkflow watch_with_reviews '[]') || rc=$?
+  assert_watch_rc "2" "$rc" || return 1
+  assert_eq "stdout" "" "$out"
+}
+run "e2e: an omitted workflow key beside a passing check exits 2" test_e2e_omitted_workflow_key_exits_2
+
+test_e2e_empty_check_record_exits_2() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent watch_with_checks '[{}]') || rc=$?
+  assert_watch_rc "2" "$rc" || return 1
+  assert_eq "stdout" "" "$out"
+}
+run "e2e: an empty check record never reads green" test_e2e_empty_check_record_exits_2
 
 echo
 echo "results: ${PASS_COUNT} pass, ${FAIL_COUNT} fail"

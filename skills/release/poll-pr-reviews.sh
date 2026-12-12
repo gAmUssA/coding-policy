@@ -74,14 +74,16 @@
 # PR's base commit or its head commit, or a check from its `workflow` is pass,
 # fail or pending on head. Base OR head keeps an onboarding PR (file only at
 # head) and a deletion PR (file only at base) enrolled. Absence needs both
-# commits resolved at their exact OIDs and both lookups null; any failed,
-# malformed or ambiguous lookup exits non-zero, never "unenrolled". A lane
+# commits resolved at their exact OIDs and both lookups present and null; any
+# failed, malformed or ambiguous lookup, an omitted key included, exits
+# non-zero, never "unenrolled". PR identity is read before the checks; the
+# gate read after them must report the same head and base OIDs. A lane
 # with only a `workflow` is expected when its check is pass, fail or pending
 # on head. Expectation never waives gating: a gating lane's CHANGES_REQUESTED
 # blocks the watcher whether or not the lane is expected.
 #
-# `ci` reads `gh pr checks --json`: exit 0 or 8 with a JSON array of objects
-# is a result, and exit 8 (pending) never reads success or none; exit 1 with
+# `ci` reads `gh pr checks --json`: exit 0 or 8 with one JSON array of
+# well-formed check records (CHECK_RECORDS_JQ) is a result, and exit 8 (pending) never reads success or none; exit 1 with
 # empty stdout and the exact "no checks reported on the '<branch>' branch"
 # message as one whole stderr line reads an empty, unreported list. Anything else exits non-zero. An empty list proves
 # only that no hosted check has appeared, never that no gate exists.
@@ -334,6 +336,14 @@ fetch_merge_state() {
               base_sha: .baseRefOid, review_decision: (if (.reviewDecision // "") == "" then null else .reviewDecision end)}'
 }
 
+# Stdout must be exactly one JSON array whose every record carries a string
+# `name` and `workflow` (empty for a commit status) and a `bucket` gh defines.
+# A record outside that shape fails the poll, so it can never read green.
+# shellcheck disable=SC2016 # jq program, not shell expansions
+CHECK_RECORDS_JQ='length == 1 and (.[0] | type == "array" and all(.[];
+  type == "object" and (.name | type) == "string" and .name != "" and (.workflow | type) == "string"
+  and (.bucket | IN("pass", "fail", "pending", "skipping", "cancel")))) '
+
 # `gh pr checks --json` with stdout and stderr kept apart, classified per the
 # header's `ci` contract. Prints {"checks": [...], "reported": bool,
 # "pending_exit": bool}. gh 2.106.1 returns the no-checks error before its JSON
@@ -356,13 +366,13 @@ fetch_checks() {
       no_checks_line=true
     fi
   done <<<"$err"
-  if (( rc == 0 || rc == 8 )) && jq -e 'type == "array" and all(.[]; type == "object")' >/dev/null 2>&1 <<<"$out"; then
+  if (( rc == 0 || rc == 8 )) && jq -se "$CHECK_RECORDS_JQ" >/dev/null 2>&1 <<<"$out"; then
     jq -c --argjson pending "$( (( rc == 8 )) && echo true || echo false )" \
       '{checks: ., reported: true, pending_exit: $pending}' <<<"$out"
   elif (( rc == 1 )) && [[ -z "$out" && "$no_checks_line" == true ]]; then
     echo '{"checks": [], "reported": false, "pending_exit": false}'
   else
-    echo "error: gh pr checks ${pr} --repo github.com/${owner}/${repo} --json name,bucket,workflow failed or returned no JSON array (rc=${rc}): stdout='${out}' stderr='${err}' — run it directly to inspect, then re-run" >&2
+    echo "error: gh pr checks ${pr} --repo github.com/${owner}/${repo} --json name,bucket,workflow failed or returned no well-formed check array (rc=${rc}): stdout='${out}' stderr='${err}' — run it directly to inspect, then re-run" >&2
     return 1
   fi
 }
@@ -384,6 +394,7 @@ GATE_EVIDENCE_QUERY='
       pullRequest(number: $pr) {
         isCrossRepository
         headRefOid
+        baseRefOid
         baseRef {
           branchProtectionRule { requiresStatusChecks requiresApprovingReviews requiresCodeOwnerReviews requiresDeployments }
           rules(first: 100) { totalCount nodes { type } }
@@ -403,6 +414,10 @@ GATE_EVIDENCE_QUERY='
 # shellcheck disable=SC2016 # jq program, not shell expansions
 GATE_EVIDENCE_JQ='
   def fail($m): error("gate evidence: " + $m);
+  # A key GitHub may set to null must be present: an omitted key is a
+  # malformed response, never "absent".
+  def field($o; $k; $what):
+    if ($o | type) == "object" and ($o | has($k)) then $o[$k] else fail("\($what) lacks \($k)") end;
   def boolean($v; $what): if ($v | type) == "boolean" then $v else fail("\($what) is not a boolean") end;
   def commit($o; $oid; $what):
     if ($o | type) == "object" and $o.__typename == "Commit" and $o.oid == $oid then true
@@ -418,36 +433,38 @@ GATE_EVIDENCE_JQ='
     else fail("the \($what) .github/workflows path is not a directory") end;
   if (.errors // []) != [] then fail("GraphQL errors: \(.errors | tostring)") else . end
   | (.data // fail("no data")) as $d
-  | ($d.viewer.login // fail("no viewer login")) as $viewer
-  | ($d.repository // fail("repository not found")) as $r
-  | ($r.pullRequest // fail("pull request not found")) as $p
+  | ((field($d; "viewer"; "data") | .login?) // fail("no viewer login")) as $viewer
+  | (field($d; "repository"; "data") // fail("repository not found")) as $r
+  | (field($r; "pullRequest"; "repository") // fail("pull request not found")) as $p
   | (if $p.headRefOid == $head then . else fail("the PR head moved during the snapshot; re-run") end)
-  | ($p.baseRef // fail("the base branch was not found")) as $b
-  | ($b.rules // fail("no ruleset rules field")) as $rules
+  | (if $p.baseRefOid == $base then . else fail("the PR base moved during the snapshot; re-run") end)
+  | (field($p; "baseRef"; "pullRequest") // fail("the base branch was not found")) as $b
+  | (field($b; "rules"; "baseRef") // fail("no ruleset rules field")) as $rules
   | (if ($rules.totalCount | type) == "number" and ($rules.nodes | type) == "array"
          and all($rules.nodes[]; (.type | type) == "string")
      then . else fail("malformed ruleset rules") end)
-  | ($b.branchProtectionRule) as $bp
+  | field($b; "branchProtectionRule"; "baseRef") as $bp
   | (if $bp == null or ($bp | type) == "object" then . else fail("malformed branch protection rule") end)
-  | ($r.owner // fail("no repository owner")) as $o
+  | (field($r; "owner"; "repository") // fail("no repository owner")) as $o
   | (if ($o.__typename | IN("User", "Organization")) and ($o.login | type) == "string"
      then . else fail("unrecognized repository owner") end)
-  | commit($r.baseCommit; $base; "base") as $_b
-  | commit($r.headCommit; $head; "head") as $_h
+  | commit(field($r; "baseCommit"; "repository"); $base; "base") as $_b
+  | commit(field($r; "headCommit"; "repository"); $head; "head") as $_h
   | {viewer: $viewer,
      owner: {type: $o.__typename, login: $o.login,
              can_administer: (if $o.__typename == "Organization"
-                              then boolean($o.viewerCanAdminister; "viewerCanAdminister") else false end)},
-     cross_repository: boolean($p.isCrossRepository; "isCrossRepository"),
+                              then boolean(field($o; "viewerCanAdminister"; "owner"); "viewerCanAdminister") else false end)},
+     cross_repository: boolean(field($p; "isCrossRepository"; "pullRequest"); "isCrossRepository"),
      protection: (if $bp == null then null else
        {requires_status_checks: boolean($bp.requiresStatusChecks; "requiresStatusChecks"),
         requires_approving_reviews: boolean($bp.requiresApprovingReviews; "requiresApprovingReviews"),
         requires_code_owner_reviews: boolean($bp.requiresCodeOwnerReviews; "requiresCodeOwnerReviews"),
         requires_deployments: boolean($bp.requiresDeployments; "requiresDeployments")} end),
      rules: {total: $rules.totalCount, types: [$rules.nodes[].type]},
-     workflow_at_base: file($r.baseWorkflow; "base"),
-     workflow_at_head: file($r.headWorkflow; "head"),
-     workflow_files: (yaml_files($r.baseWorkflowDir; "base") + yaml_files($r.headWorkflowDir; "head"))}'
+     workflow_at_base: file(field($r; "baseWorkflow"; "repository"); "base"),
+     workflow_at_head: file(field($r; "headWorkflow"; "repository"); "head"),
+     workflow_files: (yaml_files(field($r; "baseWorkflowDir"; "repository"); "base")
+                      + yaml_files(field($r; "headWorkflowDir"; "repository"); "head"))}'
 
 fetch_gate_evidence() { # <owner> <repo> <pr> <base-sha> <head-sha> <workflow-path>
   local owner="$1" repo="$2" pr="$3" base="$4" head="$5" path="$6" raw
@@ -560,6 +577,23 @@ main() {
     exit 2
   fi
 
+  local merge_state
+  merge_state=$(fetch_merge_state "$owner" "$repo" "$pr_number") \
+    || { echo "error: failed to fetch merge state for ${owner}/${repo}#${pr_number} — run 'gh auth status --hostname github.com' to verify auth, then retry 'gh pr view ${pr_number} --repo github.com/${owner}/${repo} --json mergeStateStatus,mergeable,headRefOid,baseRefOid,reviewDecision' to inspect the failing call directly" >&2; exit 1; }
+
+  # PR identity is read before the checks and re-validated by the gate
+  # read after them, so checks, enrollment and verdicts bind to one head.
+  # Head SHA binds every review verdict to the commit it reviewed. Refuse to
+  # proceed without it: an empty head would mark every real review stale and
+  # silently void the review gate — the opposite of the fail-safe intent.
+  local head_sha base_sha
+  head_sha=$(printf '%s' "$merge_state" | jq -r '.head_sha // empty')
+  if [[ -z "$head_sha" ]]; then
+    echo "error: 'gh pr view ${pr_number} --repo github.com/${owner}/${repo}' returned no headRefOid — cannot bind review verdicts to the PR head; verify the PR number and 'gh auth status --hostname github.com', then retry" >&2
+    exit 1
+  fi
+  base_sha=$(printf '%s' "$merge_state" | jq -r '.base_sha // empty')
+
   local checks_result checks_json pending_exit
   checks_result=$(fetch_checks "$owner" "$repo" "$pr_number") \
     || { echo "error: could not read hosted checks for ${owner}/${repo}#${pr_number} — run 'gh auth status --hostname github.com', then 'gh pr checks ${pr_number} --repo github.com/${owner}/${repo} --json name,bucket,workflow' to inspect" >&2; exit 1; }
@@ -586,24 +620,11 @@ main() {
       elif ($live | any(.bucket == "fail")) then "failure"
       elif ($live | any(.bucket == "pending")) then "pending"
       elif ($unreplaced | length) > 0 then "pending"
-      else "success" end
+      elif ($live | all(.bucket | IN("pass", "skipping"))) then "success"
+      else "pending" end
     | if $pending_exit and (. == "success" or . == "none") then "pending" else . end
   ')
 
-  local merge_state
-  merge_state=$(fetch_merge_state "$owner" "$repo" "$pr_number") \
-    || { echo "error: failed to fetch merge state for ${owner}/${repo}#${pr_number} — run 'gh auth status --hostname github.com' to verify auth, then retry 'gh pr view ${pr_number} --repo github.com/${owner}/${repo} --json mergeStateStatus,mergeable,headRefOid,baseRefOid,reviewDecision' to inspect the failing call directly" >&2; exit 1; }
-
-  # Head SHA binds every review verdict to the commit it reviewed. Refuse to
-  # proceed without it: an empty head would mark every real review stale and
-  # silently void the review gate — the opposite of the fail-safe intent.
-  local head_sha base_sha
-  head_sha=$(printf '%s' "$merge_state" | jq -r '.head_sha // empty')
-  if [[ -z "$head_sha" ]]; then
-    echo "error: 'gh pr view ${pr_number} --repo github.com/${owner}/${repo}' returned no headRefOid — cannot bind review verdicts to the PR head; verify the PR number and 'gh auth status --hostname github.com', then retry" >&2
-    exit 1
-  fi
-  base_sha=$(printf '%s' "$merge_state" | jq -r '.base_sha // empty')
 
   local lanes_cfg codex_path codex_workflow evidence
   lanes_cfg=$(review_lanes_config) \

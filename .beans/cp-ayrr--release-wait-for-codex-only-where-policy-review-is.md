@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T03:09:44Z
+updated_at: 2026-12-12T03:20:20Z
 ---
 
 A small fix in an owned repo with ordinary CI should merge when its checks pass. A configured policy reviewer still owes a verdict on the current head.
@@ -37,3 +37,10 @@ Defensive test only. A simulated gh pr checks returning pending JSON with exit 8
 - `skills/release/SKILL.md` Steps 4-6 and `REVIEW_DETAILS.md` describe enrollment and the clean-checkout local-proof procedure. `rules/ci-safety.md` names the local path, and `rules/review-severity.md` points at ADR 0065.
 - `docs/adr/0065-codex-lane-owed-where-enrolled.md` supersedes 0014 and restates its standing decisions. Changelog fragment `changelog.d/cp-ayrr.md` (minor).
 - Tests: review-lanes 9, poll 96, watch 53 (fake-gh end-to-end included), all passing. Fail-first is shown against the base scripts and by eleven guard mutations.
+
+## Correction after pre-review
+
+- The gate read now requires every nullable GraphQL key to be present (`has()`) before null reads as absent. An omitted `baseWorkflow` beside a passing check used to read ready; it now fails the poll.
+- Check records must be one JSON array of objects with a non-empty string `name`, a string `workflow` and a bucket gh defines. `[{}]` used to read green; it now fails the poll. Any bucket other than pass or skipping is never success.
+- PR identity is read before the checks. The gate read after them re-validates head and base OIDs.
+- ADR 0065 and the changelog say exit 8 with pending JSON is defensive coverage: gh 2.106.1 `--json` returns before its status handling.

@@ -83,6 +83,8 @@ run() {
 #   MOCK_CROSS                   true | false (default)
 #   MOCK_BASE_COMMIT             commit (default) | null
 #   MOCK_GATE_HEAD               headRefOid the query returns (default: $head)
+#   MOCK_GATE_DEL                a jq path the response omits (key absent, not null)
+#   MOCK_GATE_BASE               baseRefOid the query returns (default: $base)
 #   MOCK_GATE_RC                 non-zero: the call fails with that code
 #   MOCK_GATE_RAW                replaces the whole raw response
 # shellcheck disable=SC2154 # the variables are locals of the calling _gh_mock
@@ -111,6 +113,7 @@ _gate_evidence_mock() {
   local rules='{"totalCount":0,"nodes":[]}'
   [[ -z "${MOCK_RULES:-}" ]] || rules="$MOCK_RULES"
   jq -cn --arg base "$base_var" --arg head "$head_var" --arg gate_head "${MOCK_GATE_HEAD:-$head_var}" \
+    --arg gate_base "${MOCK_GATE_BASE:-$base_var}" \
     --arg wf_base "${MOCK_WF_BASE:-present}" --arg wf_head "${MOCK_WF_HEAD:-present}" \
     --argjson files "${MOCK_WF_DIR_FILES:-1}" --arg owner "${MOCK_OWNER:-user}" \
     --argjson protection "${MOCK_PROTECTION:-null}" \
@@ -126,12 +129,13 @@ _gate_evidence_mock() {
                       elif $owner == "other-user" then {__typename: "User", login: "someone-else"}
                       elif $owner == "org-admin" then {__typename: "Organization", login: "acme", viewerCanAdminister: true}
                       else {__typename: "Organization", login: "acme", viewerCanAdminister: false} end),
-              pullRequest: {isCrossRepository: $cross, headRefOid: $gate_head,
+              pullRequest: {isCrossRepository: $cross, headRefOid: $gate_head, baseRefOid: $gate_base,
                             baseRef: {branchProtectionRule: $protection, rules: $rules}},
               baseCommit: (if $base_commit == "commit" then {__typename: "Commit", oid: $base} else null end),
               headCommit: {__typename: "Commit", oid: $head},
               baseWorkflow: wf($wf_base), headWorkflow: wf($wf_head),
-              baseWorkflowDir: dir, headWorkflowDir: dir}}}'
+              baseWorkflowDir: dir, headWorkflowDir: dir}}}' \
+    | jq -c "del(${MOCK_GATE_DEL:-.__unset})"
 }
 
 # Mock `gh` — supports the four invocations poll-pr-reviews.sh issues.
@@ -710,7 +714,7 @@ t_main_no_head_sha_fails() {
 # have wedged this.
 t_ci_status_cancel_with_success_is_success() {
   MOCK_MERGE_STATE=clean
-  MOCK_CHECKS_BODY='[{"name":"CI","bucket":"pass"},{"name":"CI","bucket":"cancel"}]'
+  MOCK_CHECKS_BODY='[{"name":"CI","workflow":"Tests","bucket":"pass"},{"name":"CI","workflow":"Tests","bucket":"cancel"}]'
   local out ci
   out=$(main "owner" "repo" "1")
   ci=$(echo "$out" | jq -r '.ci.status')
@@ -721,14 +725,14 @@ t_ci_status_cancel_with_success_is_success() {
 # watcher waits rather than concluding.
 t_ci_status_only_cancels_is_pending() {
   MOCK_MERGE_STATE=clean
-  MOCK_CHECKS_BODY='[{"name":"CI","bucket":"cancel"},{"name":"review","bucket":"cancel"}]'
+  MOCK_CHECKS_BODY='[{"name":"CI","workflow":"Tests","bucket":"cancel"},{"name":"review","workflow":"Tests","bucket":"cancel"}]'
   local out ci
   out=$(main "owner" "repo" "1")
   ci=$(echo "$out" | jq -r '.ci.status')
   assert_eq "all-cancelled reads pending" "pending" "$ci"
 }
 
-# Fixtures below use the exact `gh pr checks --json name,bucket` shape this
+# Fixtures below use the exact `gh pr checks --json name,bucket,workflow` shape this
 # repo's own PRs return. Supersession is per check name: a cancel is settled
 # only by a live run of the SAME name on head, never by other checks passing.
 
@@ -736,7 +740,7 @@ t_ci_status_only_cancels_is_pending() {
 # checks, stays pending — never success, so the watcher never reports ready.
 t_ci_status_unreplaced_cancel_with_other_passes_is_pending() {
   MOCK_MERGE_STATE=clean
-  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests"},{"bucket":"pass","name":"review"},{"bucket":"pass","name":"lint"},{"bucket":"pass","name":"changelog-fragment"},{"bucket":"pass","name":"diagnostics"}]'
+  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"},{"bucket":"pass","name":"changelog-fragment","workflow":"Tests"},{"bucket":"pass","name":"diagnostics","workflow":"Tests"}]'
   local out ci
   out=$(main "owner" "repo" "1")
   ci=$(echo "$out" | jq -r '.ci.status')
@@ -747,7 +751,7 @@ t_ci_status_unreplaced_cancel_with_other_passes_is_pending() {
 # drives the state.
 t_ci_status_cancel_replaced_by_pass_is_success() {
   MOCK_MERGE_STATE=clean
-  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests"},{"bucket":"pass","name":"unit-tests"},{"bucket":"pass","name":"review"},{"bucket":"pass","name":"lint"}]'
+  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"}]'
   local out ci
   out=$(main "owner" "repo" "1")
   ci=$(echo "$out" | jq -r '.ci.status')
@@ -758,7 +762,7 @@ t_ci_status_cancel_replaced_by_pass_is_success() {
 # is the result.
 t_ci_status_cancel_replaced_by_fail_is_failure() {
   MOCK_MERGE_STATE=clean
-  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests"},{"bucket":"fail","name":"unit-tests"},{"bucket":"pass","name":"review"},{"bucket":"pass","name":"lint"}]'
+  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"fail","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"}]'
   local out ci
   out=$(main "owner" "repo" "1")
   ci=$(echo "$out" | jq -r '.ci.status')
@@ -768,7 +772,7 @@ t_ci_status_cancel_replaced_by_fail_is_failure() {
 # One cancelled check's replacement cannot settle a different cancelled check.
 t_ci_status_replacement_does_not_cover_another_cancel() {
   MOCK_MERGE_STATE=clean
-  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests"},{"bucket":"pass","name":"unit-tests"},{"bucket":"cancel","name":"diagnostics"},{"bucket":"pass","name":"lint"}]'
+  MOCK_CHECKS_BODY='[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"unit-tests","workflow":"Tests"},{"bucket":"cancel","name":"diagnostics","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"}]'
   local out ci
   out=$(main "owner" "repo" "1")
   ci=$(echo "$out" | jq -r '.ci.status')
@@ -778,7 +782,7 @@ t_ci_status_replacement_does_not_cover_another_cancel() {
 # A real failure on head still fails, even next to a cancelled run.
 t_ci_status_fail_with_cancel_is_failure() {
   MOCK_MERGE_STATE=clean
-  MOCK_CHECKS_BODY='[{"name":"CI","bucket":"fail"},{"name":"old","bucket":"cancel"}]'
+  MOCK_CHECKS_BODY='[{"name":"CI","workflow":"Tests","bucket":"fail"},{"name":"old","workflow":"Tests","bucket":"cancel"}]'
   local out ci
   out=$(main "owner" "repo" "1")
   ci=$(echo "$out" | jq -r '.ci.status')
@@ -965,7 +969,7 @@ t_enroll_missing_field_fails_closed() {
   local raw
   raw=$(jq -cn --arg b "$BASE_SHA" --arg h "$HEAD_SHA" '{data: {viewer: {login: "gAmUssA"}, repository: {
     owner: {__typename: "User", login: "gAmUssA"},
-    pullRequest: {isCrossRepository: false, headRefOid: $h, baseRef: {branchProtectionRule: null}},
+    pullRequest: {isCrossRepository: false, headRefOid: $h, baseRefOid: $b, baseRef: {branchProtectionRule: null}},
     baseCommit: {__typename: "Commit", oid: $b}, headCommit: {__typename: "Commit", oid: $h},
     baseWorkflow: null, headWorkflow: null, baseWorkflowDir: null, headWorkflowDir: null}}}')
   poll_fails MOCK_MERGE_STATE=clean "MOCK_GATE_RAW=${raw}"
@@ -1051,6 +1055,20 @@ PROTECT_CHECKS='{"requiresStatusChecks":true,"requiresApprovingReviews":false,"r
 PROTECT_REVIEWS='{"requiresStatusChecks":false,"requiresApprovingReviews":true,"requiresCodeOwnerReviews":false,"requiresDeployments":false}'
 PROTECT_NONE='{"requiresStatusChecks":false,"requiresApprovingReviews":false,"requiresCodeOwnerReviews":false,"requiresDeployments":false}'
 HUMAN_BLOCK='[{"id":5,"user":{"login":"alice","type":"User"},"state":"CHANGES_REQUESTED","submitted_at":"2026-10-20T09:00:00Z","commit_id":"'"$OLD_SHA"'","body":"please rename"}]'
+
+# A nullable key GitHub omitted is a malformed response, never "absent":
+# with a passing check beside it, the poll must still fail, not read ready.
+t_gate_omitted_key() { # <jq-path>
+  poll_fails MOCK_MERGE_STATE=clean MOCK_WF_BASE=absent MOCK_WF_HEAD=absent "MOCK_GATE_DEL=$1" \
+    'MOCK_CHECKS_BODY=[{"name":"unit","bucket":"pass","workflow":"Tests"}]'
+}
+
+t_enroll_moved_base_fails_closed() { poll_fails MOCK_MERGE_STATE=clean "MOCK_GATE_BASE=${OLD_SHA}"; }
+
+# A check record outside gh's shape fails the poll, so it can never read green.
+t_ci_record() { # <stdout>
+  poll_fails MOCK_MERGE_STATE=clean MOCK_CHECKS_RC=0 MOCK_CHECKS_STDERR= "MOCK_CHECKS_BODY=$1"
+}
 
 # --- driver ---
 
@@ -1156,6 +1174,22 @@ run "no gate: an active human block blocks"                           t_blocker 
 run "no gate: a hosted check blocks"                                  t_blocker "hosted_checks_present" MOCK_CHECKS_RC=0 MOCK_CHECKS_STDERR= 'MOCK_CHECKS_BODY=[{"name":"lint","bucket":"pass","workflow":"Lint"}]'
 run "no gate: gh exit 8 with no listed check blocks"                  t_blocker "hosted_checks_present" MOCK_CHECKS_RC=8 MOCK_CHECKS_STDERR= 'MOCK_CHECKS_BODY=[]'
 run "no gate: an enrolled reviewer blocks"                            t_blocker "reviewer_enrolled" MOCK_WF_HEAD=present
+
+run "gate: an omitted baseWorkflow key fails closed"                  t_gate_omitted_key .data.repository.baseWorkflow
+run "gate: an omitted headWorkflow key fails closed"                  t_gate_omitted_key .data.repository.headWorkflow
+run "gate: an omitted baseWorkflowDir key fails closed"               t_gate_omitted_key .data.repository.baseWorkflowDir
+run "gate: an omitted headWorkflowDir key fails closed"               t_gate_omitted_key .data.repository.headWorkflowDir
+run "gate: an omitted branchProtectionRule key fails closed"          t_gate_omitted_key .data.repository.pullRequest.baseRef.branchProtectionRule
+run "gate: an omitted isCrossRepository key fails closed"             t_gate_omitted_key .data.repository.pullRequest.isCrossRepository
+run "gate: an omitted headCommit key fails closed"                    t_gate_omitted_key .data.repository.headCommit
+run "gate: a base that moved mid-snapshot fails closed"               t_enroll_moved_base_fails_closed
+run "ci: an empty record fails closed"                                t_ci_record '[{}]'
+run "ci: a record without workflow fails closed"                      t_ci_record '[{"name":"unit","bucket":"pass"}]'
+run "ci: a record with an empty name fails closed"                    t_ci_record '[{"name":"","bucket":"pass","workflow":"Tests"}]'
+run "ci: an unknown bucket fails closed"                              t_ci_record '[{"name":"unit","bucket":"queued","workflow":"Tests"}]'
+run "ci: a non-string bucket fails closed"                            t_ci_record '[{"name":"unit","bucket":1,"workflow":"Tests"}]'
+run "ci: a passing record beside a malformed one fails closed"        t_ci_record '[{"name":"unit","bucket":"pass","workflow":"Tests"},{}]'
+run "ci: two JSON arrays on stdout fail closed"                       t_ci_record $'[{"name":"unit","bucket":"pass","workflow":"Tests"}]\n[]'
 
 echo "== summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed =="
 echo "test-summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} token=${SUMMARY_TOKEN}"

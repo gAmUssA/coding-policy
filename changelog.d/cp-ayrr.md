@@ -9,4 +9,4 @@ bump: minor
 
 ### Fixed
 
-- **gh's pending exit 8 no longer reads as "no checks".** Every exit 8, and every output mentioning "no check", used to map to an empty list, so a pending check could read `none` and `ready`. Exit 0 or 8 now has to carry a JSON array, and exit 8 never reads `success` or `none`. Only gh 2.106.1's exact `no checks reported on the '<branch>' branch` message, on exit 1, reads as no checks. Anything else fails the poll.
+- **Malformed or ambiguous `gh pr checks` output no longer reads green.** Every exit 8, and every output mentioning "no check", used to map to an empty list, and any JSON array, `[{}]` included, read as a result. Stdout now has to be one JSON array of records with a string `name` and `workflow` and a bucket gh defines. Exit 8 never reads `success` or `none`; gh 2.106.1's `--json` path never exits 8, so that case is defensive coverage. Only gh 2.106.1's exact `no checks reported on the '<branch>' branch` message, on exit 1, reads as no checks. Anything else fails the poll.
