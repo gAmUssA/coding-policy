@@ -93,6 +93,10 @@ jobs:
       - name: Run language diagnostics
         run: bash scripts/run-diagnostics.sh
 
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          # renovate: datasource=ruby-version depName=ruby
+          ruby-version: "3.4.13"
       # Python suites run through uv (scripts/run-tests.sh).
       - uses: astral-sh/setup-uv@v10.3.0
         with:

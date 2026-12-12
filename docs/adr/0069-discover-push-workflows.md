@@ -18,4 +18,4 @@ Use Ruby’s standard YAML safe loader to parse the workflow triggers from Git b
 
 ## Consequences
 
-The verifier and tests require Ruby 2.6+ with standard YAML and JSON when workflows exist. Ordinary literal, star, double-star, exclusion and ignore filters are supported. Unsupported pattern syntax, unreadable evidence and missing runs block automatic confirmation. This assumes a single merge push with a first parent. External CI still requires separate verification.
+The verifier and tests require Ruby 2.6+ with standard YAML and JSON when workflows exist. Both CI test jobs pin Ruby via ruby/setup-ruby. Renovate tracks the action and runtime. Ordinary literal, star, double-star, exclusion and ignore filters are supported. Unsupported pattern syntax, unreadable evidence and missing runs block automatic confirmation. This assumes a single merge push with a first parent. External CI still requires separate verification.
