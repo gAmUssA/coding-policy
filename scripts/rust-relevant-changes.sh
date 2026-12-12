@@ -44,7 +44,7 @@ main() {
   fi
   local base="$1" head="$2" dir="${3:-.}" names f
   local hits=()
-  if ! names=$(git -C "$dir" diff --name-only "${base}...${head}" 2>/dev/null); then
+  if ! names=$(git -C "$dir" diff --name-only --no-renames "${base}...${head}" 2>/dev/null); then
     echo "warning: cannot diff ${base}...${head} in ${dir} — running the Rust jobs; fetch full history to allow a skip" >&2
     emit true "diff unreadable: run to be safe"; return
   fi

@@ -27,11 +27,7 @@ runs:
       shell: bash
       env:
         SUITE: ${{ inputs.suite }}
-      run: |
-        case "$SUITE" in
-          all|crate|bootstrap) ;;
-          *) echo "::error::rust-checks suite '${SUITE}' is not all, crate or bootstrap"; exit 1 ;;
-        esac
+      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/check-rust-suite.sh" "$SUITE"
 
     - name: Restore the cargo cache
       if: inputs.cache == 'true' && inputs.suite != 'bootstrap'

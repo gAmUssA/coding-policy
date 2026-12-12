@@ -11,6 +11,7 @@
 #   4. the rust-checks action changed           -> rust true
 #   5. tests.yml changed                        -> rust true
 #   6. a scripts/ file that is not Rust's       -> rust false
+#   6b. a crate file renamed out of the crate   -> rust true (the source path counts)
 #   7. --always                                 -> rust true
 #   8. unreadable base ref                      -> rust true with a warning (never a skip)
 #   9. usage error                              -> exit 2
@@ -77,6 +78,12 @@ main() {
 
   repo "$TMP/6" scripts/check-rules-budget.sh .github/workflows/publish.yml; run base HEAD "$TMP/6"
   if [[ $RC -eq 0 ]] && jq -e '.rust == false' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "unrelated scripts: RC=$RC OUT=$OUT"; fi
+
+  # a rename out of the crate lists the source path too (rename detection off)
+  repo "$TMP/6b" skills/rex-teamlead/rexlead/src/foo.rs
+  if ! { git -C "$TMP/6b" mv skills/rex-teamlead/rexlead/src/foo.rs docs-foo.rs && git -C "$TMP/6b" commit -q -m move; }; then fatal "fixture 6b"; fi
+  run HEAD~1 HEAD "$TMP/6b"
+  if [[ $RC -eq 0 ]] && jq -e '.rust == true and (.files | index("skills/rex-teamlead/rexlead/src/foo.rs") != null)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "rename out: RC=$RC OUT=$OUT"; fi
 
   run --always
   if [[ $RC -eq 0 ]] && jq -e '.rust == true' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "--always: RC=$RC OUT=$OUT"; fi
