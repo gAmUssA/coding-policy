@@ -58,6 +58,41 @@ main() {
   repo "$TMP/4" "chore(release): 1.2" "docs: chore(release): 1.2.3" "chore(release): 1.2.3-rc1"; run merge HEAD "$TMP/4"
   if [[ $RC -eq 0 ]] && jq -e '.version == null' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "lookalikes: RC=$RC OUT=$OUT"; fi
 
+  # Two merges can precede the first assignment, as on #249 and #250.
+  local d="$TMP/overlap"
+  repo "$d"
+  mkdir "$d/changelog.d" || fatal "fragment directory"
+  touch "$d/changelog.d/README.md" "$d/changelog.d/older.md" || fatal "older fragment"
+  { git -C "$d" add changelog.d && git -C "$d" commit -qm Older; } || fatal "older merge"
+  touch "$d/changelog.d/current.md" || fatal "current fragment"
+  { git -C "$d" add changelog.d && git -C "$d" commit -qm Current && git -C "$d" tag current; } || fatal "current merge"
+  { git -C "$d" rm -q changelog.d/older.md && git -C "$d" commit -qm "chore(release): 3.14.0"; } || fatal "older release"
+  run current HEAD "$d"
+  if [[ $RC -eq 0 ]] && jq -e '.version == null' <<<"$OUT" >/dev/null; then pass
+  else fail "pending fragment must not inherit older release: $OUT $ERR"; fi
+  { git -C "$d" rm -q changelog.d/current.md && git -C "$d" commit -qm "chore(release): 3.15.0"; } || fatal "current release"
+  run current HEAD "$d"
+  if [[ $RC -eq 0 ]] && jq -e '.version == "3.15.0"' <<<"$OUT" >/dev/null; then pass
+  else fail "expected current fragment release 3.15.0: $OUT $ERR"; fi
+
+  { git -C "$d" commit --allow-empty -qm "No fragment" && git -C "$d" tag none; } || fatal "empty change"
+  touch "$d/changelog.d/a.md" "$d/changelog.d/b.md" || fatal "two fragments"
+  { git -C "$d" add changelog.d && git -C "$d" commit -qm Both && git -C "$d" tag both; } || fatal "two fragment merge"
+  { git -C "$d" rm -q changelog.d/a.md && git -C "$d" commit -qm "chore(release): 3.16.0"; } || fatal "first release"
+  { git -C "$d" rm -q changelog.d/b.md && git -C "$d" commit -qm "chore(release): 3.17.0"; } || fatal "second release"
+  run none HEAD "$d"
+  if [[ $RC -eq 0 ]] && jq -e '.version == null' <<<"$OUT" >/dev/null; then pass
+  else fail "empty change inherited a release: $OUT $ERR"; fi
+  run both HEAD "$d"
+  if [[ $RC -eq 1 && -z $OUT && $ERR == *"conflicting releases"* ]]; then pass
+  else fail "expected conflicting assignments to fail: $OUT $ERR"; fi
+
+  touch "$d/changelog.d/odd\"name.md" || fatal "quoted path"
+  { git -C "$d" add changelog.d && git -C "$d" commit -qm Quoted; } || fatal "quoted fragment"
+  run HEAD HEAD "$d"
+  if [[ $RC -eq 1 && -z $OUT && $ERR == *"quoted fragment"* ]]; then pass
+  else fail "expected quoted fragment diagnostic: $OUT $ERR"; fi
+
   run nosuchref HEAD "$TMP/1"
   if [[ $RC -eq 1 && -z "$OUT" ]] && grep -q 'cannot read' <<<"$ERR"; then pass; else fail "bad range: RC=$RC OUT=$OUT ERR=$ERR"; fi
   run onlyone

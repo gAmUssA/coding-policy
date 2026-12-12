@@ -218,13 +218,15 @@ If any command fails, preserve the worktree and branch and resolve the failure b
 
 **Ordinary repos** — report the PR URL, merge SHA and verified runs or the reason no push workflow applies. Finish here.
 
-**After merge — assign-on-merge repos with no channel:** confirm the release commit pushed by the verified assignment workflow:
+**After merge — assign-on-merge repos with no channel**
+
+Use the read-only assignment lookup below with the confirmed merge SHA and refreshed base. Its header defines the contract. Exit 0 emits one JSON object with `version` as a string or null. Exit 1 indicates unreadable or conflicting history. Exit 2 indicates setup or usage failure. Resolve nonzero diagnostics before reporting a version.
 
 ```bash
-git fetch origin "$base" && git log --format=%s "$merge_sha".."origin/$base"
+bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base"
 ```
 
-When the PR carried a fragment, the subject list must hold `chore(release): <version>`; report that version. With no fragment nothing is assigned; report that no version was assigned. Report the merged PR URL. Finish here.
+If the PR carried a fragment, require a non-null version and confirm it against the verified workflow. A missing or mismatched version leaves assignment unconfirmed. With no fragment report no assignment. Report the merged PR URL. Finish here.
 
 **After merge — publishing repos:** the confirmation is owed once per publication, each read from the channel that carried it (`rules/ci-safety.md` Always Watch CI). A green GitHub release confirms nothing about a pending Tessl moderation, and a cleared Tessl publish confirms nothing about an absent GitHub asset. Bind every run to its exact commit, never "latest on main".
 
