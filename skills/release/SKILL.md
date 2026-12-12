@@ -208,10 +208,12 @@ bash "${RELEASE_DIR:?}/verify-merge-ci.sh" <owner> <repo> <N> <head_sha> "$base"
 **Cleanup after confirmation.** Return to the base checkout. Preserve other work. Stop cleanup if switching or fast-forwarding would overwrite it. In a linked worktree installation, re-resolve `RELEASE_DIR` from the merged base before removing that worktree.
 
 ```bash
-git switch "$base" && git merge --ff-only "origin/$base"
+git fetch origin "refs/heads/$base:refs/remotes/origin/$base" &&
+  git merge-base --is-ancestor "$merge_sha" "origin/$base" &&
+  git switch "$base" && git merge --ff-only "origin/$base"
 ```
 
-After a successful fast-forward, run `git worktree remove <path-to-worktree>` only for a clean, merged additional task worktree. Only after that succeeds, or when working from the base checkout alone, run `git branch -d <branch>` and `git remote prune origin`.
+If any command fails, preserve the worktree and branch and resolve the failure before cleanup. After a successful fast-forward, run `git worktree remove <path-to-worktree>` only for a clean, merged additional task worktree. Only after that succeeds, or when working from the base checkout alone, run `git branch -d <branch>` and `git remote prune origin`.
 
 **Ordinary repos** — report the PR URL, merge SHA and verified runs or the reason no push workflow applies. Finish here.
 
