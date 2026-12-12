@@ -6,7 +6,7 @@ alwaysApply: true
 
 ## Scope
 
-- Answer a local lookup directly without a bean, fetch, estimate or follow-up chore.
+- Skip tracker writes and follow-up chores for local lookups.
 - Use Beans for substantial investigations and changes in repos with `.beans.yml` unless writes are forbidden.
 - For diagnosis, reproduction or durable findings, record evidence.
 - For diagnosis, reproduction or durable findings alone, stop before implementation or release.

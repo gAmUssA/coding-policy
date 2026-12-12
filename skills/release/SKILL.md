@@ -47,6 +47,7 @@ Proceed immediately to Step 2.
 ## Step 2 — Create PR
 
 - Push the branch: `git push -u origin <branch>`
+- For push-only requests, watch any triggered CI to completion without opening a PR. Report the branch and check results within the write limit. Finish here.
 - Create the PR with `gh pr create --repo github.com/<owner>/<repo>`:
   - **Title**: `<type>(<scope>): <imperative summary>`
   - **Body** (the repo's own `.github/pull_request_template.md` wins when one exists):
@@ -62,7 +63,9 @@ Proceed immediately to Step 2.
     ```
 - No AI attribution trailers in the commit or PR body (`rules/commit-conventions.md`)
 
-Proceed immediately to Step 3.
+For requests to open a PR and stop, watch any triggered checks without further writes. Report the PR URL and results. Finish here.
+
+Otherwise proceed immediately to Step 3.
 
 ## Step 3 — Record the Release Entry (publishing or versioned repos)
 

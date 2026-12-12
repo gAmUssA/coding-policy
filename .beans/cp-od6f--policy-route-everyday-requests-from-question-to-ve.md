@@ -7,7 +7,7 @@ priority: normal
 tags:
     - daily-driver
 created_at: 2026-12-12T02:27:07Z
-updated_at: 2026-12-12T06:02:10Z
+updated_at: 2026-12-12T06:30:25Z
 ---
 
 “Where is this option parsed?” should get an answer. “Investigate why it resets and record findings” should leave a bean. “Fix it” in an owned repo should reach a verified merge without a second shipping prompt.
@@ -30,3 +30,5 @@ From the solo workflow review cp-lfkf at 23349d9.
 ## Summary of Changes
 
 Aligned the hook, daily rules and release trigger. Ran the three scenarios manually in one scratch checkout. A lookup left zero beans and a clean tree, diagnosis added one findings file, and a verified fix added only option.py and its bean. Checked the release handoff without publishing the fixture.
+
+ADR 0068 supersedes ADR 0053 for tracking scope. The release skill now has explicit exits for restricted delivery.
