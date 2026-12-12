@@ -6,7 +6,8 @@ alwaysApply: true
 
 ## Approval
 
-- For an authorized fix in an owned repo, verify the fix and run `Skill(skill: "release")` without another prompt.
+- For an authorized fix in an owned repo, verify the fix.
+- For an authorized fix in an owned repo, run `Skill(skill: "release")` without another prompt.
 - Respect local-only, review-only, no-push and no-merge limits.
 - When required checks are green, merge without another permission prompt.
 - Higher stakes require stronger verification.

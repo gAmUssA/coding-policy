@@ -15,12 +15,14 @@ description: >
 
 Process steps in order. Do not skip ahead.
 
-Runs end-to-end from `git push` through merge + cleanup verification in one agent session. Do not stop between steps and do not ask whether to open the PR or merge — the green gates are the approval (`rules/ship-on-green.md`).
+Runs end-to-end from `git push` through merge + cleanup verification in one agent session. Within authorized scope, proceed without asking whether to open the PR or merge — the green gates are the approval (`rules/ship-on-green.md`).
 
 ## Step 1 — Verify Readiness
 
-- Confirm ownership or explicit external permission. Honor the requested stopping point throughout. Skip delivery for lookups, investigation-only, local-only or review-only requests.
-- Set `RELEASE_DIR` to the absolute directory containing this installed SKILL.md for each shell call. Keep git and gh in the consumer checkout.
+- For a lookup, investigation-only or review-only request, skip delivery. Finish here.
+- Honor the requested stopping point throughout.
+- Set `RELEASE_DIR` to the absolute directory containing this installed SKILL.md for each shell call.
+- Keep git and gh in the consumer checkout.
 - Read both binding CI references before shipping.
 
 ```text
@@ -33,10 +35,14 @@ skills/release/references/ci-safety-details.md
 - Run the linter and the language-diagnostics gate — zero findings (`bash scripts/run-diagnostics.sh` here; the project's `tsc --noEmit` / `./gradlew check` / `swiftlint` / `ruff` + `pyright` elsewhere, per `rules/language-diagnostics.md`)
 - Self-audit the diff against every rule whose domain covers the touched paths — the policy reviewer is a backstop, not the first read
 - `bash -n <script>` must exit 0 on every changed shell script, and its own test suite must pass
+- For local-only or no-push work, report the local verification results without pushing. Finish here.
+- Confirm ownership or explicit external permission for the remaining actions. If absent, report the limit and finish here.
 - Plugin repos carrying `changelog.d/`: run `bash scripts/check-changelog-fragment.sh origin/main` on the committed branch; a red result means Step 3 is still owed or the branch edits a version it must not
 - Resolve origin's GitHub repository: `bash "${RELEASE_DIR:?}/origin-repo.sh"` prints `{"repo", "owner", "name", "host", "target"}`; a non-zero exit stops the release — fix `origin` first
 - Every `<owner>`/`<repo>` below is that answer; every `gh` command carries `--repo github.com/<owner>/<repo>` (the `target` field), never `gh repo set-default` and never a hostless `--repo` that `GH_HOST` could redirect
 - If anything fails, fix it before proceeding
+
+Proceed immediately to Step 2.
 
 ## Step 2 — Create PR
 
@@ -94,6 +100,8 @@ Proceed immediately to Step 5.
 
 ## Step 5 — Watch PR State to a Terminal Verdict
 
+For a no-merge request, watch the pushed CI to completion. Read one review snapshot with `bash "${RELEASE_DIR:?}/poll-pr-reviews.sh" <owner> <repo> <pr-number>`. Report the PR, feedback and remaining gates. Finish here.
+
 Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI):
 
 ```bash
@@ -136,6 +144,8 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
 - Repeat Step 5 until no gating lane carries a blocking finding and every thread has a reply
 
 ## Step 7 — Merge + Cleanup
+
+If merging is outside the requested scope, report the PR without merging. Finish here.
 
 Only proceed when Step 5 returned `ready`, every non-empty review body has been read, and every inline comment has a reply per Step 6. Then merge automatically per `rules/ship-on-green.md` — do not pause to ask.
 

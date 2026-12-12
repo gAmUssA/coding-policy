@@ -8,7 +8,8 @@ alwaysApply: true
 
 - Answer a local lookup directly without a bean, fetch, estimate or follow-up chore.
 - Use Beans for substantial investigations and changes in repos with `.beans.yml` unless writes are forbidden.
-- For diagnosis, reproduction or durable findings, record evidence and stop before implementation or release.
+- For diagnosis, reproduction or durable findings, record evidence.
+- For diagnosis, reproduction or durable findings alone, stop before implementation or release.
 - For an authorized fix, follow `rules/ship-on-green.md` within the requested limits.
 - For tracked tasks, reuse or create a bean first.
 - Keep its checklist current.
