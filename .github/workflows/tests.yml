@@ -17,7 +17,7 @@ name: Tests
 #      the pinned toolchain, rustfmt, clippy and cargo test with a cargo cache
 #      on one runner, the build-rexlead.sh bootstrap tests on another
 #      (.github/actions/rust-checks). Both are skipped on a pull request that
-#      changes no Rust input (the `changes` job, scripts/rust-relevant-changes.sh).
+#      changes only docs, beans, fragments, evals or rules (the `changes` job, scripts/rust-relevant-changes.sh).
 #      The Ubuntu jobs skip the Cargo checks and the cargo-building bootstrap
 #      cases, which select on `uname`.
 #   4. changelog-fragment — PR only: a change to shipped content carries a
@@ -64,7 +64,7 @@ jobs:
         run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh
 
   # Decides whether the macOS jobs run: a pull request that changes no Rust
-  # input skips them (scripts/rust-relevant-changes.sh); every other event runs them.
+  # of the skip list skips them (scripts/rust-relevant-changes.sh); every other event runs them.
   changes:
     runs-on: ubuntu-latest
     outputs:

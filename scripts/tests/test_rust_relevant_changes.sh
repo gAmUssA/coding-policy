@@ -6,11 +6,11 @@
 #
 # Covers:
 #   1. a crate source file changed              -> rust true, the file listed
-#   2. only a README and a rule changed         -> rust false
+#   2. only docs, beans, fragments, evals, rules -> rust false
 #   3. a rex-teamlead skill document changed    -> rust true
 #   4. the rust-checks action changed           -> rust true
 #   5. tests.yml changed                        -> rust true
-#   6. a scripts/ file that is not Rust's       -> rust false
+#   6. a script and the plugin manifest          -> rust true (outside the skip list)
 #   6b. a crate file renamed out of the crate   -> rust true (the source path counts)
 #   6c. hooks/ and the two guard scripts          -> rust true
 #   6e. --github-output                          -> rust=true / rust=false lines
@@ -66,7 +66,7 @@ main() {
   repo "$TMP/1" skills/rex-teamlead/rexlead/src/main.rs README.md; run base HEAD "$TMP/1"
   if [[ $RC -eq 0 ]] && jq -e '.rust == true and .files == ["skills/rex-teamlead/rexlead/src/main.rs"]' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "crate file: RC=$RC OUT=$OUT"; fi
 
-  repo "$TMP/2" README.md rules/boy-scout.md docs/adr/0001-x.md; run base HEAD "$TMP/2"
+  repo "$TMP/2" README.md rules/boy-scout.md docs/adr/0001-x.md .beans/b.md changelog.d/x.md evals/s/c.json; run base HEAD "$TMP/2"
   if [[ $RC -eq 0 ]] && jq -e '.rust == false and .files == []' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "docs only: RC=$RC OUT=$OUT"; fi
 
   repo "$TMP/3" skills/rex-teamlead/SKILL.md; run base HEAD "$TMP/3"
@@ -78,8 +78,9 @@ main() {
   repo "$TMP/5" .github/workflows/tests.yml; run base HEAD "$TMP/5"
   if [[ $RC -eq 0 ]] && jq -e '.rust == true' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "tests.yml: RC=$RC OUT=$OUT"; fi
 
-  repo "$TMP/6" scripts/check-rules-budget.sh .github/workflows/publish.yml; run base HEAD "$TMP/6"
-  if [[ $RC -eq 0 ]] && jq -e '.rust == false' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "unrelated scripts: RC=$RC OUT=$OUT"; fi
+  # anything outside the skip list runs the jobs: a script, a workflow, a manifest
+  repo "$TMP/6" scripts/check-rules-budget.sh .tessl-plugin/plugin.json; run base HEAD "$TMP/6"
+  if [[ $RC -eq 0 ]] && jq -e '.rust == true and (.files | length == 2)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "path outside the skip list: RC=$RC OUT=$OUT"; fi
 
   # a rename out of the crate lists the source path too (rename detection off)
   repo "$TMP/6b" skills/rex-teamlead/rexlead/src/foo.rs

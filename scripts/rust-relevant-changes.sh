@@ -3,10 +3,10 @@
 # and `bootstrap-macos`), so a PR that touches none of their inputs skips the
 # slow macOS runners.
 #
-# Relevant paths: everything under skills/rex-teamlead/ (the crate, the
-# bootstrap and its tests) and hooks/ (the crate's tests install those hooks),
-# scripts/run-cargo-tests.sh, scripts/bundle-rexlead.sh, scripts/check-rust-suite.sh,
-# this script, the rust-checks action and tests.yml itself. Any other path is not.
+# The skip list is the short list of paths no Rust test or build reads: docs/,
+# .beans/, changelog.d/, evals/, rules/, .claude/, README.md, CHANGELOG.md and
+# AGENTS.md. A change that touches any other path runs the jobs, so a new input
+# the crate reads can never be missed by an allowlist.
 #
 # The safe direction is to run: when the diff cannot be read the answer is
 # `rust: true` with a warning, never a skip.
@@ -16,13 +16,13 @@
 #   --always  the event is not a pull request (push, dispatch): run the jobs
 #   --github-output  as the last argument: print one `rust=true|false` line for $GITHUB_OUTPUT
 #            instead of the JSON
-# stdout: {"rust": bool, "reason": "...", "files": ["..."]}   (files: the relevant ones)
+# stdout: {"rust": bool, "reason": "...", "files": ["..."]}   (files: the ones that force a run)
 # stderr: a warning when the diff could not be read.
 # Exit:   0 answered; 2 usage error or jq absent.
 
 set -euo pipefail
 
-readonly RELEVANT_RE='^(skills/rex-teamlead/|hooks/|scripts/run-cargo-tests\.sh$|scripts/bundle-rexlead\.sh$|scripts/check-rust-suite\.sh$|scripts/rust-relevant-changes\.sh$|\.github/actions/rust-checks/|\.github/workflows/tests\.yml$)'
+readonly SKIPPABLE_RE='^(docs/|\.beans/|changelog\.d/|evals/|rules/|\.claude/|README\.md$|CHANGELOG\.md$|AGENTS\.md$)'
 
 emit() { # <bool> <reason> [files...]
   local rust="$1" reason="$2"; shift 2
@@ -53,12 +53,12 @@ main() {
   fi
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
-    if [[ "$f" =~ $RELEVANT_RE ]]; then hits+=("$f"); fi
+    if [[ ! "$f" =~ $SKIPPABLE_RE ]]; then hits+=("$f"); fi
   done <<<"$names"
   if (( ${#hits[@]} > 0 )); then
-    emit true "a Rust input changed" "${hits[@]}"
+    emit true "a path outside the skip list changed" "${hits[@]}"
   else
-    emit false "no Rust input changed"
+    emit false "only docs, beans, fragments, evals and rules changed"
   fi
 }
 
