@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wiring tests for the ACR steps of .github/workflows/publish.yml.
+# Wiring tests (the workflow is parsed with Ruby's YAML, never grepped) for the ACR steps of .github/workflows/publish.yml.
 #
 # Covers: every ACR step is gated on vars.ACR_PUBLISH == 'true'; `Publish`
 # runs only on push and only when the check says so; the rehearsal runs only
@@ -19,31 +19,33 @@ PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  FAIL: $1" >&2; }
 
-# step_block <name>: the text of the step named <name>, up to the next step.
-step_block() {
-  awk -v n="      - name: $1" '
-    $0 == n { on = 1; print; next }
-    on && /^      - name:/ { exit }
-    on { print }' "$WF"
+command -v ruby >/dev/null 2>&1 || { echo "fatal: ruby required (parses the workflow YAML)" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "fatal: jq required" >&2; exit 2; }
+
+# step <name> <jq-expr>: evaluate <jq-expr> over the parsed step named <name>.
+step() {
+  jq -r --arg n "$1" "[.jobs[].steps[] | select(.name == \$n)][0] | $2" <<<"$PARSED"
 }
 
 main() {
-  local name block cond
+  local name cond run
+  PARSED=$(ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))' "$WF") \
+    || { echo "fatal: cannot parse $WF" >&2; exit 2; }
+
   for name in "Decide whether the version is unreleased" "Publish" "Rehearse the ACR publish"; do
-    block=$(step_block "$name")
-    if [[ -n "$block" ]] && grep -q "if: .*vars.ACR_PUBLISH == 'true'" <<<"$block"; then pass; else fail "'$name' is not gated on ACR_PUBLISH"; fi
+    cond=$(step "$name" '.if // ""')
+    if [[ "$cond" == *"vars.ACR_PUBLISH == 'true'"* ]]; then pass; else fail "'$name' is not gated on ACR_PUBLISH: '$cond'"; fi
   done
 
-  block=$(step_block "Publish")
-  cond=$(grep -m1 '^        if:' <<<"$block")
-  if grep -q "github.event_name == 'push'" <<<"$cond" && grep -q "steps.acr.outputs.publish == 'true'" <<<"$cond"; then pass; else fail "Publish condition: $cond"; fi
+  cond=$(step Publish '.if // ""')
+  if [[ "$cond" == *"github.event_name == 'push'"* && "$cond" == *"steps.acr.outputs.publish == 'true'"* ]]; then pass; else fail "Publish condition: $cond"; fi
+  run=$(step Publish '.run // ""')
   # shellcheck disable=SC2016 # the literal text "$LANDED" is the pattern, not an expansion
-  if grep -q 'scripts/require-gated-tip.sh "\$LANDED"' <<<"$block" && grep -q 'scripts/publish-acr.sh' <<<"$block" \
-    && [[ $(grep -n 'require-gated-tip' <<<"$block" | head -1 | cut -d: -f1) -lt $(grep -n 'publish-acr.sh' <<<"$block" | head -1 | cut -d: -f1) ]]; then pass; else fail "Publish does not guard the tip before publishing"; fi
+  if [[ "$run" == *'require-gated-tip.sh "$LANDED"'* && "$run" == *publish-acr.sh* && "${run%%publish-acr.sh*}" == *require-gated-tip.sh* ]]; then pass; else fail "Publish does not guard the tip before publishing: $run"; fi
 
-  block=$(step_block "Rehearse the ACR publish")
-  cond=$(grep -m1 '^        if:' <<<"$block")
-  if grep -q "github.event_name != 'push'" <<<"$cond" && grep -q -- '--dry-run' <<<"$block"; then pass; else fail "Rehearsal wiring: $cond"; fi
+  cond=$(step "Rehearse the ACR publish" '.if // ""')
+  run=$(step "Rehearse the ACR publish" '.run // ""')
+  if [[ "$cond" == *"github.event_name != 'push'"* && "$run" == *--dry-run* ]]; then pass; else fail "Rehearsal wiring: $cond / $run"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi
