@@ -65,7 +65,7 @@ When you add, remove, or rename a rule, skill, or hook, update **all** of these:
 - Preconditions (all required):
   1. The repo carries no `changelog.d/` directory
   2. Its publish workflow publishes the manifest version as-is
-- Such a PR bumps the manifest `version` by hand and writes the `## <version> — <date>` heading itself (`skills/release/SKILL.md` Step 3 Hand bump)
+- Such a PR bumps the manifest `version` by hand and writes the `## <version> — <date>` heading itself (`skills/release/SKILL.md` Step 1 Hand bump)
 - Every other plugin repo versions through fragments
 - No `Unreleased` section — the heading is forbidden
 - Consolidate: a PR reworking an entry that is still a pending fragment edits that fragment instead of adding a second one

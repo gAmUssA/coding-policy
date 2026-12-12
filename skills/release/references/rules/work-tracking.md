@@ -22,7 +22,7 @@
 ## Beans Travel With the Code
 
 - For changes, the bean file is staged and committed with the code it describes, in the same commit (`rules/commit-conventions.md` One Change Per Commit still governs the shape)
-- The PR body's Policy and risks section names the bean id (`skills/release/SKILL.md` Step 2)
+- The PR body's Policy and risks section names the bean id (`skills/release/SKILL.md` Step 3)
 - `beans archive` runs only when the user asks; a completed bean stays visible until then
 - Narrow exception for backlog beans.
 - Preconditions (all required):

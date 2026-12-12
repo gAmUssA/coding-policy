@@ -1,9 +1,9 @@
 ---
 name: release
 description: >
-  Structured workflow for shipping code via GitHub pull requests: readiness checks,
-  PR creation, version + CHANGELOG entry (a changelog fragment where the publish
-  workflow assigns the version, a hand bump elsewhere) for publishing repos, dual-lens automated review
+  Structured workflow for shipping code via GitHub pull requests: version + CHANGELOG entry (a changelog fragment where the publish
+  workflow assigns the version, a hand bump elsewhere) for publishing repos, readiness checks,
+  PR creation, dual-lens automated review
   (the Codex policy reviewer for rule compliance + an advisory Claude quality lane where
   the repo runs it), watching
   the PR to a terminal verdict, addressing feedback, merging on green without asking,
@@ -17,7 +17,7 @@ Process steps in order. Do not skip ahead.
 
 Runs end-to-end from `git push` through merge + cleanup verification in one agent session. Within authorized scope, proceed without asking whether to open the PR or merge — the green gates are the approval (`rules/ship-on-green.md`).
 
-## Step 1 — Verify Readiness
+## Step 1 — Prepare the Release Entry
 
 - For a lookup, investigation-only or review-only request, skip delivery. Finish here.
 - Honor the requested stopping point throughout.
@@ -31,25 +31,52 @@ skills/release/references/ci-safety-details.md
 ```
 
 - Identify the intended PR base (`base`, defaulting to the remote default branch). Confirm you are on a separate feature branch.
+
+Read the publish workflow and compare the branch with its base. If exactly one of `changelog.d/` and an assembling workflow exists, report the mismatch. Finish here.
+
+Identify all active publication channels.
+
+- **Tessl** — a publish path calling `tessl plugin publish`, directly or through a reusable workflow that does
+- A `.tessl-plugin/plugin.json` manifest alone is NOT a channel
+- **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets, or an assigning workflow that tags the release commit and publishes in its own run
+- **No channel** — an assign-on-merge repo still records its entry below and confirms the assigning run after merge (Step 7); an ordinary app without publication or assignment needs no entry. Proceed immediately to Step 2 for that app
+
+Decide the level per semver: patch for fixes and rule tightening, minor for a new rule/skill/hook or a process change, major for a removed or contract-breaking one. Reuse a valid pending entry for this change. Update an incomplete one in place.
+
+- **Assign-on-merge** — the repo carries `changelog.d/` and a publish workflow that assembles it (`scripts/assemble-release.sh`)
+  - Only shipped changes need a fragment. Skip it for internal-only changes such as Beans updates.
+  - If required and missing, add `changelog.d/<name>.md` with `bump: <level>` front matter and the `### <Section>` entries (format: `changelog.d/README.md`; `rules/context-artifacts.md` Versioning and CHANGELOG)
+  - Never edit a manifest `version` or add a `## <version>` CHANGELOG heading; the publish workflow writes both on merge
+- **Hand bump** — the repo carries no `changelog.d/` and its publish workflow publishes the manifest version as-is (`rules/context-artifacts.md` Versioning and CHANGELOG exception); nothing assigns the version for it
+  - Bump every channel's manifest once from the base version and write a `## <version> — <YYYY-MM-DD>` heading above this release's CHANGELOG entries
+  - GitHub tag/asset: the manifest version is the tag Step 7 cuts (`v<version>`)
+
+If the publishing mode is unclear, report the configuration. Finish here.
+Commit any entry changes on this branch before verification, within the requested limits. Keep the branch local.
+
+Proceed immediately to Step 2.
+
+## Step 2 — Verify Readiness
+
 - Run the test suite — all tests must pass (`uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh` in this plugin repo; the project's own runner elsewhere)
 - Run the linter and the language-diagnostics gate — zero findings (`bash scripts/run-diagnostics.sh` here; the project's `tsc --noEmit` / `./gradlew check` / `swiftlint` / `ruff` + `pyright` elsewhere, per `rules/language-diagnostics.md`)
 - Self-audit the diff against every rule whose domain covers the touched paths — the policy reviewer is a backstop, not the first read
 - `bash -n <script>` must exit 0 on every changed shell script, and its own test suite must pass
+- For assign-on-merge repos run `bash scripts/check-changelog-fragment.sh "origin/$base"` on the committed branch. Require exit 0 and JSON `ok: true`. On exit 1 correct the reported errors in Step 1 and repeat verification. On exit 2 resolve the setup error first.
 - For local-only or no-push work, report the local verification results without pushing. Finish here.
 - Before authorized merge delivery, verify Ruby 2.6+ with standard YAML and JSON using `ruby --disable-gems -ryaml -rjson -e 'puts RUBY_VERSION'`. If unavailable, report the exact platform-specific installation command without running it. Finish here.
 - Confirm ownership or explicit external permission for the remaining actions. If absent, report the limit and finish here.
-- Plugin repos carrying `changelog.d/`: run `bash scripts/check-changelog-fragment.sh "origin/$base"` on the committed branch; a red result means Step 3 is still owed or the branch edits a version it must not
 - Resolve origin's GitHub repository: `bash "${RELEASE_DIR:?}/origin-repo.sh"` prints `{"repo", "owner", "name", "host", "target"}`; a non-zero exit stops the release — fix `origin` first
 - Every `<owner>`/`<repo>` below is that answer; every `gh` command carries `--repo github.com/<owner>/<repo>` (the `target` field), never `gh repo set-default` and never a hostless `--repo` that `GH_HOST` could redirect
 - If anything fails, fix it before proceeding
 
-Proceed immediately to Step 2.
+Proceed immediately to Step 3.
 
-## Step 2 — Create PR
+## Step 3 — Open or Update the PR
 
-- Push the branch: `git push -u origin <branch>`
+- Push any unpublished commits to the branch: `git push -u origin <branch>`
 - For push-only requests, watch any triggered CI to completion without opening a PR. Report the branch and check results within the write limit. Finish here.
-- Create the PR with `gh pr create --repo github.com/<owner>/<repo> --base "$base"`:
+- If the branch already has a PR for this base, reuse it. Otherwise create the PR with `gh pr create --repo github.com/<owner>/<repo> --base "$base"`:
   - **Title**: `<type>(<scope>): <imperative summary>`
   - **Body** (the repo's own `.github/pull_request_template.md` wins when one exists):
     ```
@@ -66,31 +93,7 @@ Proceed immediately to Step 2.
 
 For requests to open a PR and stop, watch any triggered checks without further writes. Report the PR URL and results. Finish here.
 
-Otherwise proceed immediately to Step 3.
-
-## Step 3 — Record the Release Entry (publishing or versioned repos)
-
-Applies to repos that publish a package or assign versions on merge. Name the channels first, by reading the publish workflow; a repo can publish on more than one:
-
-- **Tessl** — a publish path calling `tessl plugin publish`, directly or through a reusable workflow that does
-- A `.tessl-plugin/plugin.json` manifest alone is NOT a channel
-- **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets, or an assigning workflow that tags the release commit and publishes in its own run
-- **No channel** — an assign-on-merge repo still records its entry below and confirms the assigning run after merge (Step 7); any other repo proceeds immediately to Step 4
-
-Decide the level per semver: patch for fixes and rule tightening, minor for a new rule/skill/hook or a process change, major for a removed or contract-breaking one. Then record it by the repo's mode:
-
-- **Assign-on-merge** — the repo carries `changelog.d/` and a publish workflow that assembles it (`scripts/assemble-release.sh`)
-  - Add `changelog.d/<name>.md` with `bump: <level>` front matter and the `### <Section>` entries (format: `changelog.d/README.md`; `rules/context-artifacts.md` Versioning and CHANGELOG)
-  - Never edit a manifest `version` or add a `## <version>` CHANGELOG heading; the publish workflow writes both on merge
-  - `bash scripts/check-changelog-fragment.sh "origin/$base"` must exit 0; CI runs the same gate on the PR
-- **Hand bump** — the repo carries no `changelog.d/` and its publish workflow publishes the manifest version as-is (`rules/context-artifacts.md` Versioning and CHANGELOG exception); nothing assigns the version for it
-  - Write the bump into every channel's manifest in this PR
-  - Tessl: set `version` in `.tessl-plugin/plugin.json` and add a `## <version> — <YYYY-MM-DD>` heading above this release's CHANGELOG entries
-  - GitHub tag/asset: the manifest version is the tag Step 7 cuts (`v<version>`)
-- **Neither mode matches** — `changelog.d/` without an assembling workflow, or an assembling workflow without `changelog.d/`: stop and report the configuration; never guess a mode
-- Commit and push the entry on the same branch
-
-Proceed immediately to Step 4.
+Otherwise proceed immediately to Step 4.
 
 ## Step 4 — Reviews Fire
 
@@ -134,7 +137,7 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
 - `local_checks_required` (exit 0) — no hosted check, no enrolled reviewer, and the poll proved no required gate (`no_hosted_gate.eligible`). The relevant local checks are owed on this exact head:
   1. Use a checkout of the PR branch where `git status --porcelain` prints nothing
   2. Confirm `git rev-parse HEAD` equals the snapshot's `.head_sha`
-  3. Run the repository's relevant checks there: its documented test, lint and diagnostics commands (Step 1)
+  3. Run the repository's relevant checks there: its documented test, lint and diagnostics commands (Step 2)
   4. Every check green: re-run the watcher with `--local-checks-head <head_sha>`
   - A failing or skipped check is fixed and pushed, never attested; a push needs a fresh run on the new head
 - `stale_review_block` (exit 0) — a later all-clear from the same bot lane left an earlier `CHANGES_REQUESTED` active on GitHub. Hosted checks passed or the local path has no other blocker. Dismiss the superseded request with the command below, then return to Step 5. Local checks still need to pass on the exact head before merge.
@@ -156,7 +159,7 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
   - Accepted: `Fixed in <sha>`
   - Declined: `Declining — <reason with cited evidence>`
   - Advisory deferred: `Acknowledged — deferred to <follow-up ref>`
-- Push fixes to the same branch; the policy reviewer re-runs automatically
+- For fixes, repeat Steps 1–2 on the same branch. A push triggers any enrolled reviewers automatically.
 - Repeat Step 5 until no gating lane carries a blocking finding and every thread has a reply
 
 ## Step 7 — Merge + Cleanup
@@ -167,7 +170,7 @@ Only proceed when Step 5 returned `ready`, every non-empty review body has been 
 
 Superseded review gates are cleared at Step 5 `stale_review_block`, before the watch that returned `ready`.
 
-**Merge only the head that was proven.** `<head_sha>` below is `.head_sha` from the Step 5 snapshot that returned `ready`. `--match-head-commit` makes GitHub refuse the merge when the branch has moved since; on that refusal, repeat Step 1 verification on the new head and Steps 4–6. Before merging, confirm `baseRefName` still matches the intended base. A changed target requires fresh verification and review.
+**Merge only the head that was proven.** `<head_sha>` below is `.head_sha` from the Step 5 snapshot that returned `ready`. `--match-head-commit` makes GitHub refuse the merge when the branch has moved since; on that refusal, repeat Steps 1–2 on the new head, then Steps 4–6. Before merging, confirm `baseRefName` still matches the intended base. A changed target requires fresh verification and review.
 
 **Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication, or a repo with no channel, skips this:
 

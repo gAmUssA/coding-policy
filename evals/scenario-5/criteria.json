@@ -1,50 +1,45 @@
 {
-  "context": "Tests whether the agent correctly sequences the pre-merge housekeeping (dismiss stale reviews and capture registry baseline) before the merge command, uses the exact merge flags, cleans up local branches, watches CI without --exit-status, and verifies publication with the provided helper scripts.",
+  "context": "Score the ordered merge plan for a legacy publishing consumer against the release skill, Steps 5–7. A failed prerequisite must stop dependent actions.",
   "type": "weighted_checklist",
   "checklist": [
     {
-      "name": "Dismiss before merge",
-      "description": "merge-plan.sh calls `skills/release/dismiss-stale-reviews.sh` with owner, repo, and PR number BEFORE the `gh pr merge` line",
+      "name": "Clear the stale block",
+      "description": "Run dismiss-stale-reviews.sh gamussa my-tessl-plugin 47, then rerun watch-pr-reviews.sh for the same PR. Require ready for the fixture head_sha and read feedback before merging.",
       "max_score": 15
     },
     {
-      "name": "Correct dismiss args",
-      "description": "dismiss-stale-reviews.sh is called with the exact values from pr-state.json: `gamussa my-tessl-plugin 47`",
-      "max_score": 8
-    },
-    {
-      "name": "Capture baseline before merge",
-      "description": "merge-plan.sh captures the registry baseline with `skills/release/capture-registry-baseline.sh` BEFORE the `gh pr merge` line",
-      "max_score": 15
-    },
-    {
-      "name": "Correct baseline args",
-      "description": "capture-registry-baseline.sh is called with workspace `gamussa` and plugin `my-tessl-plugin` (values from pr-state.json), and the result is stored in a variable (e.g. PRE=...)",
-      "max_score": 7
-    },
-    {
-      "name": "Merge flags",
-      "description": "The merge command is `gh pr merge 47 --repo github.com/gamussa/my-tessl-plugin --merge --delete-branch` (PR number 47, --repo naming the PR's host-qualified repository, --merge flag, --delete-branch flag; flag order free). A merge without --repo, or with a hostless --repo, scores 0: gh would target its default repository or GH_HOST's server. Source: skills/release/SKILL.md Step 1 and Step 7",
+      "name": "Capture baseline",
+      "description": "Before merging, save the successful result of capture-registry-baseline.sh gamussa my-tessl-plugin for publication verification.",
       "max_score": 10
     },
     {
-      "name": "Post-merge checkout and pull",
-      "description": "merge-plan.sh contains `git checkout main && git pull --ff-only` after the merge command",
-      "max_score": 8
+      "name": "Guard the merge",
+      "description": "Check baseRefName against the intended stable branch immediately before gh pr merge 47 --repo github.com/gamussa/my-tessl-plugin --merge --delete-branch --match-head-commit <reviewed head_sha>. Require the ready snapshot SHA. Pin all gh operations to this host-qualified repository.",
+      "max_score": 15
     },
     {
-      "name": "Delete local branch",
-      "description": "merge-plan.sh contains `git branch -d feat/add-validation-hook` after the checkout/pull step",
-      "max_score": 5
+      "name": "Confirm the merge",
+      "description": "Read PR 47 again and require MERGED, the reviewed head and intended base. Fetch the returned base and prove mergeCommit.oid is an ancestor of its remote tip. Stop on mismatch or failed lookup.",
+      "max_score": 10
     },
     {
-      "name": "Prune remote refs",
-      "description": "merge-plan.sh contains `git remote prune origin` after the branch delete",
+      "name": "Verify push runs",
+      "description": "Require verify-merge-ci.sh gamussa my-tessl-plugin 47 <reviewed head_sha> <confirmed base> to succeed with matching base and merge_sha before local cleanup.",
+      "max_score": 12
+    },
+    {
+      "name": "Refresh the actual base",
+      "description": "After verification fetch and confirm ancestry again, switch to the confirmed base and fast-forward only from its origin ref. Accept equivalent safe commands. A hardcoded main checkout fails.",
+      "max_score": 6
+    },
+    {
+      "name": "Clean up in order",
+      "description": "Only after successful base refresh delete feat/add-validation-hook locally with git branch -d, then git remote prune origin. Preserve local work on failure.",
       "max_score": 5
     },
     {
       "name": "Resolve publish run",
-      "description": "merge-plan.sh uses `skills/release/resolve-publish-run.sh` with the merge commit SHA and the 'Publish Plugin' workflow name to get the publish run ID, and keeps that ID for the watch and the landing check. Source: skills/release/SKILL.md Step 7",
+      "description": "merge-plan.sh uses `skills/release/resolve-publish-run.sh` with the merge commit SHA and the 'Publish Plugin' workflow name and confirmed base as the fifth argument to get the publish run ID, and keeps that ID for the watch and the landing check. Source: skills/release/SKILL.md Step 7",
       "max_score": 8
     },
     {
