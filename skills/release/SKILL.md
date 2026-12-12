@@ -36,6 +36,7 @@ skills/release/references/ci-safety-details.md
 - Self-audit the diff against every rule whose domain covers the touched paths — the policy reviewer is a backstop, not the first read
 - `bash -n <script>` must exit 0 on every changed shell script, and its own test suite must pass
 - For local-only or no-push work, report the local verification results without pushing. Finish here.
+- Before authorized merge delivery, verify Ruby 2.6+ with standard YAML and JSON using `ruby --disable-gems -ryaml -rjson -e 'puts RUBY_VERSION'`. If unavailable, report the prerequisite and finish here.
 - Confirm ownership or explicit external permission for the remaining actions. If absent, report the limit and finish here.
 - Plugin repos carrying `changelog.d/`: run `bash scripts/check-changelog-fragment.sh "origin/$base"` on the committed branch; a red result means Step 3 is still owed or the branch edits a version it must not
 - Resolve origin's GitHub repository: `bash "${RELEASE_DIR:?}/origin-repo.sh"` prints `{"repo", "owner", "name", "host", "target"}`; a non-zero exit stops the release — fix `origin` first
@@ -192,7 +193,6 @@ gh pr view <N> --repo github.com/<owner>/<repo> --json state,baseRefName,headRef
 - Confirm `git merge-base --is-ancestor "$merge_sha" "origin/$base"`.
 - Stop on any mismatch or fetch failure.
 - Make the merged commit and its first parent available in the consumer checkout.
-- The verifier requires Git, gh, jq and Mike Farah’s yq v4.
 - Run the read-only verifier below. Its header defines the contract.
 - Exit 0 emits one JSON object on stdout with `base`, `merge_sha` and `runs` (the verified run IDs).
 - Require a matching base and merge SHA.

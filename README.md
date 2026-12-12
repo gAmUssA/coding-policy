@@ -90,7 +90,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one
 
 ## Development
 
-Post-merge verification and its tests require Mike Farah’s `yq` v4 for GitHub Actions YAML, alongside Git, `gh` and `jq`. See [ADR 0069](docs/adr/0069-discover-push-workflows.md) for filter coverage.
+Post-merge verification and its tests require Ruby 2.6+ with its standard YAML and JSON libraries for GitHub Actions triggers, alongside Git, `gh` and `jq`. See [ADR 0069](docs/adr/0069-discover-push-workflows.md) for filter coverage.
 
 Python tooling requires Python 3.11+ and `uv`. `scripts/run-tests.sh` also runs each Python suite through that `uv run` form, and the tests and publish workflows install a pinned `uv` and run the command below. The Python suites use the standard library; no dependency lock file is needed for these commands.
 

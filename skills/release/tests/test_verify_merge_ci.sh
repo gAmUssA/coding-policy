@@ -124,6 +124,22 @@ GH
   local unsupported
   unsupported=$(git rev-parse HEAD) || exit 2
   MERGE_SHA=$unsupported reject 1 'cannot evaluate'
+  echo 'on: {push: {paths: ["src/**"]}}' >.github/workflows/tests.yml
+  git add -f .github/workflows/tests.yml
+  local blob
+  blob=$(git hash-object -w src/deep/file) || exit 2
+  # Exceed Linux's single-argument limit without creating thousands of files.
+  awk -v blob="$blob" 'BEGIN {for (i=1;i<=1600;i++) printf "100644 %s\tsrc/%090d\n",blob,i}' |
+    git update-index --index-info
+  git -c commit.gpgsign=false commit -qm Large
+  MERGE_SHA=$(git rev-parse HEAD) || exit 2
+  run_case stable
+  [[ $rc == 0 ]] && jq -e '.runs==[17]' <<<"$result" >/dev/null || exit 1
+  passed=$((passed+1))
+  printf '#!/bin/sh\nexit 1\n' > "$tmp/ruby"
+  chmod +x "$tmp/ruby"
+  reject 1 'cannot evaluate'
+  rm "$tmp/ruby"
   mkdir "$tmp/broken"
   cp "$script" "$tmp/broken/"
   script="$tmp/broken/verify-merge-ci.sh"

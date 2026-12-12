@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: verify-merge-ci.sh OWNER REPO PR HEAD BASE
-# Requires the fetched commit and first parent in the consumer repo, git, gh, jq and yq v4.
+# Requires the fetched commit and first parent in the consumer repo, git, gh, jq and Ruby 2.6+ with standard YAML and JSON.
 # Read-only gh queries and watches. stdout: {base,merge_sha,runs:[database ids]}.
 # Exit 0 confirmed, 1 unknown or unsuccessful, 2 misuse. Diagnostics on stderr.
 set -euo pipefail
@@ -15,8 +15,13 @@ push_workflows() {
     jq -Rs 'split("\u0000") | map(select(length>0))') || return 1
   files=$(jq -r '.[] | if test("[[:cntrl:]]|/[-]") then error("unsupported workflow filename") else . end' <<<"$files") || return 1
   while IFS= read -r path; do
-    selected=$(git cat-file blob "$sha:$path" | yq -o=json '.on' - |
-      jq -sr --arg base "$base" --argjson changes "$changes" '
+    # Psych reads an unquoted on key as boolean true. Never construct YAML objects.
+    selected=$({
+      printf '%s\n' "$changes"
+      git cat-file blob "$sha:$path" |
+        ruby --disable-gems -ryaml -rjson -e 'doc = YAML.safe_load(STDIN.read); puts JSON.generate(doc.fetch("on") { doc.fetch(true) })'
+    } | jq -sr --arg base "$base" '
+        .[0] as $changes |
         def matches($value):
           if type != "array" or length == 0 then error("expected a filter list") else
             reduce .[] as $p (false;
@@ -46,8 +51,8 @@ push_workflows() {
               . as $filters | any($changes[]; . as $path | $filters | applies("paths"; $path))
             else true end
           else false end;
-        if length==1 then .[0] | push else error("expected one workflow") end') ||
-      { echo "error: cannot evaluate $path at $sha — inspect the workflow and yq v4" >&2; return 1; }
+        if length==2 then .[1] | push else error("expected one workflow") end') ||
+      { echo "error: cannot evaluate $path at $sha — check the workflow filters and Ruby YAML/JSON support" >&2; return 1; }
     if [[ $selected == true ]]; then printf '%s\n' "${path##*/}"; fi
   done <<<"$files"
 }
