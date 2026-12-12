@@ -17,7 +17,7 @@ alwaysApply: true
 - Fix the test or the code
 - Install the tool a test needs in CI
 - Narrow exception for dismissing a gating bot's superseded `CHANGES_REQUESTED`
-- Every precondition in `skills/release/references/ci-safety-details.md` must hold; the deterministic form is `skills/release/dismiss-stale-reviews.sh`
+- Every precondition in the section "Dismissing a gating bot's superseded `CHANGES_REQUESTED`" of `skills/release/references/ci-safety-details.md` must hold; the deterministic form is `skills/release/dismiss-stale-reviews.sh`
 - Every other dismissal still gates, and a human's change request always gates
 
 ## Branch Naming
@@ -27,7 +27,8 @@ alwaysApply: true
 
 ## Always Watch CI
 
-- Watch every push to a terminal result; a task is not done until CI is green
+- Watch every push to a terminal result
+- A task is not done until CI is green
 - Bind a watch to the signal it awaits; never to an elapsed time or an invented `timeout`
 - Poll interval and give-up budget are script-owned, never numbers an agent picks per run
 - Run the pre-merge review watch only through `skills/release/watch-pr-reviews.sh`
@@ -47,5 +48,5 @@ alwaysApply: true
 
 - Don't push to `main` or `master`; all changes go through pull requests
 - Narrow exception for a publish workflow's release commit
-- Every precondition in `skills/release/references/ci-safety-details.md` must hold
+- Every precondition in the section "The publish workflow's release commit" of `skills/release/references/ci-safety-details.md` must hold
 - Every other change to `main` still goes through a pull request
