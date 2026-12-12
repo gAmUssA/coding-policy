@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.15.4 — 2026-12-12
+
+### Fixed
+
+- **ACR publish tags as the workflow bot**. The first live publish failed with "Committer identity unknown" when creating the annotated release tag; the Publish step now carries the github-actions[bot] identity, and the wiring test requires it.
+
 ## 3.15.3 — 2026-12-12
 
 ### Fixed
