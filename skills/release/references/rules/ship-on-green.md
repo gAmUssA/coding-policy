@@ -2,6 +2,10 @@
 
 ## Green Gate Is the Approval
 
+- This governs an authorized delivery. Check ownership under `rules/external-repo-contributions.md`. Respect the user’s scope before every handoff.
+- A request to fix code in an owned repo includes focused verification and the release skill through verified merge. A lookup or investigation alone never starts release.
+- Local-only work stops after local verification without pushing. Review-only work reports findings without editing or shipping. Honor any narrower limit.
+
 - Required checks green and none of the exits below apply ⇒ merge. The green gates ARE the approval
 - Do not pause to ask a human whether to merge
 - Flag, confirm, "say go and I'll", "worth one confirmation", "want me to?" are asking in a costume — each resolves to asking, and asking IS the decision to not ship

@@ -1,13 +1,13 @@
 ---
 # cp-od6f
 title: 'policy: route everyday requests from question to verified fix'
-status: todo
+status: completed
 type: feature
 priority: normal
 tags:
     - daily-driver
 created_at: 2026-12-12T02:27:07Z
-updated_at: 2026-12-12T02:27:07Z
+updated_at: 2026-12-12T06:02:10Z
 ---
 
 “Where is this option parsed?” should get an answer. “Investigate why it resets and record findings” should leave a bean. “Fix it” in an owned repo should reach a verified merge without a second shipping prompt.
@@ -20,9 +20,13 @@ updated_at: 2026-12-12T02:27:07Z
 
 ## Acceptance
 
-- [ ] Add a short decision paragraph to existing guidance. A lookup needs no tracker write, estimate, follow-up chore or extra network round trip. Keep the freshness requirement for remote claims and new branches. Align the injected Beans instructions with the distinction.
-- [ ] Track substantial investigations in Beans repos when the request calls for diagnosis, reproducible evidence or durable findings. Reuse an existing bean. Record findings without launching release for an investigation.
-- [ ] Route an authorized change in an owned repo through focused verification and the existing release flow. Respect explicit local-only or review-only limits. Record unrelated defects without expanding the fix.
-- [ ] Use those three prompts as behavior checks in the same checkout. Verify changed paths, bean count and where the agent stops. No new skill or mode flag is needed.
+- [x] Add a short decision paragraph to existing guidance. A lookup needs no tracker write, estimate, follow-up chore or extra network round trip. Keep the freshness requirement for remote claims and new branches. Align the injected Beans instructions with the distinction.
+- [x] Track substantial investigations in Beans repos when the request calls for diagnosis, reproducible evidence or durable findings. Reuse an existing bean. Record findings without launching release for an investigation.
+- [x] Route an authorized change in an owned repo through focused verification and the existing release flow. Respect explicit local-only or review-only limits. Record unrelated defects without expanding the fix.
+- [x] Use those three prompts as behavior checks in the same checkout. Verify changed paths, bean count and where the agent stops. No new skill or mode flag is needed.
 
 From the solo workflow review cp-lfkf at 23349d9.
+
+## Summary of Changes
+
+Aligned the hook, daily rules and release trigger. Ran the three scenarios manually in one scratch checkout. A lookup left zero beans and a clean tree, diagnosis added one findings file, and a verified fix added only option.py and its bean. Checked the release handoff without publishing the fixture.

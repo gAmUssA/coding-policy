@@ -21,16 +21,16 @@
 
 - Restate progress across turns: "Step 3 of 5 done: schema updated. Next: backfill the column"
 - Make a win concrete and verifiable — name what works and the command that shows it (see `rules/verify-before-done.md`)
-- Give a concrete time ballpark ("~15 minutes if tests exist"), never vague "some work"
+- Estimate ongoing work when useful. Skip estimates for lookups and completed answers
 
 ## Report Errors Plainly
 
 - State a failure matter-of-fact: what failed, where, expected versus actual
 - No softening, no apology spiral
 
-## Close With One Next Step
+## Close When Complete
 
-- End with one concrete action the user can take in two minutes or less
+- Name one concrete user action only when their input is needed
 - No recap, no pleasantries, no closer
 - End when the answer is done
 

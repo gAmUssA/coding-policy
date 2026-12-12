@@ -7,7 +7,7 @@ description: >
   (the Codex policy reviewer for rule compliance + an advisory Claude quality lane where
   the repo runs it), watching
   the PR to a terminal verdict, addressing feedback, merging on green without asking,
-  and post-merge cleanup and publish verification. Use when the user wants to open a
+  and post-merge cleanup and publish verification. Use for authorized fixes in owned repos within user limits or when the user wants to open a
   pull request, ship code, release, merge a branch, or handle post-merge cleanup.
 ---
 
@@ -19,6 +19,7 @@ Runs end-to-end from `git push` through merge + cleanup verification in one agen
 
 ## Step 1 — Verify Readiness
 
+- Confirm ownership or explicit external permission. Honor the requested stopping point throughout. Skip delivery for lookups, investigation-only, local-only or review-only requests.
 - Set `RELEASE_DIR` to the absolute directory containing this installed SKILL.md for each shell call. Keep git and gh in the consumer checkout.
 - Read both binding CI references before shipping.
 

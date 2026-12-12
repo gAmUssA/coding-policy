@@ -2,7 +2,7 @@
 
 ## The Principle
 
-- Leave the codebase in better shape than you found it. If you see something wrong while doing something else, fix it
+- Applies during authorized changes. Keep lookups read-only and investigations limited to findings. Respect task and external contribution limits.
 - "Pre-existing" is not a valid concept. The state you observed is the state you own, regardless of who or what put it there
 - Applies to anything you'd flag if a colleague had just written it: failing tests, broken docs, dead code, stale comments, lying type signatures, leaked secrets, missing newlines, unbumped versions
 - Reviewer findings are fair game too — folding a reviewer's advisory in is boy-scouting, subject to the timing rule below
@@ -10,8 +10,8 @@
 ## How to Apply
 
 - **In-scope cleanups** (typo, missing newline, broken doc link, small drift): roll into the current PR. The bundle is fine when the PR's stated scope still reads coherently
-- **Out-of-scope discoveries** (untested module, contradicting rules, unrelated security gap): open a follow-up PR — or an issue if the fix needs design — and reference it from the current one. Walking away with no record is the failure mode this rule prevents
-- When unsure whether to bundle or split, prefer **bundle small + cite** or **split large + file**. The wrong answer is "leave it"
+- **Out-of-scope discoveries** go into a follow-up bean or permitted issue. Reference the record in the current PR. Report inline when filing is outside scope.
+- Keep unrelated implementation out of the current change.
 
 ## Fold Into a Round Already in Flight
 

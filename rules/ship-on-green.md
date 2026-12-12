@@ -6,6 +6,8 @@ alwaysApply: true
 
 ## Approval
 
+- For an authorized fix in an owned repo, verify the fix and run `Skill(skill: "release")` without another prompt.
+- Respect local-only, review-only, no-push and no-merge limits.
 - When required checks are green, merge without another permission prompt.
 - Higher stakes require stronger verification.
 
@@ -13,7 +15,6 @@ alwaysApply: true
 
 - Stop only for a failing or pending gate, an irreversible action, or conflicting task choices without a default.
 - Advisory findings alone never block.
-- Follow `Skill(skill: "release")`.
 
 ## Binding detail
 
