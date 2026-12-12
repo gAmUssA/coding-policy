@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.15.3 — 2026-12-12
+
+### Fixed
+
+- **Clearer diagnostics**. `test_verify_merge_ci.sh` cleans up through a named function and reports the failing line with the script result and stderr; the `hooks/beans-prime.sh` header states what is emitted when the CLI Commands heading is missing (bean cp-ct9s).
+
 ## 3.15.2 — 2026-12-12
 
 ### Fixed
