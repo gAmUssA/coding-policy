@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
-# Load the beans CLI's usage guide at session start in a repo that tracks work
-# with beans.
+# Load scoped tracking guidance and CLI commands for Beans repositories.
+# SessionStart stays silent outside these repositories.
 #
-# A SessionStart hook implementing rules/work-tracking.md as a deterministic
-# step: when the session's directory (or an ancestor) carries `.beans.yml`, run
-# `beans prime` and inject its output — the CLI's own agent-facing usage guide —
-# as additionalContext. Consumers wired this by hand three different ways (a
-# native settings.json hook, a CLAUDE.md "run beans prime first" line, nothing);
-# the plugin does it once for every agent Tessl configures.
-#
-# Design choices, shared with the other SessionStart hooks:
-#   - It DOES something (runs the CLI), it does not re-state a rule.
-#   - Silent outside a beans repo: no `.beans.yml` on the path means nothing to
-#     load, and no stderr either.
+# Shared SessionStart constraints
 #   - Informative only. Never blocks (always exits 0), never exits 2.
 #   - No `Session-start status —` marker: the payload is agent instructions, not
 #     a status the agent relays to the user (rules/hook-action-reporting.md).
@@ -20,7 +10,7 @@
 # Contract:
 #   stdin : consensus SessionStart JSON — not read (the script needs none of it).
 #   stdout: in a beans repo, one JSON object {"additionalContext": "<guide>"}
-#           carrying `beans prime`'s stdout verbatim. Nothing otherwise.
+#           carrying the CLI Commands section or a scoped help hint. Nothing otherwise.
 #   exit  : always 0. A beans repo whose CLI is missing, fails, or prints nothing
 #           warns to stderr with the install/inspect step and emits nothing
 #           (rules/error-handling.md Shell Error Handling).
@@ -75,7 +65,17 @@ main() {
     return 0
   fi
 
-  jq -n --arg c "$out" '{additionalContext: $c}' ||
+  # The CLI preamble assigns every request a bean. Keep the command reference.
+  local marker=$'\n## CLI Commands\n'
+  out=$'\n'"$out"
+  if [[ "$out" == *"$marker"* ]]; then
+    out="## CLI Commands"$'\n'"${out#*"$marker"}"
+  else
+    warn "no CLI Commands heading in beans prime — using beans --help guidance"
+    out="Use beans --help for commands."
+  fi
+  local scope="Answer a local lookup without a bean. For a substantial investigation or change, reuse or create a bean before work. Respect read-only limits. Follow rules/work-tracking.md."
+  jq -n --arg c "$scope"$'\n\n'"$out" '{additionalContext: $c}' ||
     warn "could not emit the beans guide as JSON — the guide was not loaded"
   return 0
 }

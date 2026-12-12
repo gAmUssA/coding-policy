@@ -10,7 +10,7 @@
 #
 # Covers:
 #   1. No .beans.yml         -> silent, exit 0.
-#   2. Beans repo, CLI works -> additionalContext carries `beans prime` stdout verbatim.
+#   2. Beans repo, CLI works -> additionalContext carries the scoped CLI reference.
 #   3. Nested directory      -> .beans.yml found in an ancestor; CLI runs from that root.
 #   4. CLI missing           -> stderr names the install step, stdout empty, exit 0.
 #   5. CLI fails             -> stderr names the failure, stdout empty, exit 0.
@@ -44,7 +44,7 @@ mk_case() {
 }
 
 # mk_fake <case-dir> <mode>: a `beans` under <case-dir>/bin whose `prime` behaves per <mode>
-# (ok | fail | empty | hang) and records its working directory in <case-dir>/fake-cwd. Echoes the bin dir.
+# (ok | changed | fail | empty | hang) and records its working directory in <case-dir>/fake-cwd. Echoes the bin dir.
 mk_fake() {
   local bin="$1/bin"
   mkdir -p "$bin" || die "mk_fake: mkdir failed"
@@ -53,7 +53,8 @@ mk_fake() {
 [[ "\${1:-}" == "prime" ]] || { echo "unexpected: \$*" >&2; exit 9; }
 pwd -P > "$1/fake-cwd"
 case "$2" in
-  ok)    printf '# Beans Usage Guide\n\nUse beans create "Title" -t task.\n' ;;
+  changed) printf 'BEFORE starting any task: write a bean.' ;;
+  ok)    printf 'BEFORE starting any task: write a bean.\n## CLI Commands\n\nUse beans create "Title" -t task.\n' ;;
   fail)  echo "no config found" >&2; exit 1 ;;
   empty) : ;;
   hang)  : > "$1/started"; exec sleep 30 ;;
@@ -86,16 +87,22 @@ main() {
   run_hook "$CASE/plain" "$bin:$TOOLS:/usr/bin:/bin"
   if [[ $RC -eq 0 && -z "$OUT" && -z "$ERR" ]]; then pass; else fail "plain dir: expected silence, got RC=$RC OUT=$OUT ERR=$ERR"; fi
 
-  # 2. Beans repo with a working CLI: the guide is the payload, verbatim.
+  # 2. Beans repo with a working CLI: preserve commands without broad tracking instructions.
   mk_case guide; bin="$(mk_fake "$CASE" ok)" || die "mk_fake ok failed"
   run_hook "$REPO" "$bin:$TOOLS:/usr/bin:/bin"
-  if [[ $RC -eq 0 && -z "$ERR" ]] && [[ "$(printf '%s' "$OUT" | jq -r .additionalContext)" == $'# Beans Usage Guide\n\nUse beans create "Title" -t task.' ]]; then
+  if [[ $RC -eq 0 && -z "$ERR" ]] && jq -e '.additionalContext | contains("local lookup") and contains("substantial investigation") and contains("## CLI Commands\n\nUse beans create \"Title\" -t task.") and (contains("BEFORE starting") | not)' <<<"$OUT" >/dev/null; then
     pass; else fail "beans repo: expected the guide as additionalContext, got RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  mk_case changed; bin="$(mk_fake "$CASE" changed)" || die "mk_fake changed failed"
+  run_hook "$REPO" "$bin:$TOOLS:/usr/bin:/bin"
+  if [[ $RC -eq 0 && "$ERR" == *"CLI Commands"* ]] &&
+     jq -e '.additionalContext | contains("beans --help") and (contains("BEFORE starting") | not)' <<<"$OUT" >/dev/null; then
+    pass; else fail "unknown guide layout: expected safe command help, got OUT=$OUT ERR=$ERR"; fi
 
   # 3. Nested directory: the ancestor's .beans.yml is found and the CLI runs from that root.
   mk_case nested; bin="$(mk_fake "$CASE" ok)" || die "mk_fake ok failed"
   run_hook "$REPO/src/deep" "$bin:$TOOLS:/usr/bin:/bin"
-  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | contains("Beans Usage Guide")' >/dev/null \
+  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | contains("## CLI Commands")' >/dev/null \
      && [[ "$(cd "$REPO" && pwd -P)" == "$(cat "$CASE/fake-cwd")" ]]; then
     pass; else fail "nested dir: expected the guide from the repo root, got RC=$RC OUT=$OUT cwd=$(cat "$CASE/fake-cwd" 2>/dev/null)"; fi
 

@@ -12,9 +12,10 @@ alwaysApply: true
 
 ## Progress
 
-- Give concrete time estimates and evidence.
+- Show evidence.
+- Estimate only when useful for ongoing work.
 - State failures plainly.
-- Close with one small next action subject to the documented exceptions.
+- Stop when the answer is complete.
 
 ## Binding detail
 

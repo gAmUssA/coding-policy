@@ -6,13 +6,13 @@ alwaysApply: true
 
 ## Scope
 
-- Own defects you encounter, including older ones.
+- During authorized changes, record defects you encounter within scope limits.
 - Fold small related fixes into work already underway.
 
 ## Timing
 
-- Split unrelated work into a follow-up PR or issue.
-- File a bean where available.
+- Record unrelated defects in a bean or permitted issue without expanding the fix.
+- Report inline if writes are restricted.
 - Never delay a green merge for a cleanup-only review round.
 
 ## Binding detail

@@ -6,7 +6,9 @@ alwaysApply: true
 
 ## Freshness
 
-- Fetch origin before repository work.
+- Skip fetching for local lookups.
+- Fetch origin before remote claims, investigations, edits or new branches.
+- Reuse a confirmed fresh fetch for this task.
 - Check the default branch against the remote.
 - Preserve dirty or diverged work.
 - Never silently treat unknown freshness as current.

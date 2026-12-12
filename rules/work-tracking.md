@@ -6,14 +6,17 @@ alwaysApply: true
 
 ## Scope
 
-- In repositories with `.beans.yml` use Beans for each task.
-- Find or create the bean first.
-- Reuse existing work.
+- Skip tracker writes and follow-up chores for local lookups.
+- Use Beans for substantial investigations and changes in repos with `.beans.yml` unless writes are forbidden.
+- For diagnosis, reproduction or durable findings, record evidence.
+- For diagnosis, reproduction or durable findings alone, stop before implementation or release.
+- For an authorized fix, follow `rules/ship-on-green.md` within the requested limits.
+- For tracked tasks, reuse or create a bean first.
 - Keep its checklist current.
 
 ## Completion
 
-- Include the bean with the code.
+- Include the bean with its code or commit findings alone for an investigation.
 - Complete only when all items are checked and the summary is written.
 - Record reasons for scrapping.
 - Archive only on request.
