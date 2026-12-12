@@ -4,9 +4,9 @@
 #
 # Extracted from verify-publish-landed.sh's inline fetch (it did this same
 # read to derive conjunct 2's `current`) so the read has ONE hardened home:
-# scripts/assemble-release.sh needs the same "what does the registry say
-# now" answer, and rules/script-delegation.md wants that deterministic read in
-# a single script, not reproduced per caller.
+# capture-registry-baseline.sh and verify-publish-landed.sh need the same "what
+# does the registry say now" answer, and rules/script-delegation.md wants that
+# deterministic read in a single script, not reproduced per caller.
 #
 # Why the versions API and NOT `tessl plugin info`: the plugin-info search
 # listing is eventually-consistent and lags the version API by minutes, so a
@@ -22,8 +22,8 @@
 #     verify-publish-landed.sh source this file and call it, so an in-process
 #     `tessl` shell-mock (verify's unit suite) reaches the read.
 #   - the SCRIPT's main() emits STRUCTURED JSON (rules/script-delegation.md —
-#     deterministic scripts emit JSON, not prose) — scripts/assemble-release.sh
-#     runs it as a subprocess and parses `.version`.
+#     deterministic scripts emit JSON, not prose) — a caller runs it as a
+#     subprocess and parses `.version`.
 # The EXIT-trap cleanup is installed inside main() (not at top level) so
 # sourcing this file never clobbers the caller's own trap.
 #

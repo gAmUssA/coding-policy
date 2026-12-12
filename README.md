@@ -99,7 +99,7 @@ bash scripts/run-diagnostics.sh   # shellcheck + pyright (+ rustfmt, clippy on m
 bash scripts/check-rules-budget.sh      # rules/*.md total within its byte budget
 bash scripts/check-conflict-markers.sh  # no leftover merge-conflict markers
 uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh
-tessl plugin lint                 # manifest and structure
+bash scripts/check-plugin-structure.sh  # manifests, declared rules and skills, skill front matter
 ```
 
 
@@ -109,7 +109,7 @@ Every PR that changes shipped content adds a changelog fragment, `changelog.d/<n
 bash scripts/check-changelog-fragment.sh origin/main
 ```
 
-On merge, `.github/workflows/publish.yml` runs `scripts/assemble-release.sh` to assign the version and write the CHANGELOG entry, commits it to `main` as `chore(release): <version>` through `scripts/push-release.sh`, and publishes. A merge with no fragment assigns no version and publishes only a version whose earlier publish failed. Re-running a publish run whose publish step failed publishes the version it already committed. The decision is recorded in [ADR 0003](docs/adr/0003-version-on-merge.md).
+On merge, `.github/workflows/publish.yml` runs `scripts/assemble-release.sh` to assign the version and write the CHANGELOG entry, commits it to `main` as `chore(release): <version>` through `scripts/push-release.sh`. Nothing is published: Tessl publication stopped and ACR is not wired yet ([ADR 0064](docs/adr/0064-stop-publishing-to-tessl.md)). A merge with no fragment assigns no version. The version-on-merge decision is recorded in [ADR 0003](docs/adr/0003-version-on-merge.md).
 
 ### Evals
 

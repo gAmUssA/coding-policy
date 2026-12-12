@@ -27,10 +27,10 @@ bump: patch
 
 `.github/workflows/publish.yml` runs `scripts/assemble-release.sh`:
 
-1. The next version is the highest of the registry's latest and both manifests, bumped by the highest `bump` among the pending fragments.
+1. The next version is the highest of the manifests' versions, bumped by the highest `bump` among the pending fragments.
 2. Both manifests get that version.
 3. `CHANGELOG.md` gets a `## <version> — <date>` heading above the previous release. The fragments' sections are merged by name below it, with entries in fragment file-name order.
 4. The fragments are deleted. This README stays.
-5. The workflow commits the result as `chore(release): <version>`, pushes it to `main` and publishes.
+5. The workflow commits the result as `chore(release): <version>` and pushes it to `main`. Nothing is published.
 
-A merge that leaves no fragment here assigns no version; it publishes only a manifest version still ahead of the registry from an earlier failed publish.
+A merge that leaves no fragment here assigns no version.

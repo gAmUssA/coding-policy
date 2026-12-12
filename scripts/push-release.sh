@@ -8,8 +8,8 @@
 # identity (RELEASE_GIT_NAME / RELEASE_GIT_EMAIL override it). A rejected push
 # (a merge landed after the checkout the publish workflow gated) is handled in a
 # throwaway worktree on the new tip: the release commit is cherry-picked there
-# and pushed, and the runner checkout is never moved. The tree the registry then
-# receives is the tree the checks ran on; only main's history gains the merge
+# and pushed, and the runner checkout is never moved. The tree the checks ran on
+# is the tree the release commit carries; only main's history gains the merge
 # beneath the release commit. A cherry-pick conflict fails with nothing pushed.
 #
 # Usage: push-release.sh <version> [remote] [branch]

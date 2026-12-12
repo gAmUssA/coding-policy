@@ -53,7 +53,7 @@ Proceed immediately to Step 3.
 
 Applies to repos that publish a package or assign versions on merge. Name the channels first, by reading the publish workflow; a repo can publish on more than one:
 
-- **Tessl** — a publish path calling `tessl plugin publish`
+- **Tessl** — a publish path calling `tessl plugin publish`, directly or through a reusable workflow that does
 - A `.tessl-plugin/plugin.json` manifest alone is NOT a channel
 - **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets
 - **No channel** — an assign-on-merge repo still records its entry below and confirms the assigning run after merge (Step 7); any other repo proceeds immediately to Step 4
