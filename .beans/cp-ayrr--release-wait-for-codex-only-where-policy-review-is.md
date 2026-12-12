@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T04:30:11Z
+updated_at: 2026-12-12T04:53:37Z
 ---
 
 A small fix in an owned repo with ordinary CI should merge when its checks pass. A configured policy reviewer still owes a verdict on the current head.
@@ -63,3 +63,7 @@ Defensive test only. A simulated gh pr checks returning pending JSON with exit 8
 ## Correction after architect-5
 
 - `unresolved_lane_blocks` orders a lane's verdicts by `[submitted_at, id]`, so equal timestamps resolve the same way in either API order. A lane with several verdicts where one lacks `submitted_at`, or tied latest verdicts lacking an `id`, fails the poll.
+
+- [x] Recover a superseded bot review on an otherwise eligible no-check PR and recheck all gates (#245).
+
+The no-check path returns stale_review_block only if the remaining blockers are effects of the superseded review. Step 5 rechecks eligibility and local proof after dismissal. The watcher regression failed before the fix and all 73 cases passed afterward.

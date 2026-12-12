@@ -48,7 +48,8 @@
 #                                      CHANGES_REQUESTED, or absent when not
 #                                      owed. An owed lane that never posts
 #                                      ends in pending_at_budget, never ready.
-#   rc 0, result "stale_review_block" — hosted ready except that the merge is
+#   rc 0, result "stale_review_block" — hosted checks passed or the local
+#                                      path has no other blocker. The PR is
 #                                      BLOCKED or review_decision is
 #                                      CHANGES_REQUESTED while
 #                                      `stale_lane_blocks` > 0: run
@@ -209,7 +210,10 @@ main() {
       and has("review_decision") and (.review_decision == null or .review_decision == "APPROVED")')
     stale_dismissable=$(printf '%s' "$snapshot" | jq -r '(.stale_lane_blocks | type) == "number" and .stale_lane_blocks > 0
       and has("review_decision") and .review_decision != "REVIEW_REQUIRED"
-      and (.merge_state.status == "BLOCKED" or .review_decision == "CHANGES_REQUESTED")')
+      and (.merge_state.status == "BLOCKED" or .review_decision == "CHANGES_REQUESTED")
+      and (.ci.status == "success" or (.ci.status == "none" and
+        (.no_hosted_gate.blockers | type == "array" and length > 0
+         and all(.[]; IN("merge_state:BLOCKED", "review_decision:CHANGES_REQUESTED")))))')
     # The poll's no-hosted-gate decision, strict booleans only: a snapshot
     # without it never takes the local path.
     local_path=$(printf '%s' "$snapshot" | jq -r '.no_hosted_gate.eligible == true')
@@ -235,6 +239,14 @@ main() {
       emit_and_exit "changes_requested" "$attempts" "$elapsed" "$snapshot" 0
     fi
 
+    # A superseded bot request can keep either path blocked. With no checks,
+    # require an explicit blocker list containing only that review's effects.
+    # Dismissal always leads back through the watch, including local proof.
+    if [[ "$stale_dismissable" == "true" && "$blocks_known" == "true" \
+          && "$mergeable" == "MERGEABLE" && "$owed_absent" == "false" ]]; then
+      emit_and_exit "stale_review_block" "$attempts" "$elapsed" "$snapshot" 0
+    fi
+
     # Hosted ready: mergeable, CI green, every owed lane has posted a verdict
     # (state left "none") so each body can be read, and GitHub reports no
     # unresolved required gate. A required check that has not registered is
@@ -243,12 +255,6 @@ main() {
     if [[ "$mergeable" == "MERGEABLE" && "$ci" == "success" && "$owed_absent" == "false" ]]; then
       if [[ "$gates_clear" == "true" ]]; then
         emit_and_exit "ready" "$attempts" "$elapsed" "$snapshot" 0
-      fi
-      # A bot cannot APPROVE, so a superseded same-lane CHANGES_REQUESTED
-      # keeps GitHub BLOCKED until dismissed; the caller dismisses, then
-      # re-runs this watch so the remaining gates are read again.
-      if [[ "$stale_dismissable" == "true" ]]; then
-        emit_and_exit "stale_review_block" "$attempts" "$elapsed" "$snapshot" 0
       fi
     fi
 

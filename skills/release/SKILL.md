@@ -103,7 +103,7 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
   3. Run the repository's relevant checks there: its documented test, lint and diagnostics commands (Step 1)
   4. Every check green: re-run the watcher with `--local-checks-head <head_sha>`
   - A failing or skipped check is fixed and pushed, never attested; a push needs a fresh run on the new head
-- `stale_review_block` (exit 0) — otherwise ready, but a superseded same-lane `CHANGES_REQUESTED` keeps the merge `BLOCKED`; `github-actions[bot]` cannot `APPROVE` (HTTP 422), so a clean re-review never supersedes it. Dismiss it (idempotent, JSON summary, decision predicate in the script header), then re-run the watcher so the remaining gates are read again:
+- `stale_review_block` (exit 0) — a later all-clear from the same bot lane left an earlier `CHANGES_REQUESTED` active on GitHub. Hosted checks passed or the local path has no other blocker. Dismiss the superseded request with the command below, then return to Step 5. Local checks still need to pass on the exact head before merge.
 
   ```bash
   skills/release/dismiss-stale-reviews.sh <owner> <repo> <pr-number>

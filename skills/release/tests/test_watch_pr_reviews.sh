@@ -932,6 +932,27 @@ old_review() { # <id> <state> <minute> <body>
   review_json "$1" 'github-actions[bot]' "$2" "$3" "$4" | jq -c --arg old "$OTHER" '.commit_id = $old'
 }
 
+test_e2e_no_checks_superseded_block() {
+  local reviews out rc=0
+  reviews="[$(old_review 1 CHANGES_REQUESTED 00 "$CODEX_MARK Fix"),$(review_json 2 'github-actions[bot]' COMMENTED 01 "$CODEX_MARK Clear")]"
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 FAKE_GH_MERGE_STATUS=BLOCKED FAKE_GH_REVIEW_DECISION=CHANGES_REQUESTED \
+        watch_with_reviews "$reviews" '[]') || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "stale_review_block" "$(result_of "$out")" || return 1
+  assert_eq "eligible" "false" "$(jq -r '.no_hosted_gate.eligible' <<<"$out")"
+}
+run "e2e: no checks, only a superseded bot block: dismiss and watch again" test_e2e_no_checks_superseded_block
+
+test_e2e_no_checks_other_blocker() {
+  local reviews out rc=0
+  reviews="[$(old_review 1 CHANGES_REQUESTED 00 "$CODEX_MARK Fix"),$(review_json 2 'github-actions[bot]' COMMENTED 01 "$CODEX_MARK Clear")]"
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=1 FAKE_GH_MERGE_STATUS=BLOCKED \
+        watch_with_reviews "$reviews" '[]' --local-checks-head "$HEAD") || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")"
+}
+run "e2e: no checks, another workflow still prevents local recovery" test_e2e_no_checks_other_blocker
+
 test_e2e_unowed_block_not_hosted_ready() {
   local out rc=0
   out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix")]") || rc=$?
