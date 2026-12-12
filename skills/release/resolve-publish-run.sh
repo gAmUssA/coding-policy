@@ -34,6 +34,7 @@
 # `gh run list`'s default 20-row page.
 #
 # Usage: resolve-publish-run.sh <owner> <repo> <head-sha> <workflow-name> [ref]
+#        <head-sha> is the full 40-character SHA; an abbreviation exits 2.
 #        <ref> defaults to `main` — the four-argument merge-to-main form
 #        is unchanged. Pass a tag name (`v0.1.4`) to resolve a
 #        tag-triggered release run.
@@ -77,6 +78,10 @@ main() {
   local owner="$1" repo="$2" head_sha="$3" workflow="$4" ref="${5-main}"
   if [[ -z "$ref" ]]; then
     echo "error: ref must not be empty — omit the argument for the default 'main', or pass a branch or tag name" >&2
+    exit 2
+  fi
+  if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "error: head-sha must be the full 40-character lowercase commit SHA, got: '${head_sha}' — a run's headSha never matches an abbreviation, so resolve it with 'git rev-parse <sha>'" >&2
     exit 2
   fi
   local elapsed=0 matches match_count

@@ -454,7 +454,7 @@ run "budget exhausted exits non-zero with diagnostic" test_budget_exhausted
 test_too_few_args() {
   reset_mocks
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc123 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "usage:" || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
 }
@@ -463,16 +463,25 @@ run "three args exits 2 with usage" test_too_few_args
 test_too_many_args() {
   reset_mocks
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc123 "$WORKFLOW" "$TAG" extra 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" "$TAG" extra 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "usage:" || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
 }
 run "six args exits 2 with usage" test_too_many_args
 
+test_abbreviated_sha_rejected() {
+  reset_mocks
+  local stderr rc=0
+  stderr=$(main jbaruch coding-policy "${SHA_MERGE:0:7}" "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
+  assert_eq "exit code" "2" "$rc" || return 1
+  echo "$stderr" | grep -q "40-character" || { echo "    FAIL: stderr missing 40-character hint, got: ${stderr}" >&2; return 1; }
+}
+run "abbreviated SHA exits 2 with a full-SHA hint" test_abbreviated_sha_rejected
+
 test_empty_ref_rejected() {
   reset_mocks
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc123 "$WORKFLOW" "" 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" "" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "ref must not be empty" || { echo "    FAIL: stderr should name the empty ref, got: ${stderr}" >&2; return 1; }
 }
