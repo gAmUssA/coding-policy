@@ -17,6 +17,7 @@
 #   8b. --check, version released / unreleased  -> publish false / true, nothing tagged or run
 #   8d. HEAD is not the release commit           -> --check false; publish exits 1, nothing tagged
 #   9. release list unreadable          -> exit 1, nothing tagged, acr not run
+#   9b. git cannot read the local tag   -> exit 1, nothing tagged, acr not run
 #  10. two version lines, bad usage     -> exit 1 / exit 2
 #
 # Run: bash scripts/tests/test_publish_acr.sh
@@ -79,7 +80,7 @@ main() {
     && remote_has "$TMP/1" v1.2.3 && grep -q 'publish' <<<"$(acr_log "$TMP/1")" \
     && grep -q '### Fixed' <<<"$msg" && grep -q 'a fix' <<<"$msg" && ! grep -q older <<<"$msg"; then pass; else fail "fresh: RC=$RC OUT=$OUT ERR=$ERR LOG=$(acr_log "$TMP/1") MSG=$msg"; fi
 
-  repo "$TMP/2" '[{"tag_name":"v1.2.3","draft":false}]'; run "$TMP/2" acme demo
+  repo "$TMP/2" '[{"tag_name":"v1.2.3","draft":false,"assets":[{"state":"uploaded"}]}]'; run "$TMP/2" acme demo
   if [[ $RC -eq 0 ]] && jq -e '.published == false and (.reason | test("already released"))' <<<"$OUT" >/dev/null 2>&1 \
     && ! remote_has "$TMP/2" v1.2.3 && [[ -z "$(acr_log "$TMP/2")" ]]; then pass; else fail "already released: RC=$RC OUT=$OUT"; fi
 
@@ -102,13 +103,21 @@ main() {
   repo "$TMP/7" '[]' 3; run "$TMP/7" acme demo
   if [[ $RC -eq 1 ]] && grep -q 'acr publish failed' <<<"$ERR" && remote_has "$TMP/7" v1.2.3; then pass; else fail "acr fails: RC=$RC ERR=$ERR"; fi
 
+  repo "$TMP/9b"
+  real_git=$(command -v git) || fatal "git path"
+  # shellcheck disable=SC2016 # the stub script body must reach the file unexpanded
+  printf '#!/usr/bin/env bash\nif [[ "${1:-}" == for-each-ref ]]; then echo "fatal: simulated failure" >&2; exit 128; fi\nexec "%s" "$@"\n' "$real_git" > "$TMP/9b/bin/git" || fatal "git stub"
+  chmod +x "$TMP/9b/bin/git" || fatal "chmod git stub"
+  run "$TMP/9b" acme demo
+  if [[ $RC -eq 1 && -z "$(acr_log "$TMP/9b")" ]] && grep -q 'cannot read local tag v1.2.3' <<<"$ERR" && ! remote_has "$TMP/9b" v1.2.3; then pass; else fail "git tag read fails: RC=$RC ERR=$ERR"; fi
+
   repo "$TMP/8"; run "$TMP/8" acme demo --dry-run
   if [[ $RC -eq 0 ]] && jq -e '.published == false' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8/work" tag)" ]] \
     && [[ "$(acr_log "$TMP/8")" == "validate ." ]]; then pass; else fail "dry run: RC=$RC OUT=$OUT LOG=$(acr_log "$TMP/8")"; fi
 
-  repo "$TMP/8b" '[{"tag_name":"v1.2.3","draft":false}]'; run "$TMP/8b" acme demo --check
+  repo "$TMP/8b" '[{"tag_name":"v1.2.3","draft":false,"assets":[{"state":"uploaded"}]}]'; run "$TMP/8b" acme demo --check
   if [[ $RC -eq 0 ]] && jq -e '.publish == false' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8b/work" tag)" && -z "$(acr_log "$TMP/8b")" ]]; then pass; else fail "check released: RC=$RC OUT=$OUT"; fi
-  repo "$TMP/8c" '[{"tag_name":"v1.2.2","draft":false}]'; run "$TMP/8c" acme demo --check
+  repo "$TMP/8c" '[{"tag_name":"v1.2.2","draft":false,"assets":[{"state":"uploaded"}]}]'; run "$TMP/8c" acme demo --check
   if [[ $RC -eq 0 ]] && jq -e '.publish == true' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8c/work" tag)" && -z "$(acr_log "$TMP/8c")" ]]; then pass; else fail "check unreleased: RC=$RC OUT=$OUT"; fi
 
   repo "$TMP/8d"; git -C "$TMP/8d/work" commit -q --allow-empty -m "feat: later merge" || fatal "fixture 8d"

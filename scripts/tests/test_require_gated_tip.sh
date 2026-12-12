@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Outcome-based tests for require-gated-tip.sh.
+#
+# Covers: false -> exit 0; true -> exit 1 naming the re-run; empty or other
+# value -> exit 1; no argument -> exit 2.
+#
+# Run: bash scripts/tests/test_require_gated_tip.sh
+set -uo pipefail
+
+SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
+unset TEST_SUMMARY_TOKEN
+
+SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/require-gated-tip.sh"
+[[ -f "$SCRIPT" && -r "$SCRIPT" ]] || { echo "fatal: script not readable at $SCRIPT" >&2; exit 2; }
+
+PASS=0; FAIL=0
+pass() { PASS=$((PASS+1)); }
+fail() { FAIL=$((FAIL+1)); echo "  FAIL: $1" >&2; }
+
+# run <args...> -> OUT, ERR, RC
+run() {
+  local errf; errf=$(mktemp) || { echo "fatal: mktemp failed" >&2; exit 2; }
+  OUT="$(bash "$SCRIPT" "$@" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf" || echo "warn: could not remove $errf" >&2
+}
+
+main() {
+  run false
+  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "false: RC=$RC ERR=$ERR"; fi
+  run true
+  if [[ $RC -eq 1 ]] && grep -q 're-run ALL jobs' <<<"$ERR"; then pass; else fail "true: RC=$RC ERR=$ERR"; fi
+  run ""
+  if [[ $RC -eq 1 ]] && grep -q 'not true or false' <<<"$ERR"; then pass; else fail "empty: RC=$RC ERR=$ERR"; fi
+  run null
+  if [[ $RC -eq 1 ]]; then pass; else fail "null: RC=$RC ERR=$ERR"; fi
+  run
+  if [[ $RC -eq 2 ]] && grep -q usage <<<"$ERR"; then pass; else fail "usage: RC=$RC ERR=$ERR"; fi
+
+  echo "─────────────────────────────────────────────"
+  if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi
+  echo "PASSED: all ${PASS} checks"
+  echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi

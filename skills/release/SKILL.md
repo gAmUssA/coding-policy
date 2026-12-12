@@ -271,16 +271,19 @@ run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
 gh run watch "$run_id" --repo github.com/<owner>/<repo>
 outcome_rc=0
 outcome_json=$(bash "${RELEASE_DIR:?}/publish-outcome.sh" <owner> <repo> "$run_id") || outcome_rc=$?
-git fetch origin "$base" && bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base"
+git fetch origin "$base" \
+  && assigned_json=$(bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base") \
+  && version=$(jq -er '.version | strings' <<<"$assigned_json") \
+  || { echo "No assigned version confirmed — see stderr" >&2; }
 ```
 
 Branch on the classifier as for a Tessl publication: exit 2, `failed` or `ambiguous` is no release; `no_publication` ends the check, reporting the version only when `assigned-version.sh` found one; `published` continues:
 
 ```bash
-bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v<version>" "$run_id"
+bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v${version:?no assigned version}" "$run_id"
 ```
 
-`<version>` is the one `assigned-version.sh` printed.
+`$version` is the one `assigned-version.sh` printed; without it, report "no publication" and stop.
 
 A skipped `Publish` step is `no_publication` (`"${RELEASE_DIR:?}/publish-outcome.sh"`), never a release.
 
