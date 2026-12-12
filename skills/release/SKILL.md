@@ -30,14 +30,15 @@ skills/release/references/rules/ci-safety.md
 skills/release/references/ci-safety-details.md
 ```
 
-- Confirm you are on a feature branch (not `main`/`master`)
+- Identify the intended PR base (`base`, defaulting to the remote default branch). Confirm you are on a separate feature branch.
 - Run the test suite — all tests must pass (`uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh` in this plugin repo; the project's own runner elsewhere)
 - Run the linter and the language-diagnostics gate — zero findings (`bash scripts/run-diagnostics.sh` here; the project's `tsc --noEmit` / `./gradlew check` / `swiftlint` / `ruff` + `pyright` elsewhere, per `rules/language-diagnostics.md`)
 - Self-audit the diff against every rule whose domain covers the touched paths — the policy reviewer is a backstop, not the first read
 - `bash -n <script>` must exit 0 on every changed shell script, and its own test suite must pass
 - For local-only or no-push work, report the local verification results without pushing. Finish here.
+- Before authorized merge delivery, verify Ruby 2.6+ with standard YAML and JSON using `ruby --disable-gems -ryaml -rjson -e 'puts RUBY_VERSION'`. If unavailable, report the exact platform-specific installation command without running it. Finish here.
 - Confirm ownership or explicit external permission for the remaining actions. If absent, report the limit and finish here.
-- Plugin repos carrying `changelog.d/`: run `bash scripts/check-changelog-fragment.sh origin/main` on the committed branch; a red result means Step 3 is still owed or the branch edits a version it must not
+- Plugin repos carrying `changelog.d/`: run `bash scripts/check-changelog-fragment.sh "origin/$base"` on the committed branch; a red result means Step 3 is still owed or the branch edits a version it must not
 - Resolve origin's GitHub repository: `bash "${RELEASE_DIR:?}/origin-repo.sh"` prints `{"repo", "owner", "name", "host", "target"}`; a non-zero exit stops the release — fix `origin` first
 - Every `<owner>`/`<repo>` below is that answer; every `gh` command carries `--repo github.com/<owner>/<repo>` (the `target` field), never `gh repo set-default` and never a hostless `--repo` that `GH_HOST` could redirect
 - If anything fails, fix it before proceeding
@@ -48,7 +49,7 @@ Proceed immediately to Step 2.
 
 - Push the branch: `git push -u origin <branch>`
 - For push-only requests, watch any triggered CI to completion without opening a PR. Report the branch and check results within the write limit. Finish here.
-- Create the PR with `gh pr create --repo github.com/<owner>/<repo>`:
+- Create the PR with `gh pr create --repo github.com/<owner>/<repo> --base "$base"`:
   - **Title**: `<type>(<scope>): <imperative summary>`
   - **Body** (the repo's own `.github/pull_request_template.md` wins when one exists):
     ```
@@ -81,7 +82,7 @@ Decide the level per semver: patch for fixes and rule tightening, minor for a ne
 - **Assign-on-merge** — the repo carries `changelog.d/` and a publish workflow that assembles it (`scripts/assemble-release.sh`)
   - Add `changelog.d/<name>.md` with `bump: <level>` front matter and the `### <Section>` entries (format: `changelog.d/README.md`; `rules/context-artifacts.md` Versioning and CHANGELOG)
   - Never edit a manifest `version` or add a `## <version>` CHANGELOG heading; the publish workflow writes both on merge
-  - `bash scripts/check-changelog-fragment.sh origin/main` must exit 0; CI runs the same gate on the PR
+  - `bash scripts/check-changelog-fragment.sh "origin/$base"` must exit 0; CI runs the same gate on the PR
 - **Hand bump** — the repo carries no `changelog.d/` and its publish workflow publishes the manifest version as-is (`rules/context-artifacts.md` Versioning and CHANGELOG exception); nothing assigns the version for it
   - Write the bump into every channel's manifest in this PR
   - Tessl: set `version` in `.tessl-plugin/plugin.json` and add a `## <version> — <YYYY-MM-DD>` heading above this release's CHANGELOG entries
@@ -166,7 +167,7 @@ Only proceed when Step 5 returned `ready`, every non-empty review body has been 
 
 Superseded review gates are cleared at Step 5 `stale_review_block`, before the watch that returned `ready`.
 
-**Merge only the head that was proven.** `<head_sha>` below is `.head_sha` from the Step 5 snapshot that returned `ready`. `--match-head-commit` makes GitHub refuse the merge when the branch has moved since; on that refusal, return to Step 5 for fresh evidence on the new head.
+**Merge only the head that was proven.** `<head_sha>` below is `.head_sha` from the Step 5 snapshot that returned `ready`. `--match-head-commit` makes GitHub refuse the merge when the branch has moved since; on that refusal, repeat Step 1 verification on the new head and Steps 4–6. Before merging, confirm `baseRefName` still matches the intended base. A changed target requires fresh verification and review.
 
 **Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication, or a repo with no channel, skips this:
 
@@ -179,50 +180,58 @@ PRE=$(jq -er '.version | strings' <<<"$baseline_json") \
 
 `PRE` is a numeric version or `unpublished`. Pass it to `verify-publish-landed.sh` unchanged. Either guard firing stops the release before merge. The output contract is the `"${RELEASE_DIR:?}/capture-registry-baseline.sh"` header.
 
-**(A) From the base checkout:**
+**Merge from either checkout.** Keep local branches and worktrees until confirmation succeeds. Use the pinned repo to leave local cleanup separate.
 
 ```bash
-gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch --match-head-commit <head_sha>
-git checkout main && git pull --ff-only
-git branch -d <branch>
-git remote prune origin
+test "$(gh pr view <N> --repo github.com/<owner>/<repo> --json baseRefName --jq .baseRefName)" = "$base" &&
+  gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch --match-head-commit <head_sha>
+gh pr view <N> --repo github.com/<owner>/<repo> --json state,baseRefName,headRefOid,mergeCommit
 ```
 
-**(B) From an additional worktree** (`rules/agent-worktree-isolation.md`) — order is mandatory, `git branch -d` refuses a branch checked out anywhere:
+- If the target read fails or differs, stop before merging and repeat verification on the intended target.
+- Require `MERGED`, the reviewed head and the intended base.
+- Use the returned `baseRefName` as `base` and `mergeCommit.oid` as `merge_sha`.
+- Fetch the actual base.
+- Confirm `git merge-base --is-ancestor "$merge_sha" "origin/$base"`.
+- Stop on any mismatch or fetch failure.
+- Make the merged commit and its first parent available in the consumer checkout.
+- Run the read-only verifier below. Its header defines the contract.
+- Exit 0 emits one JSON object on stdout with `base`, `merge_sha` and `runs` (the verified run IDs).
+- Require a matching base and merge SHA.
+- An empty successful `runs` array means no matching GitHub Actions push workflow. Report that outcome.
+- Exit 1 means failed or unknown evidence. Exit 2 means invalid arguments. Resolve the stderr diagnostic and repeat verification before cleanup.
+- Verify other CI providers separately on the same commit.
 
 ```bash
-gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch --match-head-commit <head_sha>
-cd <path-to-base-checkout>
-git checkout main && git pull --ff-only
-git worktree remove <path-to-worktree>
-git branch -d <branch>
-git remote prune origin
+bash "${RELEASE_DIR:?}/verify-merge-ci.sh" <owner> <repo> <N> <head_sha> "$base"
 ```
 
-**After merge — ordinary repos:** confirm `main` advanced (`git log -1 --oneline` shows the merge) and watch CI on `main` to green (the run id from `gh run list --repo github.com/<owner>/<repo> --branch main --limit 5`, then `gh run watch <run-id> --repo github.com/<owner>/<repo>`). Report the merged PR URL. Finish here.
-
-**After merge — assign-on-merge repos with no channel:** the workflow that assigns the version is the only run owed. Bind it to the merge commit, require it to succeed, and confirm the release commit it pushed:
+**Cleanup after confirmation.** Return to the base checkout. Preserve other work. Stop cleanup if switching or fast-forwarding would overwrite it. In a linked worktree installation, re-resolve `RELEASE_DIR` from the merged base before removing that worktree.
 
 ```bash
-merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
-run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "<assigning-workflow>") \
-  || { echo "Assigning run not resolved — see stderr" >&2; exit 1; }
-run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
-  || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
-gh run watch "$run_id" --repo github.com/<owner>/<repo>
-gh run view "$run_id" --repo github.com/<owner>/<repo> --json conclusion --jq '.conclusion'
-git fetch origin main && git log --format=%s "$merge_sha"..origin/main
+git fetch origin "refs/heads/$base:refs/remotes/origin/$base" &&
+  git merge-base --is-ancestor "$merge_sha" "origin/$base" &&
+  git switch "$base" && git merge --ff-only "origin/$base"
 ```
 
-The conclusion must read `success`. When the PR carried a fragment, the subject list must hold `chore(release): <version>`; report that version. With no fragment nothing is assigned; report that no version was assigned. Report the merged PR URL. Finish here.
+If any command fails, preserve the worktree and branch and resolve the failure before cleanup. After a successful fast-forward, run `git worktree remove <path-to-worktree>` only for a clean, merged additional task worktree. Only after that succeeds, or when working from the base checkout alone, run `git branch -d <branch>` and `git remote prune origin`.
+
+**Ordinary repos** — report the PR URL, merge SHA and verified runs or the reason no push workflow applies. Finish here.
+
+**After merge — assign-on-merge repos with no channel:** confirm the release commit pushed by the verified assignment workflow:
+
+```bash
+git fetch origin "$base" && git log --format=%s "$merge_sha".."origin/$base"
+```
+
+When the PR carried a fragment, the subject list must hold `chore(release): <version>`; report that version. With no fragment nothing is assigned; report that no version was assigned. Report the merged PR URL. Finish here.
 
 **After merge — publishing repos:** the confirmation is owed once per publication, each read from the channel that carried it (`rules/ci-safety.md` Always Watch CI). A green GitHub release confirms nothing about a pending Tessl moderation, and a cleared Tessl publish confirms nothing about an absent GitHub asset. Bind every run to its exact commit, never "latest on main".
 
-**Tessl publication** — the publish workflow fires on the merge commit; in an assign-on-merge repo its `chore(release): <version>` commit lands on `main` after the merge:
+**Tessl publication** — the publish workflow fires on the merge commit; in an assign-on-merge repo its `chore(release): <version>` commit lands on the PR base after the merge:
 
 ```bash
-merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
-tessl_run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "Publish Plugin") \
+tessl_run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "Publish Plugin" "$base") \
   || { echo "Publish run not resolved — see stderr" >&2; exit 1; }
 tessl_run_id=$(jq -er '.database_id | numbers' <<<"$tessl_run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
@@ -253,15 +262,14 @@ bash "${RELEASE_DIR:?}/verify-moderation-cleared.sh" <workspace> <plugin> "$CURR
 **GitHub tag/asset publication, workflow-tagged** — the assigning workflow tags the release commit and publishes in its own run. Resolve that run by the merge commit, watch it to a terminal state, read the tag from the `chore(release): <version>` subject it pushed, and verify the release:
 
 ```bash
-merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
-run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "<assigning-workflow>") \
+run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "<assigning-workflow>" "$base") \
   || { echo "Assigning run not resolved — see stderr" >&2; exit 1; }
 run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
 gh run watch "$run_id" --repo github.com/<owner>/<repo>
 outcome_rc=0
 outcome_json=$(bash "${RELEASE_DIR:?}/publish-outcome.sh" <owner> <repo> "$run_id") || outcome_rc=$?
-git fetch origin main && bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" origin/main
+git fetch origin "$base" && bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base"
 ```
 
 Branch on the classifier as for a Tessl publication: exit 2, `failed` or `ambiguous` is no release; `no_publication` ends the check, reporting the version only when `assigned-version.sh` found one; `published` continues:
@@ -274,10 +282,10 @@ bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v<version>" "$r
 
 A skipped `Publish` step is `no_publication` (`"${RELEASE_DIR:?}/publish-outcome.sh"`), never a release.
 
-**GitHub tag/asset publication, agent-tagged** — push the tag from the fast-forwarded `main`; its workflow fires on the tag, whose run carries the tag name as `headBranch`, so the resolver takes the tag as its fifth argument:
+**GitHub tag/asset publication, agent-tagged** — tag the confirmed merge commit; its workflow fires on the tag, whose run carries the tag name as `headBranch`, so the resolver takes the tag as its fifth argument:
 
 ```bash
-git tag v<version> && git push origin v<version>
+git tag v<version> "$merge_sha" && git push origin v<version>
 tag_sha=$(git rev-list -n 1 "v<version>")
 tag_run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$tag_sha" "<tag-publish-workflow>" "v<version>") \
   || { echo "Tag publish run not resolved — see stderr" >&2; exit 1; }

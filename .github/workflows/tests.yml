@@ -55,6 +55,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          # renovate: datasource=ruby-version depName=ruby
+          ruby-version: "3.4.13"
       # Python suites run through uv (scripts/run-tests.sh).
       - uses: astral-sh/setup-uv@v10.3.0
         with:
