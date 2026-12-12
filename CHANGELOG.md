@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.17.1 — 2026-12-12
+
+### Fixed
+
+- `skills/release/resolve-publish-run.sh` rejects an abbreviated `<head-sha>` with exit 2 and a hint to use the full 40-character SHA, instead of polling until the budget runs out.
+
 ## 3.17.0 — 2026-12-12
 
 ### Changed
