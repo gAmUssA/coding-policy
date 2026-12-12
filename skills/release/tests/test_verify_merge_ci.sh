@@ -4,12 +4,30 @@ set -euo pipefail
 SUMMARY_TOKEN="${TEST_SUMMARY_TOKEN:-}"
 unset TEST_SUMMARY_TOKEN
 
+cleanup() {
+  rm -rf "$tmp" || echo "warning: could not remove $tmp" >&2
+  return 0
+}
+
+# die <line>: report the failed assertion (its source line is the expected
+# condition) with what the script returned.
+die() {
+  local expected captured
+  expected=$(sed -n "${1}p" "$SELF") || expected="(source line unreadable)"
+  if ! captured=$(cat "$tmp/err"); then captured="(stderr capture unreadable)"; fi
+  echo "assertion failed at line $1: ${expected# }" >&2
+  echo "  rc=${rc:-?} result=${result:-} stderr=${captured}" >&2
+  exit 1
+}
+
+SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
+
 main() {
   local dir script result rc passed=0
   dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
   script="$dir/../verify-merge-ci.sh"
   tmp=$(mktemp -d) || { echo "error: cannot create fixture directory" >&2; exit 2; }
-  trap 'rm -rf "$tmp" || echo "warning: remove $tmp" >&2' EXIT
+  trap cleanup EXIT
   export GH_HOST=ghe.example.invalid RESOLVE_PUBLISH_RUN_INTERVAL_SEC=1 RESOLVE_PUBLISH_RUN_BUDGET_SEC=1
   export PATH="$tmp:$PATH" LOG="$tmp/calls"
   export HEAD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa MERGE_SHA
@@ -64,32 +82,33 @@ GH
   run_case stable
   if [[ $rc == 0 ]] && jq -e --arg sha "$MERGE_SHA" '.merge_sha==$sha and .base=="stable" and .runs==[17]' <<<"$result" >/dev/null &&
     grep -q 'run watch 17' "$LOG"; then :; else
-    cat "$tmp/err" >&2; echo "expected stable run 17" >&2; exit 1
+    die "$LINENO"
   fi
   passed=$((passed+1))
   MERGE_SHA=$pr_only run_case stable
-  [[ $rc == 0 ]] && jq -e '.runs==[]' <<<"$result" >/dev/null && ! grep -q 'run ' "$LOG" || exit 1
+  { [[ $rc == 0 ]] && jq -e '.runs==[]' <<<"$result" >/dev/null && ! grep -q 'run ' "$LOG"; } || die "$LINENO"
   passed=$((passed+1))
   CONCLUSION=failure run_case stable
-  [[ $rc == 1 && -z $result ]] && grep -q failure "$tmp/err" || exit 1
+  { [[ $rc == 1 && -z $result ]] && grep -q failure "$tmp/err"; } || die "$LINENO"
   passed=$((passed+1))
   EVENT=pull_request run_case stable
-  [[ $rc == 1 && -z $result ]] && grep -q 'no .*push-event run' "$tmp/err" || exit 1
+  { [[ $rc == 1 && -z $result ]] && grep -q 'no .*push-event run' "$tmp/err"; } || die "$LINENO"
   passed=$((passed+1))
   STATE=OPEN run_case stable
-  [[ $rc == 1 && -z $result ]] || exit 1
+  { [[ $rc == 1 && -z $result ]]; } || die "$LINENO"
   REMOTE_HEAD=$MERGE_SHA run_case stable
-  [[ $rc == 1 && -z $result ]] || exit 1
+  { [[ $rc == 1 && -z $result ]]; } || die "$LINENO"
   run_case main
-  [[ $rc == 1 && -z $result ]] || exit 1
+  { [[ $rc == 1 && -z $result ]]; } || die "$LINENO"
   run_case stable --no-push-workflows
-  [[ $rc == 2 && -z $result ]] || exit 1
+  { [[ $rc == 2 && -z $result ]]; } || die "$LINENO"
   passed=$((passed+4))
   reject() {
     local expected=$1 message=$2
     run_case stable
     if [[ $rc != "$expected" || -n $result ]] || ! grep -Fq "$message" "$tmp/err"; then
-      cat "$tmp/err" >&2; echo "expected exit $expected and $message" >&2; exit 1
+      echo "expected exit $expected and message: $message" >&2
+      die "$LINENO"
     fi
     passed=$((passed+1))
   }
@@ -100,7 +119,7 @@ GH
   FAIL_CALL='run view' reject 1 'cannot read tests.yml run'
   MERGE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb reject 1 'discover push workflows'
   MERGE_SHA=$empty run_case stable
-  [[ $rc == 0 ]] && jq -e '.runs==[]' <<<"$result" >/dev/null || exit 1
+  { [[ $rc == 0 ]] && jq -e '.runs==[]' <<<"$result" >/dev/null; } || die "$LINENO"
   passed=$((passed+1))
   git restore .github/workflows/pr.yml
   mkdir src/doc
@@ -109,14 +128,14 @@ GH
   git -c commit.gpgsign=false commit -qm Excluded
   MERGE_SHA=$(git rev-parse HEAD) || exit 2
   run_case stable
-  [[ $rc == 0 ]] && jq -e '.runs==[]' <<<"$result" >/dev/null || exit 1
+  { [[ $rc == 0 ]] && jq -e '.runs==[]' <<<"$result" >/dev/null; } || die "$LINENO"
   passed=$((passed+1))
   echo 'on: push' >.github/workflows/tests.yml
   git add -f .github/workflows/tests.yml
   git -c commit.gpgsign=false commit -qm Unfiltered
   MERGE_SHA=$(git rev-parse HEAD) || exit 2
   run_case stable
-  [[ $rc == 0 ]] && jq -e '.runs==[17]' <<<"$result" >/dev/null || exit 1
+  { [[ $rc == 0 ]] && jq -e '.runs==[17]' <<<"$result" >/dev/null; } || die "$LINENO"
   passed=$((passed+1))
   echo 'on: {push: {branches: ["[abc]"]}}' >.github/workflows/tests.yml
   git add -f .github/workflows/tests.yml
@@ -134,7 +153,7 @@ GH
   git -c commit.gpgsign=false commit -qm Large
   MERGE_SHA=$(git rev-parse HEAD) || exit 2
   run_case stable
-  [[ $rc == 0 ]] && jq -e '.runs==[17]' <<<"$result" >/dev/null || exit 1
+  { [[ $rc == 0 ]] && jq -e '.runs==[17]' <<<"$result" >/dev/null; } || die "$LINENO"
   passed=$((passed+1))
   printf '#!/bin/sh\nexit 1\n' > "$tmp/ruby"
   chmod +x "$tmp/ruby"

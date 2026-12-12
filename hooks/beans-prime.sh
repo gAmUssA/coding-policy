@@ -13,7 +13,9 @@
 #           carrying the CLI Commands section or a scoped help hint. Nothing otherwise.
 #   exit  : always 0. A beans repo whose CLI is missing, fails, or prints nothing
 #           warns to stderr with the install/inspect step and emits nothing
-#           (rules/error-handling.md Shell Error Handling).
+#           (rules/error-handling.md Shell Error Handling). A prime output
+#           with no "## CLI Commands" heading warns on stderr and emits only
+#           the pointer "Use beans --help for commands." — the retained help text.
 #   state : none.
 #   env   : BEANS_PRIME_START (test-only starting directory; defaults to $PWD).
 set -euo pipefail
