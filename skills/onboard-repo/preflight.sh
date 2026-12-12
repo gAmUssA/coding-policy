@@ -2,7 +2,7 @@
 # Run every onboard-repo precondition and report them as ONE JSON result, so
 # the skill surfaces all failures together instead of one per run.
 #
-# Checks: git worktree, origin remote, GitHub CLI installed + authenticated,
+# Reviewer checks include origin, authenticated GitHub CLI and, for new secrets,
 # the Codex subscription credential (`~/.codex/auth.json` holding a
 # `tokens.refresh_token`, with `auth_mode` "chatgpt" or absent — the reviewer
 # workflow runs on it),
@@ -11,13 +11,14 @@
 # the check becomes "no uncommitted edits on a target the upgrade would
 # clobber".
 #
-# Usage: preflight.sh [--override] [--web]
+# Usage: preflight.sh [--override] [--web|--web-only] [--existing-secret]
+#   --existing-secret  skip local credential checks for an existing hosted secret.
+#   --override         refresh files without reading a local credential.
+# Web-only checks local files and git. CODEX_AUTH_FILE defaults to ~/.codex/auth.json.
 #   --web   also require the launch-readiness templates and check their targets,
 #           as `scaffold.sh --web` will write them.
-# Env:   CODEX_AUTH_FILE   path of the Codex credential (default ~/.codex/auth.json;
-#                          tests point it at a fixture)
-#        PLUGIN_MOUNT      installed plugin root (default
-#                          .tessl/plugins/gamussa/coding-policy; tests override)
+#   --web-only  select only the two launch-readiness files.
+# Env: PLUGIN_MOUNT optionally selects a checkout root instead of adjacent templates.
 # Out:   one JSON object on stdout:
 #          {"ok": bool, "override": bool,
 #           "failures": [{"check": "<name>", "reason": "<text>"}, ...],
@@ -30,11 +31,15 @@ set -euo pipefail
 
 OVERRIDE_MODE=0
 WEB_MODE=0
+WEB_ONLY=0
+EXISTING_SECRET=0
 for arg in "$@"; do
   case "$arg" in
+    --existing-secret) EXISTING_SECRET=1 ;;
     --override) OVERRIDE_MODE=1 ;;
     --web) WEB_MODE=1 ;;
-    *) echo "error: unknown argument '$arg' (only --override and --web are recognized)" >&2; exit 2 ;;
+    --web-only) WEB_MODE=1; WEB_ONLY=1 ;;
+    *) echo "error: unknown argument '$arg'" >&2; exit 2 ;;
   esac
 done
 OVERRIDE_JSON="false"; (( OVERRIDE_MODE == 1 )) && OVERRIDE_JSON="true"
@@ -45,7 +50,11 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 
-PLUGIN_MOUNT="${PLUGIN_MOUNT:-.tessl/plugins/gamussa/coding-policy}"
+if [[ -n "${PLUGIN_MOUNT:-}" ]]; then
+  TEMPLATE_DIR="$PLUGIN_MOUNT/skills/onboard-repo/templates"
+else
+  TEMPLATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/templates"
+fi
 CODEX_AUTH_FILE="${CODEX_AUTH_FILE:-$HOME/.codex/auth.json}"
 TARGETS=(
   ".github/workflows/review-codex.yml"
@@ -56,6 +65,10 @@ TARGETS=(
   ".github/codex-review/assert-no-secret-leak.sh"
 )
 TEMPLATES=(review-codex.yml.md prompt.md schema.json post-review.sh mask-secrets.sh assert-no-secret-leak.sh)
+if (( WEB_ONLY == 1 )); then
+  TARGETS=()
+  TEMPLATES=()
+fi
 if (( WEB_MODE == 1 )); then
   TARGETS+=(".github/workflows/launch-readiness.yml" ".github/launch-readiness/check.sh")
   TEMPLATES+=(launch-readiness.yml.md launch-readiness.sh)
@@ -99,8 +112,9 @@ check_codex_auth() {
   # `auth_mode` from a ChatGPT login, so absent reads as unstated, and only an
   # explicit other mode (`apikey`) rejects.
   local verdict
-  if ! verdict=$(jq -r '
-      if (.auth_mode // "chatgpt") != "chatgpt" then "mode:" + (.auth_mode | tostring)
+  if ! verdict=$(jq -rs '
+      if length != 1 then error("expected one credential") else .[0] end |
+      if has("auth_mode") and .auth_mode != "chatgpt" then "wrong-mode"
       elif ((.tokens.refresh_token? // "") | type) != "string" or (.tokens.refresh_token? // "") == "" then "no-refresh-token"
       else "ok" end' "$CODEX_AUTH_FILE" 2>/dev/null); then
     verdict="unreadable"
@@ -112,11 +126,11 @@ check_codex_auth() {
 
 check_templates_present() {
   local t missing=()
-  for t in "${TEMPLATES[@]/#/${PLUGIN_MOUNT}/skills/onboard-repo/templates/}"; do
+  for t in "${TEMPLATES[@]/#/${TEMPLATE_DIR}/}"; do
     [[ -f "$t" ]] || missing+=("$t")
   done
   (( ${#missing[@]} == 0 )) \
-    || push_failure "templates-present" "Template(s) not found: ${missing[*]} — run 'tessl install gamussa/coding-policy' first"
+    || push_failure "templates-present" "Template(s) not found: ${missing[*]} — restore the missing templates from the coding-policy package"
 }
 
 check_targets() {
@@ -131,20 +145,24 @@ check_targets() {
   done
   if (( OVERRIDE_MODE == 0 )); then
     (( ${#present[@]} == 0 )) \
-      || push_failure "targets-absent" "Reviewer file(s) already present: ${present[*]} — re-run the skill in upgrade mode (--override) to refresh them"
+      || push_failure "targets-absent" "Workflow file(s) already present: ${present[*]} — re-run the skill in upgrade mode (--override) to refresh them"
   else
     (( ${#dirty[@]} == 0 )) \
       || push_failure "targets-clean" "Uncommitted changes on: ${dirty[*]} — commit, stash, or discard them before the upgrade overwrites these files"
     (( ${#present[@]} > 0 )) \
-      || push_warning "targets-absent" "No prior reviewer files found; --override will behave like a fresh install"
+      || push_warning "targets-absent" "No prior workflow files found; --override will behave like a fresh install"
   fi
 }
 
 main() {
   check_git_worktree
-  check_origin_remote
-  check_gh
-  check_codex_auth
+  if (( WEB_ONLY == 0 )); then
+    check_origin_remote
+    check_gh
+    if (( OVERRIDE_MODE == 0 && EXISTING_SECRET == 0 )); then
+      check_codex_auth
+    fi
+  fi
   check_templates_present
   check_targets
 

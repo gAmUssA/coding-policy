@@ -8,7 +8,7 @@
 #   2. install refuses when a target exists (exit 1, no other file written).
 #   3. override overwrites a changed target and reports "overwritten".
 #   4. override re-run with identical content is a no-op ("unchanged").
-#   5. missing template -> exit 1 naming tessl install; nothing written.
+#   5. missing template -> exit 1 naming template recovery; nothing written.
 #   6. write failure mid-run restores prior targets (read-only dir).
 #   7. bad argument -> exit 2.
 #   8. --web adds the launch-readiness workflow and check; plain install never does.
@@ -89,7 +89,7 @@ main() {
   # 5. missing template -> exit 1, nothing written
   MOUNT_C="$TMP/mount-c"; mkmount "$MOUNT_C" v3; rm "$MOUNT_C/skills/onboard-repo/templates/schema.json"
   mkrepo "$TMP/r5"; ERR="$(cd "$TMP/r5" && PLUGIN_MOUNT="$MOUNT_C" bash "$SCRIPT" 2>&1 >/dev/null)"; RC=$?
-  if [[ $RC -eq 1 ]] && grep -q 'tessl install gamussa/coding-policy' <<<"$ERR" && none_present "$TMP/r5"; then pass; else fail "missing template: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 1 ]] && grep -q 'restore the missing templates' <<<"$ERR" && none_present "$TMP/r5"; then pass; else fail "missing template: RC=$RC ERR=$ERR"; fi
 
   # 6. write failure restores prior targets: make a LATER target read-only so
   #    the earlier ones are already overwritten when the write fails.
@@ -120,7 +120,7 @@ main() {
   MOUNT_D="$TMP/mount-d"; mkmount "$MOUNT_D" v4; rm "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.sh" || { echo "fatal: could not remove the fixture template" >&2; exit 2; }
   [[ ! -e "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.sh" && -f "$MOUNT_D/skills/onboard-repo/templates/launch-readiness.yml.md" ]] || { echo "fatal: fixture mount is not as built" >&2; exit 2; }
   mkrepo "$TMP/r9"; ERR="$(cd "$TMP/r9" && PLUGIN_MOUNT="$MOUNT_D" bash "$SCRIPT" --web 2>&1 >/dev/null)"; RC=$?
-  if [[ $RC -eq 1 ]] && grep -q 'tessl install gamussa/coding-policy' <<<"$ERR" && none_present "$TMP/r9"; then pass; else fail "web missing template: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 1 ]] && grep -q 'restore the missing templates' <<<"$ERR" && none_present "$TMP/r9"; then pass; else fail "web missing template: RC=$RC ERR=$ERR"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi

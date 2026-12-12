@@ -7,21 +7,19 @@
 #   .github/codex-review/mask-secrets.sh      — log-masks the credential
 #   .github/codex-review/assert-no-secret-leak.sh — refuses a leaking review
 #
-# Templates live under the plugin mount. The workflow template carries a `.md`
-# shim extension: tessl packaging ships only .md/.sh/.json/.py, so a bare
-# `.yml` never reaches the installed plugin. The shim is stripped on write.
+# The packaged workflow templates lose their .md suffix on write.
 #
 # Every target is snapshotted before any write and restored if a later write
 # fails, so a partial run never leaves a half-written reviewer.
 #
-# Usage: scaffold.sh [--override] [--web]
+# Usage: scaffold.sh [--override] [--web|--web-only]
 #   --override   overwrite existing targets (upgrade). Install mode refuses
 #                when any target already exists.
 #   --web        also scaffold the static launch-readiness gate for a web repo:
 #                  .github/workflows/launch-readiness.yml
 #                  .github/launch-readiness/check.sh
-# Env:   PLUGIN_MOUNT   installed plugin root (default
-#                       .tessl/plugins/gamussa/coding-policy; tests override)
+#   --web-only  select only the two launch-readiness files.
+# Env: PLUGIN_MOUNT optionally selects a checkout root instead of adjacent templates.
 # Out:   one JSON object on stdout:
 #          {"state":"scaffolded|no-op","override":bool,
 #           "files":[{"target":"...","action":"created|overwritten|unchanged"}]}
@@ -32,19 +30,24 @@ set -euo pipefail
 
 OVERRIDE_MODE=0
 WEB_MODE=0
+WEB_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --override) OVERRIDE_MODE=1 ;;
     --web) WEB_MODE=1 ;;
-    *) echo "error: unknown argument '$arg' (only --override and --web are recognized)" >&2; exit 2 ;;
+    --web-only) WEB_MODE=1; WEB_ONLY=1 ;;
+    *) echo "error: unknown argument '$arg'" >&2; exit 2 ;;
   esac
 done
 
 command -v jq >/dev/null 2>&1 \
   || { echo "error: jq is not installed; install with 'brew install jq' (macOS) or 'apt install jq' (Debian/Ubuntu) and re-run" >&2; exit 2; }
 
-PLUGIN_MOUNT="${PLUGIN_MOUNT:-.tessl/plugins/gamussa/coding-policy}"
-TEMPLATE_DIR="${PLUGIN_MOUNT}/skills/onboard-repo/templates"
+if [[ -n "${PLUGIN_MOUNT:-}" ]]; then
+  TEMPLATE_DIR="$PLUGIN_MOUNT/skills/onboard-repo/templates"
+else
+  TEMPLATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/templates"
+fi
 # "<source under TEMPLATE_DIR>:<target in the consumer repo>"
 MANIFEST=(
   "review-codex.yml.md:.github/workflows/review-codex.yml"
@@ -54,6 +57,9 @@ MANIFEST=(
   "mask-secrets.sh:.github/codex-review/mask-secrets.sh"
   "assert-no-secret-leak.sh:.github/codex-review/assert-no-secret-leak.sh"
 )
+if (( WEB_ONLY == 1 )); then
+  MANIFEST=()
+fi
 if (( WEB_MODE == 1 )); then
   MANIFEST+=(
     "launch-readiness.yml.md:.github/workflows/launch-readiness.yml"
@@ -93,11 +99,11 @@ main() {
     [[ -e "$target" ]] && present+=("$target")
   done
   if (( ${#missing[@]} > 0 )); then
-    echo "error: template(s) not found: ${missing[*]} — run 'tessl install gamussa/coding-policy' first" >&2
+    echo "error: template(s) not found: ${missing[*]} — restore the missing templates from the coding-policy package" >&2
     exit 1
   fi
   if (( OVERRIDE_MODE == 0 && ${#present[@]} > 0 )); then
-    echo "error: reviewer file(s) already exist: ${present[*]} — re-run with --override to refresh them" >&2
+    echo "error: workflow file(s) already exist: ${present[*]} — re-run with --override to refresh them" >&2
     exit 1
   fi
 

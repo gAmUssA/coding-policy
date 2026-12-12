@@ -1,13 +1,13 @@
 ---
 # cp-pfiu
 title: 'onboard-repo: separate coding policy setup from reviewer enrollment'
-status: todo
+status: completed
 type: feature
 priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T02:26:17Z
+updated_at: 2026-12-12T15:27:32Z
 ---
 
 Installing coding guidance should work without opting a project into a hosted reviewer. Preserve the full automated path when review is requested.
@@ -20,9 +20,13 @@ Installing coding guidance should work without opting a project into a hosted re
 
 ## Acceptance
 
-- [ ] Map “install the policy” to guidance only. Skip reviewer files, hosted credentials and reviewer-specific checks. Keep install and upgrade idempotent.
-- [ ] For explicit reviewer enrollment, resolve the intended repo and authority before writing a credential. Refreshing templates should leave a working secret alone. A web check alone should require no Codex credential.
-- [ ] Test both paths with fake gh and a fixture credential. Assert zero secret writes for guidance only, web only, an ordinary refresh and an unauthorized target.
-- [ ] Carry the distinction into cp-7dfu and keep cp-l3pv separate. Adding Beans or deriving historical ADRs should not become a prerequisite for using the policy.
+- [x] Map “install the policy” to guidance only. Skip reviewer files, hosted credentials and reviewer-specific checks. Keep install and upgrade idempotent.
+- [x] For explicit reviewer enrollment, resolve the intended repo and authority before writing a credential. Refreshing templates should leave a working secret alone. A web check alone should require no Codex credential.
+- [x] Test both paths with fake gh and a fixture credential. Assert zero secret writes for guidance only, web only, an ordinary refresh and an unauthorized target.
+- [x] Carry the distinction into cp-7dfu and keep cp-l3pv separate. Adding Beans or deriving historical ADRs should not become a prerequisite for using the policy.
 
 From the solo workflow review cp-lfkf at 23349d9.
+
+## Summary of Changes
+
+ADR 0070 separates ACR guidance, web and opt-in reviewer setup. The setup harness passed 27 cases with fake GitHub and fixture credentials. Verified local ACR repeat installs and web scaffolding across Codex, Claude Code, Cursor, Grok and Antigravity with its Codex host. Updated cp-7dfu without adding adoption prerequisites.

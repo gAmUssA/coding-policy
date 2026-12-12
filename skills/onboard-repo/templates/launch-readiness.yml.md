@@ -1,8 +1,8 @@
 name: Launch Readiness
 
 # Static launch-readiness checks on the built site, on every pull request.
-# Scaffolded by the coding-policy `onboard-repo` skill (`scaffold.sh --web`);
-# refresh it with `--web --override` rather than editing by hand.
+# Scaffolded by the coding-policy `onboard-repo` skill (`setup.sh web`);
+# refresh it with `setup.sh web --override` rather than editing by hand.
 #
 # Set BUILD_COMMAND and WEB_ROOT for this repo. WEB_ROOT is the built output
 # directory (dist, build, public), never raw templates. An error finding or an

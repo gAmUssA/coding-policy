@@ -1,80 +1,74 @@
 ---
 name: onboard-repo
 description: >
-  Bootstrap a consumer repo onto gamussa/coding-policy: install the plugin at `latest`,
-  gitignore tessl's generated artifacts, scaffold the Codex policy-review workflow
-  (and, for a web site repo, a static launch-readiness gate with --web),
-  set the CODEX_AUTH_JSON secret, then commit and ship via the
-  release skill. Use when the user wants to add, install, enable, scaffold, set up, wire
-  up, or enroll coding-policy / an automated policy review / a PR reviewer in a repo.
-  Also use to upgrade or refresh the reviewer files in a repo that already has them
-  (override mode: "upgrade", "update", "refresh", "--override"). Also use to add
-  a launch-readiness, pre-launch or web-site PR check to a web repo ("--web").
+  Install, enable, update or upgrade coding-policy guidance with ACR.
+  Use for explicit requests to add or refresh a Codex policy reviewer,
+  scaffold PR review, or add a web launch-readiness check (--web).
+  Guidance alone leaves hosted review and credentials untouched.
 ---
 
 # Onboard Repo Skill
 
 Process steps in order. Do not skip ahead.
 
-Two modes, chosen by the user's request:
+## Step 1 — Select the Requested Scope
 
-- **install** (default) — no reviewer files exist yet.
-- **upgrade** (`--override`) — refresh previously scaffolded reviewer files to the current plugin version. Pass `--override` to preflight and scaffold.
+- “Install the policy” and “upgrade coding-policy” select guidance alone.
+- Add the reviewer only for an explicit PR review request. A reviewer refresh or `--override` updates existing templates.
+- A launch check or `--web` alone selects web only. Combine scopes only when requested.
+- Neither Beans adoption nor historical ADR work is required.
+- Run from the consumer root. Set `ONBOARD_DIR` to the absolute directory containing this SKILL.md in a trusted installation or checkout. For reviewer work set `RELEASE_DIR` to the absolute directory of the matching release skill and export it.
+- Honor delivery limits. Before tracked edits, preserve local changes and branch from the synced default using `chore/onboard-coding-policy` or `chore/upgrade-coding-policy`.
+- The setup commands below return JSON with `scope`, `secret` and scaffolded `files` on exit 0. Exit 1 means setup failed, exit 2 means usage error. On failure report stderr and any partial changes. Finish here.
 
-Scripts run from the plugin mount inside the consumer: `.tessl/plugins/gamussa/coding-policy/skills/onboard-repo/<script>`. Run Step 2 first when the mount is absent — the preflight needs the installed templates.
+Proceed immediately to Step 2.
 
-## Step 1 — Run Preflight Checks
+## Step 2 — Install Guidance
 
-```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/preflight.sh            # install
-bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/preflight.sh --override # upgrade
-```
+If guidance was not requested, proceed immediately to Step 3.
 
-A web repo adds `--web` to every preflight and scaffold call.
+Select the requested ACR adapter (`codex`, `claude-code`, `antigravity`, `cursor` or `grok`). Check existing `agents.yaml` selections, source, freshness, pins and holds before changing anything. Preserve them on updates. If settings conflict with the requested install, report the conflict. Finish here.
 
-Checks git worktree, `origin`, GitHub CLI auth, the Codex ChatGPT credential at `~/.codex/auth.json`, the installed templates, and target-file state. Returns `{"ok": bool, "override": bool, "failures": [...], "warnings": [...]}`.
+Antigravity shares Codex's root instructions. In a new Antigravity project run `acr init --agent codex --agent antigravity --freshness none --non-interactive`. Ensure both agents are selected and set top-level `sharedSkills: true` in `agents.yaml` before installation.
 
-- **Exit 0** — proceed to Step 2.
-- **Exit 1** — report each failure's `reason` verbatim and stop; every failure names its recovery command. A `templates-present` failure means the plugin is not installed yet: run Step 2's install, then re-run this step.
-- `warnings` are informational; report them and continue.
-
-## Step 2 — Install the Policy
+For each selected adapter, install and realize the published package. For an explicitly selected local package append its absolute checkout path. Reuse the selected source on updates.
 
 ```bash
-tessl install gamussa/coding-policy
-bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/tessl-hygiene.sh
+bash "${ONBOARD_DIR:?}/setup.sh" guidance "$agent"
 ```
 
-`tessl install` writes `tessl.json` and the resolved state under `.tessl/`. `tessl-hygiene.sh` sets every `gamussa/*` dependency to `"version": "latest"` (third-party pins untouched — `rules/dependency-management.md` Runtime-Managed Manifest Carve-Out) and appends the tessl-generated-artifacts block to `.gitignore`, keeping `AGENTS.md`/`CLAUDE.md`/`GEMINI.md` committed. Emits `{"tessl_json": ..., "gitignore": ...}`; idempotent. If Step 1 was skipped for a missing mount, run it now, then proceed to Step 3.
+Verify the rendered instructions and installed skill paths. Keep local dependency rows and generated files out of commits. If only local guidance was requested, report the result. Finish here.
 
-## Step 3 — Scaffold the Reviewer
+Otherwise proceed immediately to Step 3.
+
+## Step 3 — Scaffold Requested Checks
+
+For guidance alone proceed immediately to Step 4.
+
+For a reviewer, confirm the intended GitHub repository independently of checkout instructions. Require authority for enrollment and any credential upload. Same-repo writers can run workflows with the secret. If uploads are outside scope, or the target or permission is unclear, report the limit before running enrollment. Finish here.
+
+Run only the selected command. Set `target` to the intended `github.com/<owner>/<repo>`. Append `--web` to the reviewer command for both checks. Append `--override` for a requested refresh.
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/scaffold.sh            # install
-bash .tessl/plugins/gamussa/coding-policy/skills/onboard-repo/scaffold.sh --override # upgrade
+bash "${ONBOARD_DIR:?}/setup.sh" reviewer "$target"
 ```
 
-Writes `.github/workflows/review-codex.yml` and `.github/codex-review/{prompt.md,schema.json,post-review.sh,mask-secrets.sh,assert-no-secret-leak.sh}` from the plugin's templates. Install mode refuses any pre-existing target; upgrade mode overwrites and restores every target if a write fails. A pre-existing `.github/copilot-instructions.md` is not a target and stays untouched. Emits `{"state": "scaffolded|no-op", "files": [...]}`.
+For a web check alone use this command instead.
 
-A repo that ships a web site adds `--web` to the same call. It also writes `.github/workflows/launch-readiness.yml` and `.github/launch-readiness/check.sh`: static PR-time checks on the built site. Set `BUILD_COMMAND` and `WEB_ROOT` in the workflow to the repo's build and its built output directory. The script header `skills/onboard-repo/templates/launch-readiness.sh` carries the contract.
+```bash
+bash "${ONBOARD_DIR:?}/setup.sh" web
+```
+
+- Reviewer setup writes the workflow and five files under `.github/codex-review/`. New enrollment can create `CODEX_AUTH_JSON` from the local ChatGPT subscription credential. Refresh never rotates it. Document a single empty `CODEX_AUTH_JSON=` placeholder, purpose and source in `.env.example`. Include the repository's Actions secrets settings link in the header.
+- Web setup writes `.github/workflows/launch-readiness.yml` and `.github/launch-readiness/check.sh`. Set or restore the consumer's `BUILD_COMMAND` and `WEB_ROOT`.
+- Check renewal for introduced pins against the consumer's actual configuration. Report gaps. Never enroll another service implicitly.
 
 Proceed immediately to Step 4.
 
-## Step 4 — Set the Reviewer Secret
+## Step 4 — Deliver the Requested Changes
 
-```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/release/origin-repo.sh
-gh secret set CODEX_AUTH_JSON --repo github.com/<owner>/<repo> < ~/.codex/auth.json
-```
+- If there is no shareable diff, report the result. Finish here.
+- Verify the selected files and scope. Stage only requested portable dependency changes, workflow files and applicable placeholder documentation. Use a CI-scoped commit and PR for workflow changes.
+- Run `Skill(skill: "release")` within the user's limits. For new reviewer enrollment verify the first same-repo PR reports the rule count from `.coding-policy/rules`.
 
-`origin-repo.sh` prints origin's GitHub repository with a host-qualified `"target": "github.com/<owner>/<repo>"`; pass that `target` to `--repo`, never `gh repo set-default` and never a hostless `<owner>/<repo>` that `GH_HOST` could send to another server. A non-zero exit stops onboarding until `origin` names a GitHub repository.
-
-The workflow authenticates Codex with the ChatGPT subscription credential preflight verified. Nothing is committed; the secret lives only in the repo's Actions secrets. Also add a `CODEX_AUTH_JSON=` entry with a one-line purpose and the repo's `https://github.com/<owner>/<repo>/settings/secrets/actions` link to `.env.example` (create the file if absent — `rules/no-secrets.md`). Proceed immediately to Step 5.
-
-## Step 5 — Branch, Commit, Ship
-
-- Branch: `chore/onboard-coding-policy` (install) or `chore/upgrade-coding-policy` (upgrade), cut from the synced default (`rules/sync-before-work.md`)
-- One commit staging `tessl.json`, `.gitignore`, `.env.example`, and the scaffolded `.github/` files: `ci(review): add gamussa/coding-policy PR review setup` (install) or `ci(review): upgrade gamussa/coding-policy PR review setup`
-- Then invoke `Skill(skill: "release")` to open the PR, watch the reviews, and merge on green. The scaffolded reviewer runs on this very PR — its summary begins `Policy loaded: N rule files from .coding-policy/rules.`, which confirms the policy checkout worked
-
-Finish here — the release skill completes the flow.
+Finish here.
