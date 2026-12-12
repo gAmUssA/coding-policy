@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T03:31:59Z
+updated_at: 2026-12-12T04:09:24Z
 parent: cp-7dfu
 ---
 
@@ -35,3 +35,9 @@ Consumer path check under rule: skill-authoring, Typed Calls and Script Referenc
 - [x] ci-safety trimmed 7,390 -> 2,231 B (details in skills/release/references/ci-safety-details.md); ADR 0066
 - [ ] testing-standards, context-artifacts, dependency-management, skill-authoring, stateful-artifacts, error-handling, language-diagnostics, review-severity, script-delegation, then the smaller rules
 - [ ] budget guardrails, docs/codex-setup.md counts, clean tagged dry run
+
+
+
+## Status 2026-12-12 (MVP stop)
+- ci-safety trimmed 7,390 -> 3,828 B keeping every directive and both carve-outs' preconditions; the first cut to 2,231 B was refused by review because it moved requirements into a reference.
+- Finding: with every MUST/NEVER and carve-out precondition kept in the rule, the 22 KB rendered target is not reachable by moving prose alone (30 rules would need to average about 730 B). Two paths need the operator: (1) allow binding detail and carve-out preconditions to live in skill references with a pointer in the rule (changes context-artifacts 'Keep carve-out preconditions in full'), or (2) accept fewer or merged rules. Parked; the ACR switch stays off.
