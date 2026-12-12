@@ -3,7 +3,7 @@
 The sequence behind `skills/rex-teamlead/SKILL.md` Step 21. Every worker here
 is read-only: it spawns with `--read-only` and `--ref <candidate>` from an agent
 kind other than the developer's. `<cmd>` below is
-`bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh`.
+`bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh"`.
 
 ## Names
 

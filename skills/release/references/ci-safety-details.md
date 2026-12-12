@@ -7,7 +7,6 @@ Procedures and mechanics behind `rules/ci-safety.md`. The rule keeps the directi
 - After every push, watch the CI run to completion — never assume it will pass
 - If CI fails, inspect the logs immediately, fix the issue, and push again
 - A task is not done until CI is green
-- A PR with no hosted check and no enrolled reviewer is green only on local checks run on its exact head (`skills/release/watch-pr-reviews.sh` `local_checks_required`)
 - Watch the event, not a stopwatch: bind the watch to the terminal signal it awaits — a run's `conclusion`, a review verdict posted — never to an agent-chosen elapsed time
 - Poll interval and give-up budget are script-owned constants, never numbers an agent picks per run
 - Never wrap a watch in an invented wall-clock `timeout` — a watcher gives up only at its own documented budget

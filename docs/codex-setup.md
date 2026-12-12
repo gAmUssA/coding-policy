@@ -1,14 +1,14 @@
 # Codex installation
 
-The native Codex plugin is `gamussa-coding-policy`. The Tessl registry name remains `gamussa/coding-policy`.
+The native Codex plugin is `gamussa-coding-policy`. Daily use needs no Tessl install.
 
 ## Install
 
 1. Use Codex's `plugin-creator` skill with this repository's absolute path. Ask it to add the existing plugin to the personal marketplace, preserve its files and existing entries, and install it.
 2. Keep the complete plugin directory at `~/plugins/gamussa-coding-policy`. Register `./plugins/gamussa-coding-policy` in `~/.agents/plugins/marketplace.json` with installation policy `AVAILABLE`, authentication policy `ON_INSTALL`, and category `Productivity`. Preserve the marketplace's existing name and display name.
 3. Install with `codex plugin add gamussa-coding-policy@personal`, substituting the marketplace's actual name when it differs.
-4. Open `/hooks` in Codex and review the seven plugin hook handlers. Trust the definitions you intend to run.
-5. Start a new thread. Confirm the four skills appear and the policy-loading hook identifies this plugin's installed version and rule paths.
+4. Open `/hooks` in Codex and review the eight plugin hook handlers. Trust the definitions you intend to run.
+5. Start a new thread. Confirm the three skills appear and the policy-loading hook identifies this plugin's installed version and rule paths.
 
 Requirements: macOS, Linux, or WSL with Bash and `jq`. The existing hook scripts retain their documented tool requirements and diagnostics. The onboarding skill still installs Tessl in consumer repositories. Choose one installation path for a Codex environment to avoid duplicate hook execution.
 
@@ -17,7 +17,7 @@ Requirements: macOS, Linux, or WSL with Bash and `jq`. The existing hook scripts
 - `.codex-plugin/plugin.json` discovers the same `skills/` tree used by Tessl.
 - `hooks/hooks.json` registers the Codex handlers without changing Tessl's registrations.
 - `hooks/codex-session-start.sh` reads the rule list and version from `.tessl-plugin/plugin.json`. It names each packaged rule and its scope and directs the agent to read always-on rules before repository work.
-- The adapter's context maps references to co-shipped `.tessl/plugins/gamussa/coding-policy` files to the installed Codex root. Explicit Tessl installation and dependency operations retain their original meaning.
+- The adapter's context keeps git and gh in the consumer checkout and maps bare `skills/` links and co-shipped `.tessl/plugins/gamussa/coding-policy` files to the installed Codex root. Explicit Tessl installation and dependency operations retain their original meaning.
 - The adapter runs each SessionStart hook listed in `hooks/session-start-hooks.txt` and translates its `additionalContext` output. Codex runs them as separate handlers; Tessl-configured agents run the same list through `hooks/session-start.sh`. The original Stop scripts already emit native Codex output and run directly.
 - Installing the plugin does not grant hook trust. Until the hooks are trusted, skills are available but automatic rule discovery and lifecycle checks do not run.
 

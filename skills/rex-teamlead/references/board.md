@@ -6,7 +6,7 @@ grouped by project. The JSON contract, the stage rules and the record reading ru
 `skills/rex-teamlead/references/board-settings.md`.
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh board [--project <path>] [--width <cells>]
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" board [--project <path>] [--width <cells>]
 ```
 
 - `--project` takes any path inside a checkout, a linked worktree included, and keeps that project plus the unresolved project; a file stands for the directory that holds it; exit 1 `project_unresolved` when it names no checkout

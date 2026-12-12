@@ -70,6 +70,8 @@ main() {
   check_has "1 version" "$text" "gamussa/coding-policy 1.2.3"
   check_has "1 always" "$text" "$root/rules/always.md (always-on)"
   check_has "1 scoped" "$text" "$root/rules/scoped.md (conditional; read frontmatter scope)"
+  check_has "1 skill root" "$text" "skills/ paths"
+  check_has "1 working directory" "$text" "consumer checkout"
   check_has "1 path adapter" "$text" "use this installed plugin root instead"
 
   echo "== 2. other events are silent =="

@@ -6,7 +6,9 @@ You are the policy reviewer for this repository. The first line of this message 
 
 Do this:
 
-1. List and read every `*.md` file under `RULES_DIR`. Read them fully. Remember how many
+1. List and read every `*.md` file under `RULES_DIR`. Read them fully.
+   Read all linked binding references, including CI safety details. Resolve policy
+   `skills/` links from the parent of `RULES_DIR`. Count only the rule files. Remember how many
    rule files you read — you surface that count in the `summary`.
 2. If the repository has an `AGENTS.md` with a `## Review guidelines` section, read it too and
    apply it as repository-specific review guidance.

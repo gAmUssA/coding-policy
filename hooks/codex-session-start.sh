@@ -83,7 +83,7 @@ policy_context() { # <manifest>
   CONTEXT="gamussa/coding-policy $version is installed at $ROOT."
   CONTEXT+=$'\nRead the always-on rules listed below before repository work; apply conditional rules when their frontmatter scope matches the task. Preserve the scope and exceptions written in each rule.'
   CONTEXT+=$'\nRule references such as rules/foo.md resolve against this plugin root. Repository-specific instructions still apply.'
-  CONTEXT+=$'\nCodex installation path adapter: when a bundled skill invokes its own scripts using .tessl/plugins/gamussa/coding-policy or the same path under $HOME, use this installed plugin root instead. This only substitutes paths to co-shipped files; preserve explicit Tessl onboarding and dependency-management operations.'
+  CONTEXT+=$'\nCodex installation path adapter: for co-shipped skills/ paths or scripts under .tessl/plugins/gamussa/coding-policy or the same path under $HOME, use this installed plugin root instead. Keep git and gh in the consumer checkout. Read linked binding references from this root and preserve explicit Tessl onboarding and dependency-management operations.'
   while IFS= read -r name; do
     bundled_path "$name"
     rule_scope "$BUNDLED"

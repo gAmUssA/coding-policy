@@ -98,8 +98,18 @@ main() {
 
   # 8. the repo's own rules at the script's budget
   run "" ""
-  if [[ $RC -eq 0 ]] && jq -e '.within_budget == true and .budget_bytes == 95000' <<<"$OUT" >/dev/null; then pass
+  if [[ $RC -eq 0 ]] && jq -e '.within_budget == true and .budget_bytes == 20000 and all(.files[]; .bytes <= 1600)' <<<"$OUT" >/dev/null; then pass
   else fail "repo rules: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  # Each rule must point inside a skill that ships its binding text.
+  local root rule ref
+  root="$(dirname "$SCRIPT")/.."
+  for rule in "$root"/rules/*.md; do
+    ref=$(grep -Eo 'skills/[a-z-]+/references/rules/[a-z-]+[.]md' "$rule")
+    if [[ "${ref##*/}" == "${rule##*/}" && -s "$root/$ref" ]] &&
+       grep -Fqx "      path: ${ref%/references/*}" "$root/agent-plugin.yaml"; then pass
+    else fail "missing or undeclared binding reference for $rule"; fi
+  done
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} of $((PASS+FAIL)) checks" >&2; exit 1; fi
