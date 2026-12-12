@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Load scoped tracking guidance and CLI commands for Beans repositories.
 # SessionStart stays silent outside these repositories.
+#
+# Shared SessionStart constraints
 #   - Informative only. Never blocks (always exits 0), never exits 2.
 #   - No `Session-start status —` marker: the payload is agent instructions, not
 #     a status the agent relays to the user (rules/hook-action-reporting.md).

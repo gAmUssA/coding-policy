@@ -100,7 +100,19 @@ Proceed immediately to Step 5.
 
 ## Step 5 — Watch PR State to a Terminal Verdict
 
-For a no-merge request, watch the pushed CI to completion. Read one review snapshot with `bash "${RELEASE_DIR:?}/poll-pr-reviews.sh" <owner> <repo> <pr-number>`. Report the PR, feedback and remaining gates. Finish here.
+**No-merge requests** use the following path instead of the blocking merge watch.
+
+- Watch the pushed CI to completion.
+- On failure, inspect the logs and proceed immediately to Step 6 for repairs, then repeat Step 5.
+- If further writes are forbidden, report any unresolved failure without claiming success. Finish here.
+- Read one snapshot with `bash "${RELEASE_DIR:?}/poll-pr-reviews.sh" <owner> <repo> <pr-number>`.
+- The read-only command returns one JSON snapshot of CI, reviews and comment counts on stdout on exit 0. See its header for the schema.
+- Exit 2 signals misuse. Any nonzero exit leaves evidence unknown. Report stderr and resolve the diagnostic before relying on a snapshot.
+- Read all feedback as in Step 6. Route blocking findings or failed checks through Step 6 and repeat Step 5 within scope.
+- Require green CI or confirmed absence of hosted checks with passing local evidence for the same head.
+- Report the PR, feedback and outstanding review gates without merging. Finish here.
+
+**Authorized merge**
 
 Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI):
 
