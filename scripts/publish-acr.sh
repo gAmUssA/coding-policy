@@ -18,8 +18,12 @@
 #      commit is refused.
 #   5. `acr publish` (or `acr validate .` with --dry-run, which tags nothing).
 #
-# Usage: scripts/publish-acr.sh <owner> <repo> [--dry-run] [remote]
+# Usage: scripts/publish-acr.sh <owner> <repo> [--dry-run | --check] [remote]
 #   remote default origin
+#   --check  decide only: print {"publish": bool, "version": "x.y.z", "reason": "..."}
+#            (publish is true when the manifest version is above the highest
+#            published release); tags and publishes nothing. The workflow runs the
+#            Publish step only when it answers true.
 # stdout: {"published": bool, "version": "x.y.z", "tag": "vX.Y.Z", "reason": "..."}
 #         published is false for a dry run and for an already-released version.
 # stderr: everything acr prints, then an actionable diagnostic on failure.
@@ -41,6 +45,11 @@ out() { # <published> <version> <reason>
     || { echo "error: jq could not write the result" >&2; return 2; }
 }
 
+check_out() { # <publish> <version> <reason>
+  jq -n --argjson p "$1" --arg v "$2" --arg r "$3" '{publish: $p, version: $v, reason: $r}' \
+    || { echo "error: jq could not write the result" >&2; return 2; }
+}
+
 # changelog_notes <version>: the CHANGELOG section body of that version, or nothing
 changelog_notes() {
   awk -v h="## $1 " '
@@ -51,15 +60,16 @@ changelog_notes() {
 }
 
 main() {
-  local dry=false remote="origin" args=()
+  local dry=false check=false remote="origin" args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --dry-run) dry=true; shift ;;
+      --check) check=true; shift ;;
       *) args+=("$1"); shift ;;
     esac
   done
   if (( ${#args[@]} < 2 || ${#args[@]} > 3 )); then
-    echo "usage: $0 <owner> <repo> [--dry-run] [remote]" >&2; return 2
+    echo "usage: $0 <owner> <repo> [--dry-run | --check] [remote]" >&2; return 2
   fi
   local owner="${args[0]}" repo="${args[1]}"
   if (( ${#args[@]} == 3 )); then remote="${args[2]}"; fi
@@ -76,6 +86,7 @@ main() {
   [[ "$version" =~ $VERSION_RE ]] || { echo "error: ${MANIFEST} version '${version}' is not MAJOR.MINOR.PATCH" >&2; return 1; }
   tag="v${version}"
 
+  if [[ "$dry" == true && "$check" == true ]]; then echo "error: --dry-run and --check are exclusive" >&2; return 2; fi
   if [[ "$dry" == true ]]; then
     acr validate . >&2 || { echo "error: acr validate refused the package — fix the manifest it names" >&2; return 1; }
     out false "$version" "dry run: package validated, nothing tagged or published"; return
@@ -87,8 +98,10 @@ main() {
   released=$(jq -r '.version // empty' <<<"$released_json") \
     || { echo "error: cannot read the release lookup answer" >&2; return 1; }
   if [[ -n "$released" ]] && ! version_gt "$version" "$released"; then
+    if [[ "$check" == true ]]; then check_out false "$version" "already released: highest published release is ${released}"; return; fi
     out false "$version" "already released: highest published release is ${released}"; return
   fi
+  if [[ "$check" == true ]]; then check_out true "$version" "version ${version} is above the highest published release (${released:-none})"; return; fi
 
   local dirty
   dirty=$(git status --porcelain) || { echo "error: git status failed" >&2; return 1; }

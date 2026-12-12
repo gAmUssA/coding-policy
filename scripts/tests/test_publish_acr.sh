@@ -14,6 +14,7 @@
 #   6. another tag at HEAD              -> exit 1
 #   7. acr publish fails                -> exit 1, tag remains, actionable stderr
 #   8. --dry-run                        -> acr validate only, nothing tagged
+#   8b. --check, version released / unreleased  -> publish false / true, nothing tagged or run
 #   9. release list unreadable          -> exit 1, nothing tagged, acr not run
 #  10. two version lines, bad usage     -> exit 1 / exit 2
 #
@@ -64,7 +65,7 @@ run() {
   OUT="$(cd "$d/work" && PATH="$d/bin:$PATH" bash "$SCRIPT" "$@" 2>"$TMP/err")"; RC=$?
   ERR="$(cat "$TMP/err")"
 }
-acr_log() { cat "$1/acr.log" 2>/dev/null || true; }
+acr_log() { if [[ -f "$1/acr.log" ]]; then cat "$1/acr.log"; fi; }
 remote_has() { git -C "$1/origin.git" rev-parse -q --verify "refs/tags/$2" >/dev/null 2>&1; }
 
 main() {
@@ -103,6 +104,11 @@ main() {
   repo "$TMP/8"; run "$TMP/8" acme demo --dry-run
   if [[ $RC -eq 0 ]] && jq -e '.published == false' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8/work" tag)" ]] \
     && [[ "$(acr_log "$TMP/8")" == "validate ." ]]; then pass; else fail "dry run: RC=$RC OUT=$OUT LOG=$(acr_log "$TMP/8")"; fi
+
+  repo "$TMP/8b" '[{"tag_name":"v1.2.3","draft":false}]'; run "$TMP/8b" acme demo --check
+  if [[ $RC -eq 0 ]] && jq -e '.publish == false' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8b/work" tag)" && -z "$(acr_log "$TMP/8b")" ]]; then pass; else fail "check released: RC=$RC OUT=$OUT"; fi
+  repo "$TMP/8c" '[{"tag_name":"v1.2.2","draft":false}]'; run "$TMP/8c" acme demo --check
+  if [[ $RC -eq 0 ]] && jq -e '.publish == true' <<<"$OUT" >/dev/null 2>&1 && [[ -z "$(git -C "$TMP/8c/work" tag)" && -z "$(acr_log "$TMP/8c")" ]]; then pass; else fail "check unreleased: RC=$RC OUT=$OUT"; fi
 
   repo "$TMP/9"; GH_EXIT=1 run "$TMP/9" acme demo
   if [[ $RC -eq 1 && -z "$(git -C "$TMP/9/work" tag)" && -z "$(acr_log "$TMP/9")" ]] && grep -q 'cannot read the published releases' <<<"$ERR"; then pass; else fail "release list: RC=$RC ERR=$ERR"; fi

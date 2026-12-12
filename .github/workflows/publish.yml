@@ -135,9 +135,27 @@ jobs:
           bash scripts/install-acr.sh "$ACR_VERSION" "$RUNNER_TEMP/acr-bin"
           echo "$RUNNER_TEMP/acr-bin" >> "$GITHUB_PATH"
 
+      # Publishes only a version above the highest published release, so a merge
+      # that assigned nothing leaves the `Publish` step skipped (no publication).
+      - name: Decide whether the version is unreleased
+        id: acr
+        if: vars.ACR_PUBLISH == 'true' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          out=$(bash scripts/publish-acr.sh "${REPO%%/*}" "${REPO#*/}" --check)
+          echo "$out"
+          if ! publish=$(jq -er 'if (.publish | type) == "boolean" then .publish else error("publish is not a boolean") end' <<<"$out"); then
+            echo "::error::publish-acr.sh --check gave no boolean 'publish' — re-run ALL jobs"
+            exit 1
+          fi
+          echo "publish=${publish}" >> "$GITHUB_OUTPUT"
+
       # The step is named `Publish` so skills/release/publish-outcome.sh classifies the run.
       - name: Publish
-        if: vars.ACR_PUBLISH == 'true' && github.event_name == 'push'
+        if: vars.ACR_PUBLISH == 'true' && github.event_name == 'push' && steps.acr.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           LANDED: ${{ steps.release.outputs.landed }}

@@ -207,11 +207,20 @@ skills/release/verify-moderation-cleared.sh <workspace> <plugin> "$CURRENT"
 
 `verify-publish-landed.sh` exits 0 only when the run concluded `success` AND the registry advanced past `PRE`. From `unpublished`, advancing means the registry shows a published version. `verify-moderation-cleared.sh` exits 0 only when the published version is installable. Its exit 1 means blocked or still pending at budget: an unconfirmed release, never reported as success.
 
-**GitHub tag/asset publication, workflow-tagged** — the assigning workflow tags the release commit and publishes in its own run. Resolve that run by the merge commit (as for an assign-on-merge repo with no channel), read the tag from the `chore(release): <version>` subject it pushed, and verify the release:
+**GitHub tag/asset publication, workflow-tagged** — the assigning workflow tags the release commit and publishes in its own run. Resolve that run by the merge commit, watch it to a terminal state, read the tag from the `chore(release): <version>` subject it pushed, and verify the release:
 
 ```bash
+merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
+run_json=$(skills/release/resolve-publish-run.sh <owner> <repo> "$merge_sha" "<assigning-workflow>") \
+  || { echo "Assigning run not resolved — see stderr" >&2; exit 1; }
+run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
+  || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
+gh run watch "$run_id" --repo github.com/<owner>/<repo>
+git fetch origin main && git log --format=%s "$merge_sha"..origin/main
 skills/release/verify-github-release.sh <owner> <repo> "v<version>" "$run_id"
 ```
+
+`<version>` is the one in the `chore(release):` subject the log lists; with no such subject nothing was assigned.
 
 A skipped `Publish` step is `no_publication` (`skills/release/publish-outcome.sh`), never a release.
 
