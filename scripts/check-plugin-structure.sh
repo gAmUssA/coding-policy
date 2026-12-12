@@ -20,7 +20,7 @@
 #   repo-dir  defaults to this script's repository; tests point it at a fixture.
 # stdout: {"ok": bool, "errors": ["..."]}
 # stderr: an actionable diagnostic on a setup error.
-# Exit:   0 clean; 1 one or more errors; 2 setup error (jq absent, no manifest).
+# Exit:   0 clean; 1 one or more errors; 2 setup error (jq absent or failing, no manifest).
 
 set -euo pipefail
 
@@ -84,7 +84,11 @@ main() {
   if ! jq -e . "$TESSL" >/dev/null 2>&1; then
     err "${TESSL} is not valid JSON"
   else
-    name=$(jq -r '.name // empty' "$TESSL"); version=$(jq -r '.version // empty' "$TESSL"); desc=$(jq -r '.description // empty' "$TESSL")
+    if ! name=$(jq -r '.name // empty' "$TESSL") || ! version=$(jq -r '.version // empty' "$TESSL") \
+      || ! desc=$(jq -r '.description // empty' "$TESSL"); then
+      echo "error: jq could not read name, version and description from ${TESSL} — check the file is a JSON object and re-run" >&2
+      return 2
+    fi
     [[ "$name" =~ $NAME_RE ]] || err "${TESSL}: name '${name}' is not <workspace>/<plugin> in lower case"
     [[ "$version" =~ $VERSION_RE ]] || err "${TESSL}: version '${version}' is not MAJOR.MINOR.PATCH"
     [[ -n "$desc" ]] || err "${TESSL}: description is empty"
@@ -133,10 +137,14 @@ main() {
 
   local out
   if (( ${#ERRORS[@]} == 0 )); then
-    jq -n '{ok: true, errors: []}'
+    jq -n '{ok: true, errors: []}' || { echo "error: jq could not write the report" >&2; return 2; }
     return 0
   fi
-  out=$(printf '%s\n' "${ERRORS[@]}" | jq -R . | jq -s '{ok: false, errors: .}')
+  if ! out=$(printf '%s\n' "${ERRORS[@]}" | jq -R . | jq -s '{ok: false, errors: .}'); then
+    echo "error: jq could not assemble the report — the errors follow on stderr" >&2
+    printf '%s\n' "${ERRORS[@]}" >&2
+    return 2
+  fi
   printf '%s\n' "$out"
   printf '%s\n' "${ERRORS[@]}" >&2
   return 1

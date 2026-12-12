@@ -10,6 +10,7 @@
 #   4. skill front matter without description    -> exit 1
 #   5. skill name differs from its directory     -> exit 1
 #   6. malformed tessl manifest                  -> exit 1, no crash
+#   6b. manifest valid JSON but not an object    -> exit 2, actionable stderr
 #   7. bad version and bad name                  -> exit 1, both reported
 #   8. codex version differs                     -> exit 1
 #   9. ACR version differs, declared path absent -> exit 1, both reported
@@ -85,6 +86,9 @@ main() {
 
   tree "$TMP/6"; printf '{not json' > "$TMP/6/.tessl-plugin/plugin.json"; run "$TMP/6"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("not valid JSON")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "bad json: RC=$RC OUT=$OUT"; fi
+
+  tree "$TMP/6b"; printf '[1]' > "$TMP/6b/.tessl-plugin/plugin.json"; run "$TMP/6b"
+  if [[ $RC -eq 2 && -z "$OUT" ]] && grep -q 'jq could not read' <<<"$ERR"; then pass; else fail "array manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   tree "$TMP/7"; printf '{"name":"Bad Name","version":"1.2","description":"d"}\n' > "$TMP/7/.tessl-plugin/plugin.json"; run "$TMP/7"
   if [[ $RC -eq 1 ]] && jq -e '(.errors | map(test("is not <workspace>/<plugin>")) | any) and (.errors | map(test("not MAJOR.MINOR.PATCH")) | any)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "bad name/version: RC=$RC OUT=$OUT"; fi

@@ -168,10 +168,10 @@ run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
 gh run watch "$run_id" --repo github.com/<owner>/<repo>
 gh run view "$run_id" --repo github.com/<owner>/<repo> --json conclusion --jq '.conclusion'
-git checkout main && git pull --ff-only && git log -1 --format=%s
+git fetch origin main && git log --format=%s "$merge_sha"..origin/main
 ```
 
-The conclusion must read `success`. When the PR carried a fragment, the last subject must read `chore(release): <version>`; with no fragment nothing is assigned. Report the merged PR URL and the assigned version. Finish here.
+The conclusion must read `success`. When the PR carried a fragment, the subject list must hold `chore(release): <version>`; report that version. With no fragment nothing is assigned; report that no version was assigned. Report the merged PR URL. Finish here.
 
 **After merge — publishing repos:** the confirmation is owed once per publication, each read from the channel that carried it (`rules/ci-safety.md` Always Watch CI). A green GitHub release confirms nothing about a pending Tessl moderation, and a cleared Tessl publish confirms nothing about an absent GitHub asset. Bind every run to its exact commit, never "latest on main".
 
