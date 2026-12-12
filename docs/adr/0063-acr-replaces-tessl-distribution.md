@@ -32,6 +32,6 @@ Distribution moves to ACR in stages. ACR GitHub Releases replace the Tessl regis
 ## Consequences
 
 - Rules reach ACR consumers from the first release that carries the manifest. Skills and hooks do not until their stage lands, so ACR consumers see a smaller package than Tessl consumers did.
-- Until the publish path moves, the Tessl publication form in `rules/ci-safety.md` still describes a channel that fails on credits. The release skill treats that failure as the known cause, not a gate.
+- Until the publish path moves, the Tessl publication form in `rules/ci-safety.md` and `skills/release` stays authoritative, and a failed or unconfirmed Tessl publication is a failed release. One later PR replaces the publish workflow, the rule and the skill together.
 - Later work must honor: no PR edits the `agent-plugin.yaml` `version`; a rule's activation in the manifest matches its frontmatter; ACR pre-alpha means manifest and CLI can move before 1.0.
 - Remaining stages are tracked in bean cp-7dfu.
