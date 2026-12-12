@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:27:07Z
-updated_at: 2026-12-12T06:04:21Z
+updated_at: 2026-12-12T06:48:02Z
 ---
 
 A green decision must apply to the commit that lands, even if another agent pushes or another PR merges while feedback is being read.
@@ -29,3 +29,5 @@ From the solo workflow review cp-lfkf at 23349d9.
 ## Summary of Changes
 
 Unified both merge paths under the watched head guard. The verifier requires the PR, reviewed head and base to match and resolves each expected push using the resulting SHA. Eight mock transport checks passed, including an unrelated newer run, failed and missing runs, PR-only CI and a changed head or base.
+
+ADR 0069 records automatic discovery from the merged revision. Verified the live workflow pair on PR #248 without supplying a workflow list.

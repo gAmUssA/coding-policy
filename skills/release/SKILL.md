@@ -191,18 +191,17 @@ gh pr view <N> --repo github.com/<owner>/<repo> --json state,baseRefName,headRef
 - Fetch the actual base.
 - Confirm `git merge-base --is-ancestor "$merge_sha" "origin/$base"`.
 - Stop on any mismatch or fetch failure.
-- Inspect the workflows at that merge commit and the push diff against its first parent.
-- Identify every expected push workflow, accounting for branch and path filters, including assignment and publication.
-- Pass each workflow name or filename as a separate argument.
-- Only when none apply, such as PR-only CI, pass `--no-push-workflows` instead of the list and report why. An empty run listing or uncertain trigger never proves absence.
+- Make the merged commit and its first parent available in the consumer checkout.
+- The verifier requires Git, gh, jq and Mike Farah’s yq v4.
 - Run the read-only verifier below. Its header defines the contract.
 - Exit 0 emits one JSON object on stdout with `base`, `merge_sha` and `runs` (the verified run IDs).
 - Require a matching base and merge SHA.
+- An empty successful `runs` array means no matching GitHub Actions push workflow. Report that outcome.
 - Exit 1 means failed or unknown evidence. Exit 2 means invalid arguments. Resolve the stderr diagnostic and repeat verification before cleanup.
 - Verify other CI providers separately on the same commit.
 
 ```bash
-bash "${RELEASE_DIR:?}/verify-merge-ci.sh" <owner> <repo> <N> <head_sha> "$base" <workflows...>
+bash "${RELEASE_DIR:?}/verify-merge-ci.sh" <owner> <repo> <N> <head_sha> "$base"
 ```
 
 **Cleanup after confirmation.** Return to the base checkout. Preserve other work. Stop cleanup if switching or fast-forwarding would overwrite it. In a linked worktree installation, re-resolve `RELEASE_DIR` from the merged base before removing that worktree.
