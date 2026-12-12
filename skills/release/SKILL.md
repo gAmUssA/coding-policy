@@ -271,6 +271,7 @@ run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
 gh run watch "$run_id" --repo github.com/<owner>/<repo>
 outcome_rc=0
 outcome_json=$(bash "${RELEASE_DIR:?}/publish-outcome.sh" <owner> <repo> "$run_id") || outcome_rc=$?
+version=""
 git fetch origin "$base" \
   && assigned_json=$(bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base") \
   && version=$(jq -er '.version | strings' <<<"$assigned_json") \
