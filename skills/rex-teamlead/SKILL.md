@@ -236,7 +236,7 @@ immediately to Step 6, and cite each spec report in the developer brief.
 
 ## Step 6 — Write the Developer Brief
 
-Fill `skills/rex-teamlead/templates/brief-developer.md` for this task into a
+Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-developer.md"` for this task into a
 file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
 path and nonce; the brief never names them. Proceed immediately to Step 7.
 
@@ -375,7 +375,7 @@ immediately to Step 12.
 
 ## Step 12 — Write the Reviewer Brief
 
-Fill `skills/rex-teamlead/templates/brief-reviewer.md` with the task, the
+Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-reviewer.md"` with the task, the
 candidate SHA, the base from Step 2 and the check commands that passed in
 Step 10 into a file outside the repository.
 Proceed immediately to Step 13.
@@ -478,7 +478,7 @@ Handle `no_agent`, `not_ready`, `agent_failed` and `not_independent` as in Step 
 
 ## Step 18 — Dispatch the Tester
 
-Fill `skills/rex-teamlead/templates/brief-tester.md` with the task, the
+Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-tester.md"` with the task, the
 candidate SHA, the base, the package path and the check commands that passed
 in Step 10 into a file outside the repository, then send it:
 

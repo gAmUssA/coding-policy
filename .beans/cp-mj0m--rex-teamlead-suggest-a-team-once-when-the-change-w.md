@@ -7,7 +7,7 @@ priority: normal
 tags:
     - daily-driver
 created_at: 2026-12-12T02:27:07Z
-updated_at: 2026-12-12T06:05:34Z
+updated_at: 2026-12-12T06:14:47Z
 ---
 
 Keep the solo path fast. Make independent review discoverable when it can help.
@@ -28,3 +28,5 @@ From the solo workflow review cp-lfkf at 23349d9.
 ## Summary of Changes
 
 Added the one-time offer and explicit opt-in rule, explained round costs, and guarded the release step. Walked through ordinary, incompatible migration, requested and unavailable scenarios against the five installed instruction sets. No live team was dispatched.
+
+Followed up on #247 by resolving brief templates from the installed Rex skill, keeping shared path guidance in the always-on file hygiene rule and splitting combined authoring directives.
