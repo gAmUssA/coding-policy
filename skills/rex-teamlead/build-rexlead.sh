@@ -9,8 +9,8 @@
 # clone, a local-source install), else the bundle rexlead-source.txt beside
 # it (docs/adr/0060-rexlead-source-bundle.md): the Tessl registry serves an
 # installed plugin without .rs, .toml and .lock files, so a registry install
-# carries the crate only as that bundle. scripts/publish-plugin.sh writes it
-# into its staging copy with scripts/bundle-rexlead.sh; it is never committed.
+# carries the crate only as that bundle. scripts/bundle-rexlead.sh writes it
+# when a publish path stages one; it is never committed.
 #
 # Contract:
 #   argv  : none; --unpack <dir>: write the crate's build inputs, verified,

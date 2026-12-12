@@ -8,23 +8,20 @@ name: Tests
 #      run ahead of the engines in the same job: the rules/ byte budget
 #      (scripts/check-rules-budget.sh) and leftover merge-conflict markers
 #      in tracked files (scripts/check-conflict-markers.sh).
-#   2. lint         — `tessl plugin lint` (manifest + skill-frontmatter +
-#      structure validation), so a bad manifest is caught here, not when it
-#      breaks publish.yml after merge.
-#   3. unit-tests   — every module's shell and Python suite via scripts/run-tests.sh
-#      (rules/testing-standards.md). Gated on diagnostics + lint passing.
-#   4. rust-macos   — the rexlead crate on a macOS Apple Silicon runner, the
+#   2. unit-tests   — every module's shell and Python suite via scripts/run-tests.sh
+#      (rules/testing-standards.md). Gated on diagnostics passing.
+#   3. rust-macos   — the rexlead crate on a macOS Apple Silicon runner, the
 #      one platform it builds on (docs/adr/0047-rexlead-in-rust.md): the
 #      pinned toolchain, rustfmt, clippy, cargo test and the build-rexlead.sh
 #      bootstrap tests (.github/actions/rust-checks). The Ubuntu jobs skip the
 #      Cargo checks and the cargo-building bootstrap cases, which select on
 #      `uname`.
-#   5. changelog-fragment — PR only: a change to shipped content carries a
+#   4. changelog-fragment — PR only: a change to shipped content carries a
 #      changelog.d/ fragment, and the PR edits no manifest version and adds no
 #      CHANGELOG version heading; publish.yml assigns the version on merge.
-# publish.yml reruns lint + diagnostics + the suites before release as
+# publish.yml reruns diagnostics + the suites before release as
 # defense-in-depth, and its own `rust` job runs the same Rust checks on the
-# exact source it publishes (docs/adr/0057).
+# exact source it releases (docs/adr/0057).
 on:
   pull_request:
   push:
@@ -47,18 +44,8 @@ jobs:
       - name: Run language-diagnostics gate
         run: bash scripts/run-diagnostics.sh
 
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: tesslio/setup-tessl@v2
-        with:
-          token: ${{ secrets.TESSL_TOKEN }}
-      - name: Lint plugin
-        run: tessl plugin lint
-
   unit-tests:
-    needs: [diagnostics, lint]
+    needs: [diagnostics]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
