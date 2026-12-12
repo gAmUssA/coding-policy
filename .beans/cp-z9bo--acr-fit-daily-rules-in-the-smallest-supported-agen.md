@@ -1,13 +1,13 @@
 ---
 # cp-z9bo
 title: 'ACR: fit daily rules in the smallest supported agent context'
-status: todo
+status: in-progress
 type: task
 priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T02:27:29Z
+updated_at: 2026-12-12T05:08:40Z
 parent: cp-7dfu
 ---
 
@@ -28,3 +28,11 @@ This is the cross-agent delivery constraint already identified in the publishing
 From the solo workflow review cp-lfkf at 23349d9.
 
 Consumer path check under rule: skill-authoring, Typed Calls and Script References. In a scratch consumer after scaffolding, the bare skills/release/watch-pr-reviews.sh at skills/release/SKILL.md:90 did not exist relative to the app. The native Codex adapter maps .tessl/plugins paths at hooks/codex-session-start.sh:85-93. Verify the installed root is used for the bare release calls too. Keep git and gh operating in the consumer. Test resolution via the agent adapter before claiming a particular host fails.
+
+
+
+## Decision 2026-12-12: option 1 (operator)
+Binding detail and carve-out preconditions may live in skill references; the rule names the exception, links the reference and states the default (ADR 0066, context-artifacts amended).
+- [x] ci-safety 7,390 -> 2,270 B; exceptions and mechanics in skills/release/references/ci-safety-details.md; skills declared in agent-plugin.yaml
+- [ ] testing-standards, context-artifacts, dependency-management, skill-authoring, stateful-artifacts, error-handling, language-diagnostics, review-severity, script-delegation, then the rest
+- [ ] guardrails (check-rules-budget, per-rule byte test, docs/codex-setup.md counts), scratch realize proof
