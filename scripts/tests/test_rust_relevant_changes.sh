@@ -12,6 +12,8 @@
 #   5. tests.yml changed                        -> rust true
 #   6. a scripts/ file that is not Rust's       -> rust false
 #   6b. a crate file renamed out of the crate   -> rust true (the source path counts)
+#   6c. hooks/ and the two guard scripts          -> rust true
+#   6e. --github-output                          -> rust=true / rust=false lines
 #   7. --always                                 -> rust true
 #   8. unreadable base ref                      -> rust true with a warning (never a skip)
 #   9. usage error                              -> exit 2
@@ -90,6 +92,20 @@ main() {
 
   repo "$TMP/8" README.md; run no-such-ref HEAD "$TMP/8"
   if [[ $RC -eq 0 ]] && jq -e '.rust == true' <<<"$OUT" >/dev/null 2>&1 && grep -q 'running the Rust jobs' <<<"$ERR"; then pass; else fail "unreadable base: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  # hooks and the two guard scripts are Rust inputs
+  repo "$TMP/6c" hooks/rex-team-stop.sh; run base HEAD "$TMP/6c"
+  if [[ $RC -eq 0 ]] && jq -e '.rust == true' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "hooks: RC=$RC OUT=$OUT"; fi
+  repo "$TMP/6d" scripts/check-rust-suite.sh scripts/rust-relevant-changes.sh; run base HEAD "$TMP/6d"
+  if [[ $RC -eq 0 ]] && jq -e '.rust == true and (.files | length == 2)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "guard scripts: RC=$RC OUT=$OUT"; fi
+
+  # --github-output: the line a workflow appends to $GITHUB_OUTPUT, for both answers
+  run base HEAD "$TMP/2" --github-output
+  if [[ $RC -eq 0 && "$OUT" == "rust=false" ]]; then pass; else fail "github-output false: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  run base HEAD "$TMP/1" --github-output
+  if [[ $RC -eq 0 && "$OUT" == "rust=true" ]]; then pass; else fail "github-output true: RC=$RC OUT=$OUT ERR=$ERR"; fi
+  run --always --github-output
+  if [[ $RC -eq 0 && "$OUT" == "rust=true" ]]; then pass; else fail "github-output always: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   run onlyone
   if [[ $RC -eq 2 && -z "$OUT" ]] && grep -q 'usage' <<<"$ERR"; then pass; else fail "usage: RC=$RC OUT=$OUT ERR=$ERR"; fi

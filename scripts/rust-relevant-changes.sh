@@ -4,8 +4,9 @@
 # slow macOS runners.
 #
 # Relevant paths: everything under skills/rex-teamlead/ (the crate, the
-# bootstrap and its tests), scripts/run-cargo-tests.sh, scripts/bundle-rexlead.sh,
-# the rust-checks action and tests.yml itself. Any other path is not.
+# bootstrap and its tests) and hooks/ (the crate's tests install those hooks),
+# scripts/run-cargo-tests.sh, scripts/bundle-rexlead.sh, scripts/check-rust-suite.sh,
+# this script, the rust-checks action and tests.yml itself. Any other path is not.
 #
 # The safe direction is to run: when the diff cannot be read the answer is
 # `rust: true` with a warning, never a skip.
@@ -13,13 +14,15 @@
 # Usage:  scripts/rust-relevant-changes.sh <base-ref> <head-ref> [repo-dir]
 #         scripts/rust-relevant-changes.sh --always
 #   --always  the event is not a pull request (push, dispatch): run the jobs
+#   --github-output  as the last argument: print one `rust=true|false` line for $GITHUB_OUTPUT
+#            instead of the JSON
 # stdout: {"rust": bool, "reason": "...", "files": ["..."]}   (files: the relevant ones)
 # stderr: a warning when the diff could not be read.
 # Exit:   0 answered; 2 usage error or jq absent.
 
 set -euo pipefail
 
-readonly RELEVANT_RE='^(skills/rex-teamlead/|scripts/run-cargo-tests\.sh$|scripts/bundle-rexlead\.sh$|\.github/actions/rust-checks/|\.github/workflows/tests\.yml$)'
+readonly RELEVANT_RE='^(skills/rex-teamlead/|hooks/|scripts/run-cargo-tests\.sh$|scripts/bundle-rexlead\.sh$|scripts/check-rust-suite\.sh$|scripts/rust-relevant-changes\.sh$|\.github/actions/rust-checks/|\.github/workflows/tests\.yml$)'
 
 emit() { # <bool> <reason> [files...]
   local rust="$1" reason="$2"; shift 2
@@ -59,6 +62,20 @@ main() {
   fi
 }
 
+# github_output <args...>: run main and print only `rust=<bool>`; the answer must carry a boolean `rust`.
+github_output() {
+  local answer rust
+  answer=$(main "$@") || return $?
+  if ! rust=$(jq -r 'if (.rust | type) == "boolean" then (.rust | tostring) else error("rust is not a boolean") end' <<<"$answer"); then
+    echo "error: the answer carries no boolean 'rust' — re-run the workflow" >&2; return 1
+  fi
+  printf 'rust=%s\n' "$rust"
+}
+
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-  main "$@"
+  if [[ $# -gt 0 && "${!#}" == "--github-output" ]]; then
+    github_output "${@:1:$#-1}"
+  else
+    main "$@"
+  fi
 fi

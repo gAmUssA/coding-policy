@@ -82,16 +82,12 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT" == "pull_request" ]]; then
-            out=$(bash scripts/rust-relevant-changes.sh "origin/${BASE_REF}" "$HEAD_SHA")
+            line=$(bash scripts/rust-relevant-changes.sh "origin/${BASE_REF}" "$HEAD_SHA" --github-output)
           else
-            out=$(bash scripts/rust-relevant-changes.sh --always)
+            line=$(bash scripts/rust-relevant-changes.sh --always --github-output)
           fi
-          echo "$out"
-          if ! rust=$(jq -er 'if (.rust | type) == "boolean" then .rust else error("rust is not a boolean") end' <<<"$out"); then
-            echo "::error::rust-relevant-changes.sh gave no boolean 'rust' — re-run the workflow"
-            exit 1
-          fi
-          echo "rust=${rust}" >> "$GITHUB_OUTPUT"
+          echo "$line"
+          echo "$line" >> "$GITHUB_OUTPUT"
 
   # The crate checks and the bootstrap tests are independent, so they run on
   # two runners at once.
