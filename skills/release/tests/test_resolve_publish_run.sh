@@ -454,7 +454,7 @@ run "budget exhausted exits non-zero with diagnostic" test_budget_exhausted
 test_too_few_args() {
   reset_mocks
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc123 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "usage:" || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
 }
@@ -463,16 +463,25 @@ run "three args exits 2 with usage" test_too_few_args
 test_too_many_args() {
   reset_mocks
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc123 "$WORKFLOW" "$TAG" extra 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" "$TAG" extra 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "usage:" || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
 }
 run "six args exits 2 with usage" test_too_many_args
 
+test_abbreviated_sha_rejected() {
+  reset_mocks
+  local stderr rc=0
+  stderr=$(main jbaruch coding-policy "${SHA_MERGE:0:7}" "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
+  assert_eq "exit code" "2" "$rc" || return 1
+  echo "$stderr" | grep -q "40-character" || { echo "    FAIL: stderr missing 40-character hint, got: ${stderr}" >&2; return 1; }
+}
+run "abbreviated SHA exits 2 with a full-SHA hint" test_abbreviated_sha_rejected
+
 test_empty_ref_rejected() {
   reset_mocks
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc123 "$WORKFLOW" "" 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" "" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "ref must not be empty" || { echo "    FAIL: stderr should name the empty ref, got: ${stderr}" >&2; return 1; }
 }
@@ -483,7 +492,7 @@ test_interval_zero_rejected() {
   reset_mocks
   INTERVAL_SEC=0
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "INTERVAL_SEC" || { echo "    FAIL: stderr should name INTERVAL_SEC var, got: ${stderr}" >&2; return 1; }
 }
@@ -493,7 +502,7 @@ test_budget_negative_rejected() {
   reset_mocks
   BUDGET_SEC=-5
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "BUDGET_SEC" || { echo "    FAIL: stderr should name BUDGET_SEC var, got: ${stderr}" >&2; return 1; }
 }
@@ -505,7 +514,7 @@ test_interval_gt_budget_rejected() {
   INTERVAL_SEC=10
   BUDGET_SEC=5
   local stderr rc=0
-  stderr=$(main jbaruch coding-policy abc "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
+  stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
   echo "$stderr" | grep -q "cannot exceed" || { echo "    FAIL: stderr should explain interval-vs-budget, got: ${stderr}" >&2; return 1; }
 }
@@ -524,10 +533,11 @@ test_budget_cap_on_non_divisible_interval() {
   local rc=0
   # Wrap main in a subshell so its `exit 1` on budget exhaustion
   # doesn't kill the test runner.
-  ( main jbaruch coding-policy abc "$WORKFLOW" >/dev/null 2>&1 ) || rc=$?
-  [[ $rc -ne 0 ]] || { echo "    FAIL: expected budget-exhausted non-zero exit" >&2; return 1; }
+  ( main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" >/dev/null 2>&1 ) || rc=$?
+  assert_eq "budget-exhausted exit code" "1" "$rc" || return 1
   local total
   total=$(total_sleep_seconds)
+  assert_eq "total sleep equals the budget (2s then the capped 1s)" "$BUDGET_SEC" "$total" || return 1
   [[ "$total" -le "$BUDGET_SEC" ]] || { echo "    FAIL: total sleep ${total}s exceeds budget ${BUDGET_SEC}s" >&2; return 1; }
 }
 run "budget cap: total sleep never exceeds BUDGET_SEC (non-divisible interval)" test_budget_cap_on_non_divisible_interval
