@@ -48,6 +48,8 @@ main() {
   # shellcheck disable=SC2016 # the workflow expression text is the literal expected value
   if [[ "$(step Publish '.env.LANDED // ""')" == '${{ steps.release.outputs.landed }}' ]]; then pass; else fail "LANDED mapping: $(step Publish '.env.LANDED // ""')"; fi
 
+  if [[ -n "$(step Publish '.env.GIT_COMMITTER_NAME // ""')" && -n "$(step Publish '.env.GIT_COMMITTER_EMAIL // ""')" ]]; then pass; else fail "Publish has no committer identity for the annotated tag"; fi
+
   cond=$(step "Rehearse the ACR publish" '.if // ""')
   run=$(step "Rehearse the ACR publish" '.run // ""')
   if [[ "$cond" == *"github.event_name != 'push'"* && "$run" == *--dry-run* ]]; then pass; else fail "Rehearsal wiring: $cond / $run"; fi
