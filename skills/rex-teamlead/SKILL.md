@@ -1,12 +1,10 @@
 ---
 name: rex-teamlead
 description: >
-  Run a Rex-native team round: a developer and an independent reviewer as
-  interactive agent tabs (Claude Code, Codex, Grok, Pi, Copilot, Antigravity) in one Rex session, each in
-  its own worktree, dispatched with a brief and awaited on the agent's own Rex
-  program status plus a nonce-bound report file. Use when the operator asks to
-  run the team, dispatch workers, or have a change built and reviewed by
-  separate agents inside Rex. Standalone tasks skip this skill.
+  Run an explicitly requested Rex round with a developer, independent reviewer
+  and tester in separate tabs and worktrees, followed by a retrospective and
+  release within scope. Use when the operator requests a team or asks to
+  dispatch workers in Rex. A suggestion alone never starts a round.
 ---
 
 # Rex Team Lead Skill
@@ -60,8 +58,11 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" stow --task <task> --note <note-file>
 
 A round needs a Rex terminal (`REX_SESSION` or `REX_BLOCK` set), a git repository and an
 explicit request for a team round. A terminal that exports only `REX_BLOCK` gets its session from
-`rex whoami --json` (`skills/rex-teamlead/rex-session.sh`). Without all three, do the task directly
-and finish here. An agent's trust prompt for a new worktree surfaces at
+`rex whoami --json` (`skills/rex-teamlead/rex-session.sh`). A suggestion never authorizes a round. Without an explicit request, continue standalone and finish this skill here.
+
+If a requested round lacks a repository, a reachable Rex session or a supported host, report the missing prerequisite. Keep required team checks outstanding. Continue only separately authorized work and finish this skill here.
+
+Carry the operator's task limits through every brief and release decision. An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 
 Pick a short task id (`[a-z][a-z0-9-]{0,30}`, never starting with `lead-`). Trust no agent kind.
@@ -588,6 +589,8 @@ Offer the operator the task's own Rex session to close; close it only on their y
 Proceed immediately to Step 24, unless the route that brought you here says to finish after this step.
 
 ## Step 24 — Release the Branch
+
+For local-only or review-only work, report the verified result and retained worktree and finish here. For a narrower delivery limit, pass it to the release skill and stop at that boundary.
 
 Run `ledger`, and put its authority, check, review and test entries and each
 diagnosis in the pull request body's Policy and risks section, one line each:

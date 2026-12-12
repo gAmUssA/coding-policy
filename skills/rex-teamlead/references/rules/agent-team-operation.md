@@ -9,6 +9,11 @@
 - Every other agent is standalone
 - `REX_SESSION` alone never marks a team round
 - Never infer the mode from how large or careful the task is
+- Use the boundary map in `rules/cross-boundary-changes.md` and the Step 5 security signal. Offer a round once when independent verification would materially help, such as an incompatible API migration or a change to authorization.
+- Give one short reason and the cost in a progress update. For example, “Older clients may fail during this migration. I recommend Rex for separate development, independent review and tests, a retrospective and release within scope. I’ll continue solo unless you request it.”
+- Skip the offer for ordinary fixes, explicit solo work, workers, active rounds or unavailable Rex. Never run `up`, `suggest` or `spawn` to make an offer. The command named `suggest` selects a worker only after a round opens.
+- Without an explicit request keep working alone within authority, with the usual verification and release gates. On a later request, preserve existing work and hand off a single current revision before dispatch.
+- If Rex is unavailable on explicit request, report the missing prerequisite. Never simulate a team or claim its checks. Continue only independently authorized work. A required team pass stays outstanding.
 - **Every section below governs a team round only**
 - In standalone mode none of it applies — no roles, no rotation, no briefs, no report files, no worktree-per-writer, no judge seat
 - A standalone agent does the task directly
