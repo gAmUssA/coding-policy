@@ -40,8 +40,8 @@ main() {
   cond=$(step Publish '.if // ""')
   if [[ "$cond" == *"github.event_name == 'push'"* && "$cond" == *"steps.acr.outputs.publish == 'true'"* ]]; then pass; else fail "Publish condition: $cond"; fi
   run=$(step Publish '.run // ""')
-  # shellcheck disable=SC2016 # the literal text "$LANDED" is the pattern, not an expansion
-  if [[ "$run" == *'require-gated-tip.sh "$LANDED"'* && "$run" == *publish-acr.sh* && "${run%%publish-acr.sh*}" == *require-gated-tip.sh* ]]; then pass; else fail "Publish does not guard the tip before publishing: $run"; fi
+  # shellcheck disable=SC2016 # the literal text "$ASSEMBLED" "$LANDED" is the pattern, not an expansion
+  if [[ "$run" == *'require-gated-tip.sh "$ASSEMBLED" "$LANDED"'* && "$run" == *publish-acr.sh* && "${run%%publish-acr.sh*}" == *require-gated-tip.sh* ]]; then pass; else fail "Publish does not guard the tip before publishing: $run"; fi
 
   cond=$(step "Rehearse the ACR publish" '.if // ""')
   run=$(step "Rehearse the ACR publish" '.run // ""')

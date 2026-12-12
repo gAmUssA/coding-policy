@@ -162,11 +162,12 @@ jobs:
         if: vars.ACR_PUBLISH == 'true' && github.event_name == 'push' && steps.acr.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSEMBLED: ${{ steps.assemble.outputs.assembled }}
           LANDED: ${{ steps.release.outputs.landed }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          bash scripts/require-gated-tip.sh "$LANDED"
+          bash scripts/require-gated-tip.sh "$ASSEMBLED" "$LANDED"
           bash scripts/publish-acr.sh "${REPO%%/*}" "${REPO#*/}"
 
       # A dispatch only validates the package: tagging and publishing need a push run.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Outcome-based tests for require-gated-tip.sh.
 #
-# Covers: false or empty (a retry assembled nothing) -> exit 0; true -> exit 1
-# naming the re-run; any other value -> exit 1; no argument -> exit 2.
+# Covers: no assembly (retry) and assembled-without-landing pass; landing,
+# missing or junk evidence after an assembly refuse; no argument -> exit 2.
 #
 # Run: bash scripts/tests/test_require_gated_tip.sh
 set -uo pipefail
@@ -25,17 +25,21 @@ run() {
 }
 
 main() {
+  run false ""
+  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "retry, nothing assembled: RC=$RC ERR=$ERR"; fi
+  run false true
+  if [[ $RC -eq 1 ]] && grep -q "nothing was assembled" <<<"$ERR"; then pass; else fail "no assembly but landed set: RC=$RC ERR=$ERR"; fi
+  run true false
+  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "assembled, did not land: RC=$RC ERR=$ERR"; fi
+  run true true
+  if [[ $RC -eq 1 ]] && grep -q 're-run ALL jobs' <<<"$ERR"; then pass; else fail "landed: RC=$RC ERR=$ERR"; fi
+  run true ""
+  if [[ $RC -eq 1 ]] && grep -q 'not true or false' <<<"$ERR"; then pass; else fail "assembled, output missing: RC=$RC ERR=$ERR"; fi
+  run true maybe
+  if [[ $RC -eq 1 ]]; then pass; else fail "junk landed: RC=$RC ERR=$ERR"; fi
+  run maybe ""
+  if [[ $RC -eq 1 ]] && grep -q 'assembled value' <<<"$ERR"; then pass; else fail "junk assembled: RC=$RC ERR=$ERR"; fi
   run false
-  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "false: RC=$RC ERR=$ERR"; fi
-  run true
-  if [[ $RC -eq 1 ]] && grep -q 're-run ALL jobs' <<<"$ERR"; then pass; else fail "true: RC=$RC ERR=$ERR"; fi
-  run ""
-  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "empty (retry, nothing assembled): RC=$RC ERR=$ERR"; fi
-  run null
-  if [[ $RC -eq 1 ]] && grep -q 'not true or false' <<<"$ERR"; then pass; else fail "junk: RC=$RC ERR=$ERR"; fi
-  run maybe
-  if [[ $RC -eq 1 ]]; then pass; else fail "null: RC=$RC ERR=$ERR"; fi
-  run
   if [[ $RC -eq 2 ]] && grep -q usage <<<"$ERR"; then pass; else fail "usage: RC=$RC ERR=$ERR"; fi
 
   echo "─────────────────────────────────────────────"

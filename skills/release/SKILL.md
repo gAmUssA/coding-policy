@@ -284,7 +284,7 @@ Branch on the classifier as for a Tessl publication: exit 2, `failed` or `ambigu
 bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v${version:?no assigned version}" "$run_id"
 ```
 
-`$version` is the one `assigned-version.sh` printed; without it, report "no publication" and stop.
+`$version` is the one `assigned-version.sh` printed. Empty means the lookup failed or found no assignment: report that as unconfirmed, with the stderr, never as "no publication", and stop.
 
 A skipped `Publish` step is `no_publication` (`"${RELEASE_DIR:?}/publish-outcome.sh"`), never a release.
 
