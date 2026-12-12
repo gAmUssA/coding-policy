@@ -10,7 +10,8 @@
 #      still "none" is NOT ready.
 #   4. Zero inline comments is still ready — a clean verdict with no inline
 #      comments is complete; the watcher does not wait for comments.
-#   5. ci "none" (no checks configured) is accepted as ready.
+#   5. ci "none" with the policy verdict posted is not ready: an empty
+#      checks read proves nothing, so only the local path ends it.
 #   6. changes_requested — the policy reviewer's CHANGES_REQUESTED is terminal.
 #   7. ci_failure — a failed check is terminal.
 #   8. dirty — CONFLICTING mergeability is terminal.
@@ -24,6 +25,10 @@
 #      never ready (pending_at_budget); a cancel replaced by a pass is ready.
 #  15. Review lanes — per-lane gating; an advisory lane never gates or holds
 #      ready; a Copilot review (no lane) is ignored end to end.
+#  16. Enrollment and the local path (ADR 0067) — an unenrolled CI-only PR
+#      is ready; an enrolled one waits for its verdict; missing metadata
+#      never waives a gate; a PR with no hosted gate needs local proof bound
+#      to head; discovery failure exits 2.
 #
 # Approach mirrors test_resolve_publish_run.sh: source the script (the main()
 # guard prevents auto-run) and override `fetch_snapshot` + `sleep`. Because
@@ -99,6 +104,7 @@ run() {
 # a line "GARBAGE" returns non-JSON. Records each call so tests can count polls.
 fetch_snapshot() {
   echo "call" >> "$MOCK_CALLS_FILE"
+  echo "$*" > "$TMPDIR_TEST/last_args"
   local n; n=$(wc -l < "$MOCK_CALLS_FILE" | tr -d ' ')
   local line; line=$(sed -n "${n}p" "$MOCK_QUEUE_FILE")
   # After the queue is exhausted, keep returning the last line so a
@@ -138,6 +144,9 @@ snap() {
         codex: {state: $codex, submitted_at: null, body: null, requested: false}
       },
       inline_comments: {codex: $ghc},
+      review_decision: null,
+      stale_lane_blocks: 0,
+      unowed_lane_blocks: [],
       merge_state: {status: $mstatus, mergeable: $mergeable}
     }'
 }
@@ -196,16 +205,19 @@ test_zero_comments_ready() {
 }
 run "zero inline comments is a complete review — ready" test_zero_comments_ready
 
-# --- Test 5: ci none accepted as ready ---------------------------------------
-test_ci_none_ready() {
+# Hosted readiness requires a check result.
+# An enrolled reviewer's own run is a check on head, so "none" beside a posted
+# verdict means the checks read lags. Only the poll's no-hosted-gate decision
+# ends a ci "none" watch (Test 16).
+test_ci_none_not_ready() {
   reset_mocks
   queue "$(snap MERGEABLE CLEAN none APPROVED)"
   local out rc=0
   out=$(main gamussa coding-policy 42 2>&1) || rc=$?
-  assert_eq "exit code" "0" "$rc" || return 1
-  assert_eq "result" "ready" "$(result_of "$out")" || return 1
+  assert_eq "exit code" "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
 }
-run "ci 'none' (no checks) counts as ready" test_ci_none_ready
+run "ci 'none' with a posted verdict is not ready" test_ci_none_not_ready
 
 # --- Test 6: changes_requested is terminal -----------------------------------
 test_changes_requested() {
@@ -316,7 +328,7 @@ run "non-JSON snapshot exits 2" test_non_json
 # Runs `bash watch-pr-reviews.sh` as a subprocess, so the real fetch_snapshot
 # calls the real poll-pr-reviews.sh. Only `gh` is faked, at the process
 # boundary: it refuses any call not pinned to github.com and answers with the
-# `gh pr checks --json name,bucket` shape GitHub returns. The policy reviewer
+# `gh pr checks --json name,bucket,workflow` shape GitHub returns. The policy reviewer
 # posted at head (beside a Copilot review no lane claims) and the branch is
 # mergeable, so ci.status alone decides ready.
 # Every setup step is checked: a half-built fake would let PATH fall through
@@ -327,8 +339,15 @@ mkdir -p "$FAKE_BIN" \
 cat > "$FAKE_BIN/gh" <<'FAKEGH' \
   || { echo "fatal: could not write the fake gh at ${FAKE_BIN}/gh — check free space and permissions under ${TMPDIR_TEST}" >&2; exit 2; }
 #!/usr/bin/env bash
+# Knobs: FAKE_GH_WF present (default) | absent | head-only — the Codex
+# workflow file at base/head; FAKE_GH_DIRS 1 (default) | 0 — workflow files
+# in .github/workflows; FAKE_GH_GATE_FAIL=1 fails the gate-evidence read;
+# FAKE_GH_GATE_DEL is a jq path the gate response omits;
+# FAKE_GH_MERGE_STATUS / FAKE_GH_REVIEW_DECISION shape `gh pr view`;
+# FAKE_GH_CHECKS_RC / FAKE_GH_CHECKS_STDERR shape `gh pr checks`.
 set -euo pipefail
 head="0123456789abcdef0123456789abcdef01234567"
+base="89abcdef0123456789abcdef0123456789abcdef"
 args=" $* "
 if [[ "$1" == api ]]; then
   [[ "$args" == *" --hostname github.com "* ]] || { echo "fake gh: unpinned api call: $*" >&2; exit 97; }
@@ -336,10 +355,30 @@ else
   [[ "$args" == *" --repo github.com/"* ]] || { echo "fake gh: unpinned call: $*" >&2; exit 97; }
 fi
 case "$1 ${2:-}" in
-  "pr view")   echo '{"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","headRefOid":"'"$head"'"}' ;;
-  "pr checks") cat "$FAKE_GH_CHECKS_FILE" ;;
+  "pr view")   echo '{"mergeStateStatus":"'"${FAKE_GH_MERGE_STATUS:-CLEAN}"'","mergeable":"MERGEABLE","headRefOid":"'"$head"'","baseRefOid":"'"$base"'","reviewDecision":"'"${FAKE_GH_REVIEW_DECISION:-}"'"}' ;;
+  "pr checks")
+    [[ -z "${FAKE_GH_CHECKS_STDERR:-}" ]] || echo "$FAKE_GH_CHECKS_STDERR" >&2
+    [[ ! -s "$FAKE_GH_CHECKS_FILE" ]] || cat "$FAKE_GH_CHECKS_FILE"
+    exit "${FAKE_GH_CHECKS_RC:-0}" ;;
   "api --hostname")
-    if [[ "$args" == *" graphql "* ]]; then
+    if [[ "$args" == *" graphql "* && "$args" == *"baseWorkflow"* ]]; then
+      [[ "${FAKE_GH_GATE_FAIL:-0}" != 1 ]] || { echo "gh: HTTP 502 Bad Gateway" >&2; exit 1; }
+      [[ "$args" == *" base=${base} "* && "$args" == *" head=${head} "* ]] || { echo "fake gh: gate read not at the PR's exact OIDs: $*" >&2; exit 2; }
+      jq -cn --arg b "$base" --arg h "$head" --arg wf "${FAKE_GH_WF:-present}" --argjson dirs "${FAKE_GH_DIRS:-1}" '
+        def blob: {__typename: "Blob", oid: "ea32da0303c0125e8dfc740f9b94e41593fc48bc"};
+        def dir($present):
+          ((if $dirs == 1 then [{name: "tests.yml", type: "blob"}] else [] end)
+           + (if $present then [{name: "review-codex.yml", type: "blob"}] else [] end)) as $e
+          | if $e == [] then null else {__typename: "Tree", entries: $e} end;
+        {data: {viewer: {login: "gamussa"}, repository: {
+          owner: {__typename: "User", login: "gamussa"},
+          pullRequest: {isCrossRepository: false, headRefOid: $h, baseRefOid: $b,
+                        baseRef: {branchProtectionRule: null, rules: {totalCount: 0, nodes: []}}},
+          baseCommit: {__typename: "Commit", oid: $b}, headCommit: {__typename: "Commit", oid: $h},
+          baseWorkflow: (if $wf == "present" then blob else null end),
+          headWorkflow: (if $wf == "absent" then null else blob end),
+          baseWorkflowDir: dir($wf == "present"), headWorkflowDir: dir($wf != "absent")}}}' | jq -c "del(${FAKE_GH_GATE_DEL:-.__unset})"
+    elif [[ "$args" == *" graphql "* ]]; then
       filter=""
       while [[ $# -gt 0 ]]; do [[ "$1" == --jq ]] && filter="$2"; shift; done
       echo '{"data":{"repository":{"pullRequest":{"reviewRequests":{"nodes":[]}}}}}' | jq "$filter"
@@ -361,14 +400,14 @@ FAKE_GH_RESOLVED=$(PATH="$FAKE_BIN:$PATH" command -v gh) \
   || { echo "fatal: PATH resolves gh to ${FAKE_GH_RESOLVED}, not the fake at ${FAKE_BIN}/gh — refusing to run against the real gh" >&2; exit 2; }
 WATCH_ERR_FILE="$TMPDIR_TEST/watch.err"
 
-watch_with_checks() {
-  local checks="$1"
+watch_with_checks() { # <checks-json> [watch option...]
+  local checks="$1"; shift
   printf '%s' "$checks" > "$TMPDIR_TEST/checks.json" \
     || { echo "    FAIL: could not write the checks fixture to ${TMPDIR_TEST}/checks.json — check that ${TMPDIR_TEST} is writable" >&2; return 2; }
   # stderr goes to a file, not /dev/null: assert_watch_rc prints it when the
   # exit is unexpected, so a failing case shows the watcher's own diagnostic.
   FAKE_GH_CHECKS_FILE="$TMPDIR_TEST/checks.json" PATH="$FAKE_BIN:$PATH" \
-    bash "$SCRIPT" gamussa coding-policy 42 2>"$WATCH_ERR_FILE"
+    bash "$SCRIPT" "$@" gamussa coding-policy 42 2>"$WATCH_ERR_FILE"
 }
 
 # assert_eq on the exit code, plus the watcher's captured stderr on mismatch.
@@ -388,7 +427,7 @@ assert_watch_rc() {
 
 test_e2e_unreplaced_cancel_never_ready() {
   local out rc=0
-  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests"},{"bucket":"pass","name":"review"},{"bucket":"pass","name":"lint"},{"bucket":"pass","name":"diagnostics"}]') || rc=$?
+  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"},{"bucket":"pass","name":"diagnostics","workflow":"Tests"}]') || rc=$?
   assert_watch_rc "1" "$rc" || return 1
   assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
   assert_eq "ci" "pending" "$(echo "$out" | jq -r '.ci.status')" || return 1
@@ -397,7 +436,7 @@ run "e2e: an unreplaced cancelled check is never ready" test_e2e_unreplaced_canc
 
 test_e2e_replaced_cancel_is_ready() {
   local out rc=0
-  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests"},{"bucket":"pass","name":"unit-tests"},{"bucket":"pass","name":"review"},{"bucket":"pass","name":"lint"}]') || rc=$?
+  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"},{"bucket":"pass","name":"lint","workflow":"Tests"}]') || rc=$?
   assert_watch_rc "0" "$rc" || return 1
   assert_eq "result" "ready" "$(result_of "$out")" || return 1
 }
@@ -405,7 +444,7 @@ run "e2e: a cancel replaced by a pass is ready" test_e2e_replaced_cancel_is_read
 
 test_e2e_replaced_by_fail_is_ci_failure() {
   local out rc=0
-  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests"},{"bucket":"fail","name":"unit-tests"},{"bucket":"pass","name":"review"}]') || rc=$?
+  out=$(watch_with_checks '[{"bucket":"cancel","name":"unit-tests","workflow":"Tests"},{"bucket":"fail","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"}]') || rc=$?
   assert_watch_rc "0" "$rc" || return 1
   assert_eq "result" "ci_failure" "$(result_of "$out")" || return 1
 }
@@ -419,12 +458,14 @@ run "e2e: a cancel replaced by a fail is ci_failure" test_e2e_replaced_by_fail_i
 # (docs/adr/0014-retire-copilot-lane.md).
 CODEX_MARK='<!-- coding-policy:codex-policy-review:v1 -->'
 CLAUDE_MARK='<!-- coding-policy:claude-quality-review:v1 -->'
-PASSING_CHECKS='[{"bucket":"pass","name":"unit-tests"},{"bucket":"pass","name":"review"}]'
+PASSING_CHECKS='[{"bucket":"pass","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"}]'
 
-watch_with_reviews() {
+watch_with_reviews() { # <reviews-json> [checks-json [watch option...]]
   printf '%s' "$1" > "$TMPDIR_TEST/reviews.json" \
     || { echo "    FAIL: could not write the reviews fixture under ${TMPDIR_TEST}" >&2; return 2; }
-  FAKE_GH_REVIEWS_FILE="$TMPDIR_TEST/reviews.json" watch_with_checks "$PASSING_CHECKS"
+  local checks="${2-$PASSING_CHECKS}"
+  shift; [[ $# -gt 0 ]] && shift
+  FAKE_GH_REVIEWS_FILE="$TMPDIR_TEST/reviews.json" watch_with_checks "$checks" "$@"
 }
 
 review_json() { # <id> <login> <state> <minute> <body>
@@ -541,15 +582,39 @@ test_gating_claude_block_gates() {
 }
 run "a gating Claude-lane CHANGES_REQUESTED gates" test_gating_claude_block_gates
 
+# Owed and blocking are separate (ADR 0067): a gating lane whose verdict is
+# owed holds ready until it posts; one not owed on this PR does not.
 test_gating_lane_absent_is_not_ready() {
   reset_mocks
-  queue "$(lanes_snap none true)"
+  queue "$(lanes_snap none true true)"
   local out rc=0
   out=$(main gamussa coding-policy 42 2>&1) || rc=$?
   assert_eq "exit code" "1" "$rc" || return 1
   assert_eq "result" "pending_at_budget" "$(result_of "$out")"
 }
-run "a gating lane with no verdict is not ready" test_gating_lane_absent_is_not_ready
+run "an owed gating lane with no verdict is not ready" test_gating_lane_absent_is_not_ready
+
+test_gating_lane_not_owed_is_ready() {
+  reset_mocks
+  queue "$(lanes_snap none true false)"
+  local out rc=0
+  out=$(main gamussa coding-policy 42 2>&1) || rc=$?
+  assert_eq "exit code" "0" "$rc" || return 1
+  assert_eq "result" "ready" "$(result_of "$out")"
+}
+run "a gating lane not owed on this PR does not hold ready" test_gating_lane_not_owed_is_ready
+
+# Missing metadata never waives a gate: a gating lane without a boolean
+# `expected` reads as owed.
+test_gating_lane_without_expected_is_owed() {
+  reset_mocks
+  queue "$(lanes_snap none true | jq -c 'del(.lanes["claude-quality"].expected)')"
+  local out rc=0
+  out=$(main gamussa coding-policy 42 2>&1) || rc=$?
+  assert_eq "exit code" "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")"
+}
+run "a gating lane without expected metadata is owed" test_gating_lane_without_expected_is_owed
 
 # An advisory lane whose workflow ran on head owes a verdict: the watcher
 # waits for it and never reaches ready without it.
@@ -574,6 +639,401 @@ test_expected_advisory_lane_posted_is_ready() {
   assert_eq "poll count" "2" "$(calls)"
 }
 run "an expected advisory lane is waited for, then ready" test_expected_advisory_lane_posted_is_ready
+
+# Enrollment and local checks follow ADR 0067.
+HEAD="0123456789abcdef0123456789abcdef01234567"
+OTHER="fedcba9876543210fedcba9876543210fedcba98"
+
+# A snapshot with the Codex lane's expectation set and nothing else owed.
+codex_snap() { # <ci> <codex-state> <codex-expected>
+  snap MERGEABLE CLEAN "$1" "$2" | jq -c --argjson e "$3" --arg head "$HEAD" \
+    '. + {head_sha: $head,
+          lanes: {"codex-policy": (.reviews.codex + {gating: true, expected: $e}),
+                  "claude-quality": {state: "none", gating: false, expected: false}}}'
+}
+
+# The no-hosted-gate snapshot: ci none, nothing owed, the poll's decision.
+local_snap() { # <eligible> <local-head|null> [mstatus]
+  codex_snap none none false | jq -c --argjson el "$1" --argjson lh "$2" --arg ms "${3:-CLEAN}" \
+    '.merge_state.status = $ms
+     | . + {no_hosted_gate: {eligible: $el, blockers: (if $el then [] else ["workflow_files_present"] end),
+                             local_checks_head: $lh, local_checks_match: ($lh != null and $lh == .head_sha)}}'
+}
+
+watch_once() { # <snapshot> [watch args before owner...]
+  reset_mocks
+  queue "$1"; shift
+  WATCH_OUT=""; WATCH_RC=0
+  WATCH_OUT=$(main "$@" gamussa coding-policy 42 2>&1) || WATCH_RC=$?
+}
+
+test_unenrolled_ci_only_is_ready() {
+  watch_once "$(codex_snap success none false)"
+  assert_eq "exit code" "0" "$WATCH_RC" || return 1
+  assert_eq "result" "ready" "$(result_of "$WATCH_OUT")" || return 1
+  assert_eq "poll count" "1" "$(calls)"
+}
+run "an unenrolled PR with passing CI is ready" test_unenrolled_ci_only_is_ready
+
+test_enrolled_without_verdict_waits() {
+  watch_once "$(codex_snap success none true)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "an enrolled PR without its verdict waits to budget" test_enrolled_without_verdict_waits
+
+test_unenrolled_codex_block_still_gates() {
+  watch_once "$(codex_snap success CHANGES_REQUESTED false)"
+  assert_eq "exit code" "0" "$WATCH_RC" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$WATCH_OUT")"
+}
+run "a Codex block gates even when the lane is not owed" test_unenrolled_codex_block_still_gates
+
+test_codex_lane_missing_expected_is_owed() {
+  watch_once "$(codex_snap success none false | jq -c 'del(.lanes["codex-policy"].expected)')"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a Codex lane without expected metadata is owed" test_codex_lane_missing_expected_is_owed
+
+test_codex_lane_missing_entirely_is_owed() {
+  watch_once "$(codex_snap success none false | jq -c 'del(.lanes["codex-policy"])')"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot with no Codex lane owes the Codex verdict" test_codex_lane_missing_entirely_is_owed
+
+test_local_path_without_proof() {
+  watch_once "$(local_snap true null)"
+  assert_eq "exit code" "0" "$WATCH_RC" || return 1
+  assert_eq "result" "local_checks_required" "$(result_of "$WATCH_OUT")" || return 1
+  assert_eq "poll count" "1" "$(calls)"
+}
+run "no hosted gate and no local proof: local_checks_required" test_local_path_without_proof
+
+test_local_path_with_matching_proof() {
+  watch_once "$(local_snap true "\"$HEAD\"")" --local-checks-head "$HEAD"
+  assert_eq "exit code" "0" "$WATCH_RC" || return 1
+  assert_eq "result" "ready" "$(result_of "$WATCH_OUT")" || return 1
+  assert_eq "proof passed to poll" "gamussa coding-policy 42 --local-checks-head ${HEAD}" "$(cat "$TMPDIR_TEST/last_args")"
+}
+run "no hosted gate and proof for head: ready" test_local_path_with_matching_proof
+
+test_local_path_with_stale_proof() {
+  watch_once "$(local_snap true "\"$OTHER\"")" --local-checks-head "$OTHER"
+  assert_eq "exit code" "0" "$WATCH_RC" || return 1
+  assert_eq "result" "local_checks_required" "$(result_of "$WATCH_OUT")"
+}
+run "no hosted gate and proof for another SHA: local_checks_required" test_local_path_with_stale_proof
+
+# A match flag that disagrees with the SHAs it names is not proof.
+test_local_path_with_forged_match() {
+  watch_once "$(local_snap true "\"$OTHER\"" | jq -c '.no_hosted_gate.local_checks_match = true')"
+  assert_eq "result" "local_checks_required" "$(result_of "$WATCH_OUT")"
+}
+run "a match flag for another SHA is not proof" test_local_path_with_forged_match
+
+test_local_path_ineligible_waits() {
+  watch_once "$(local_snap false "\"$HEAD\"")"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "ci none without the no-hosted-gate decision waits" test_local_path_ineligible_waits
+
+test_local_path_blocked_merge_state_waits() {
+  watch_once "$(local_snap true "\"$HEAD\"" BLOCKED)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a BLOCKED merge state never takes the local path" test_local_path_blocked_merge_state_waits
+
+test_local_path_missing_decision_waits() {
+  watch_once "$(local_snap true "\"$HEAD\"" | jq -c 'del(.no_hosted_gate)')"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot without the decision never takes the local path" test_local_path_missing_decision_waits
+
+test_malformed_local_proof_rejected() {
+  watch_once "$(local_snap true null)" --local-checks-head HEAD
+  assert_eq "exit code" "2" "$WATCH_RC" || return 1
+  assert_eq "poll count" "0" "$(calls)"
+}
+run "a malformed --local-checks-head exits 2 before polling" test_malformed_local_proof_rejected
+
+# End to end through the real poll: the fake gh answers the gate-evidence
+# read at the PR's exact OIDs.
+NO_CHECKS_MSG="no checks reported on the 'fix/typo' branch"
+
+test_e2e_unenrolled_ci_only_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent watch_with_reviews '[]') || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "ready" "$(result_of "$out")" || return 1
+  assert_eq "codex expected" "false" "$(echo "$out" | jq -r '.lanes["codex-policy"].expected')"
+}
+run "e2e: an unenrolled PR with passing CI is ready" test_e2e_unenrolled_ci_only_ready
+
+test_e2e_onboarding_pr_waits_for_verdict() {
+  local out rc=0
+  out=$(FAKE_GH_WF=head-only watch_with_reviews '[]') || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
+  assert_eq "enrolled at head" "[false,true]" "$(echo "$out" | jq -c '[.enrollment["codex-policy"].at_base, .enrollment["codex-policy"].at_head]')"
+}
+run "e2e: an onboarding PR waits for the Codex verdict" test_e2e_onboarding_pr_waits_for_verdict
+
+test_e2e_stale_codex_verdict_waits() {
+  local reviews out rc=0
+  reviews="[$(review_json 1 'github-actions[bot]' COMMENTED 00 "${CODEX_MARK}"$'\nAll rules pass.' | jq -c '.commit_id = "fedcba9876543210fedcba9876543210fedcba98"')]"
+  out=$(watch_with_reviews "$reviews") || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
+  assert_eq "codex stale" "true" "$(echo "$out" | jq -r '.reviews.codex.stale')"
+}
+run "e2e: a stale Codex verdict on an enrolled PR is absent" test_e2e_stale_codex_verdict_waits
+
+test_e2e_exit8_pending_checks_wait() {
+  local out rc=0
+  out=$(FAKE_GH_CHECKS_RC=8 watch_with_checks '[{"bucket":"pending","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"}]') || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "ci" "pending" "$(echo "$out" | jq -r '.ci.status')"
+}
+run "e2e: gh exit 8 with pending JSON stays pending" test_e2e_exit8_pending_checks_wait
+
+test_e2e_no_hosted_gate_requires_local_proof() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 FAKE_GH_CHECKS_RC=1 FAKE_GH_CHECKS_STDERR="$NO_CHECKS_MSG" watch_with_reviews '[]' '') || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "local_checks_required" "$(result_of "$out")" || return 1
+  assert_eq "blockers" "[]" "$(echo "$out" | jq -c '.no_hosted_gate.blockers')"
+}
+run "e2e: no CI and no reviewer needs local proof" test_e2e_no_hosted_gate_requires_local_proof
+
+test_e2e_no_hosted_gate_with_proof_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 FAKE_GH_CHECKS_RC=1 FAKE_GH_CHECKS_STDERR="$NO_CHECKS_MSG" \
+        watch_with_reviews '[]' '' --local-checks-head "$HEAD") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "ready" "$(result_of "$out")"
+}
+run "e2e: no CI, no reviewer, proof for head: ready" test_e2e_no_hosted_gate_with_proof_ready
+
+test_e2e_no_hosted_gate_with_other_proof() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 FAKE_GH_CHECKS_RC=1 FAKE_GH_CHECKS_STDERR="$NO_CHECKS_MSG" \
+        watch_with_reviews '[]' '' --local-checks-head "$OTHER") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "local_checks_required" "$(result_of "$out")"
+}
+run "e2e: no CI, no reviewer, proof for another SHA" test_e2e_no_hosted_gate_with_other_proof
+
+test_e2e_workflow_files_never_take_local_path() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_CHECKS_RC=1 FAKE_GH_CHECKS_STDERR="$NO_CHECKS_MSG" \
+        watch_with_reviews '[]' '' --local-checks-head "$HEAD") || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
+  assert_eq "blockers" '["workflow_files_present"]' "$(echo "$out" | jq -c '.no_hosted_gate.blockers')"
+}
+run "e2e: workflow files present keep a no-checks PR pending" test_e2e_workflow_files_never_take_local_path
+
+test_e2e_discovery_failure_exits_2() {
+  local out rc=0
+  out=$(FAKE_GH_GATE_FAIL=1 watch_with_reviews '[]') || rc=$?
+  assert_watch_rc "2" "$rc" || return 1
+  assert_eq "stdout" "" "$out"
+}
+run "e2e: failed enrollment discovery exits 2, never ready" test_e2e_discovery_failure_exits_2
+
+# A passing check cannot compensate for a missing workflow key.
+test_e2e_omitted_workflow_key_exits_2() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_GATE_DEL=.data.repository.baseWorkflow watch_with_reviews '[]') || rc=$?
+  assert_watch_rc "2" "$rc" || return 1
+  assert_eq "stdout" "" "$out"
+}
+run "e2e: an omitted workflow key beside a passing check exits 2" test_e2e_omitted_workflow_key_exits_2
+
+test_e2e_empty_check_record_exits_2() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent watch_with_checks '[{}]') || rc=$?
+  assert_watch_rc "2" "$rc" || return 1
+  assert_eq "stdout" "" "$out"
+}
+run "e2e: an empty check record never reads green" test_e2e_empty_check_record_exits_2
+
+# Required gates must clear before hosted readiness.
+gate_snap() { # <mstatus> <review_decision-json> <stale-blocks>
+  codex_snap success COMMENTED true | jq -c --arg ms "$1" --argjson rd "$2" --argjson sb "$3" \
+    '.merge_state.status = $ms | .review_decision = $rd | .stale_lane_blocks = $sb'
+}
+
+test_blocked_merge_state_holds_ready() {
+  watch_once "$(gate_snap BLOCKED null 0)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a BLOCKED merge state holds hosted ready" test_blocked_merge_state_holds_ready
+
+test_review_required_holds_ready() {
+  watch_once "$(gate_snap CLEAN '"REVIEW_REQUIRED"' 0)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "REVIEW_REQUIRED holds hosted ready" test_review_required_holds_ready
+
+test_missing_review_decision_holds_ready() {
+  watch_once "$(gate_snap CLEAN null 0 | jq -c 'del(.review_decision)')"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot without review_decision is not ready" test_missing_review_decision_holds_ready
+
+test_stale_lane_block_is_dismissable() {
+  watch_once "$(gate_snap BLOCKED '"CHANGES_REQUESTED"' 1)"
+  assert_eq "exit code" "0" "$WATCH_RC" || return 1
+  assert_eq "result" "stale_review_block" "$(result_of "$WATCH_OUT")"
+}
+run "a superseded lane block returns stale_review_block" test_stale_lane_block_is_dismissable
+
+test_stale_block_with_review_required_waits() {
+  watch_once "$(gate_snap BLOCKED '"REVIEW_REQUIRED"' 1)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a stale block beside REVIEW_REQUIRED still waits" test_stale_block_with_review_required_waits
+
+# Passing lint cannot satisfy a required review.
+test_e2e_required_gates_hold_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_MERGE_STATUS=BLOCKED FAKE_GH_REVIEW_DECISION=REVIEW_REQUIRED \
+        watch_with_reviews '[]' '[{"bucket":"pass","name":"lint","workflow":"Lint"}]') || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")"
+}
+run "e2e: BLOCKED with REVIEW_REQUIRED and passing lint is not ready" test_e2e_required_gates_hold_ready
+
+test_e2e_superseded_codex_block() {
+  local reviews out rc=0
+  reviews="[$(review_json 1 'github-actions[bot]' CHANGES_REQUESTED 00 "${CODEX_MARK}"$'\nOne violation.'),$(review_json 2 'github-actions[bot]' COMMENTED 01 "${CODEX_MARK}"$'\nAll rules pass.')]"
+  out=$(FAKE_GH_MERGE_STATUS=BLOCKED FAKE_GH_REVIEW_DECISION=CHANGES_REQUESTED watch_with_reviews "$reviews") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "stale_review_block" "$(result_of "$out")" || return 1
+  assert_eq "stale blocks" "1" "$(echo "$out" | jq -r '.stale_lane_blocks')"
+}
+run "e2e: a superseded Codex block returns stale_review_block" test_e2e_superseded_codex_block
+
+# Removing enrollment preserves unresolved blocks.
+# The workflow was added, Codex requested changes, then a push removed the
+# workflow again: neither base nor head enrolls the lane, and head binding
+# reads the older block as "none". It must still block.
+old_review() { # <id> <state> <minute> <body>
+  review_json "$1" 'github-actions[bot]' "$2" "$3" "$4" | jq -c --arg old "$OTHER" '.commit_id = $old'
+}
+
+test_e2e_no_checks_superseded_block() {
+  local reviews out rc=0
+  reviews="[$(old_review 1 CHANGES_REQUESTED 00 "$CODEX_MARK Fix"),$(review_json 2 'github-actions[bot]' COMMENTED 01 "$CODEX_MARK Clear")]"
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 FAKE_GH_MERGE_STATUS=BLOCKED FAKE_GH_REVIEW_DECISION=CHANGES_REQUESTED \
+        watch_with_reviews "$reviews" '[]') || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "stale_review_block" "$(result_of "$out")" || return 1
+  assert_eq "eligible" "false" "$(jq -r '.no_hosted_gate.eligible' <<<"$out")"
+}
+run "e2e: no checks, only a superseded bot block: dismiss and watch again" test_e2e_no_checks_superseded_block
+
+test_e2e_no_checks_other_blocker() {
+  local reviews out rc=0
+  reviews="[$(old_review 1 CHANGES_REQUESTED 00 "$CODEX_MARK Fix"),$(review_json 2 'github-actions[bot]' COMMENTED 01 "$CODEX_MARK Clear")]"
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=1 FAKE_GH_MERGE_STATUS=BLOCKED \
+        watch_with_reviews "$reviews" '[]' --local-checks-head "$HEAD") || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")"
+}
+run "e2e: no checks, another workflow still prevents local recovery" test_e2e_no_checks_other_blocker
+
+test_e2e_unowed_block_not_hosted_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '["codex-policy"]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: an unowed lane's unresolved block is never hosted-ready" test_e2e_unowed_block_not_hosted_ready
+
+test_e2e_unowed_block_not_local_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 FAKE_GH_CHECKS_RC=1 FAKE_GH_CHECKS_STDERR="$NO_CHECKS_MSG" \
+        watch_with_reviews "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix")]" '' --local-checks-head "$HEAD") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")" || return 1
+  assert_eq "eligible" '[false,["changes_requested"]]' "$(echo "$out" | jq -c '[.no_hosted_gate.eligible, .no_hosted_gate.blockers]')"
+}
+run "e2e: an unowed lane's unresolved block is never local-ready" test_e2e_unowed_block_not_local_ready
+
+test_e2e_later_pending_keeps_unowed_block() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews \
+        "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix"),$(review_json 2 'github-actions[bot]' PENDING 01 "${CODEX_MARK} draft")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")"
+}
+run "e2e: a later PENDING review does not hide an unowed block" test_e2e_later_pending_keeps_unowed_block
+
+# A dismissal is not an all-clear: a separate later DISMISSED review leaves
+# the earlier live CHANGES_REQUESTED gating.
+test_e2e_later_dismissed_review_keeps_unowed_block() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews \
+        "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix"),$(old_review 2 DISMISSED 01 "${CODEX_MARK} All rules pass.")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "changes_requested" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '["codex-policy"]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: a later separate DISMISSED review does not hide an unowed block" test_e2e_later_dismissed_review_keeps_unowed_block
+
+# The original request itself dismissed: no block remains.
+test_e2e_dismissed_request_clears_unowed_block() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 DISMISSED 00 "${CODEX_MARK} Fix")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "ready" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '[]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: a dismissed original request leaves no unowed block" test_e2e_dismissed_request_clears_unowed_block
+
+test_e2e_stale_positive_unenrolled_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_DIRS=0 watch_with_reviews "[$(old_review 1 COMMENTED 00 "${CODEX_MARK} All rules pass.")]") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "ready" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '[]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: a stale positive review leaves an unenrolled PR free" test_e2e_stale_positive_unenrolled_ready
+
+test_e2e_owed_stale_block_still_waits() {
+  local out rc=0
+  out=$(watch_with_reviews "[$(old_review 1 CHANGES_REQUESTED 00 "${CODEX_MARK} Fix")]") || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")" || return 1
+  assert_eq "unowed" '[]' "$(echo "$out" | jq -c '.unowed_lane_blocks')"
+}
+run "e2e: an owed lane's stale block still waits for a fresh verdict" test_e2e_owed_stale_block_still_waits
+
+test_missing_unowed_list_holds_ready() {
+  watch_once "$(codex_snap success none false | jq -c 'del(.unowed_lane_blocks)')"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot without unowed_lane_blocks is not ready" test_missing_unowed_list_holds_ready
+
+test_missing_unowed_list_holds_local_ready() {
+  watch_once "$(local_snap true "\"$HEAD\"" | jq -c 'del(.unowed_lane_blocks)')" --local-checks-head "$HEAD"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot without unowed_lane_blocks never takes the local path" test_missing_unowed_list_holds_local_ready
 
 echo
 echo "results: ${PASS_COUNT} pass, ${FAIL_COUNT} fail"

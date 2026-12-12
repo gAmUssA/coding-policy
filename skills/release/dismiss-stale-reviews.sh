@@ -17,7 +17,8 @@
 # (login plus body marker; unmarked legacy Codex reviews fall back to the
 # codex-policy lane by login).
 #
-# Decision, per lane, over that lane's reviews ordered by submitted_at:
+# Decision per lane, ordered by [submitted_at, id]. Ambiguous ties fail
+# before any dismissal.
 #   - latest review state == CHANGES_REQUESTED => leave it; the lane is
 #     currently requesting changes, nothing to dismiss.
 #   - latest review state == COMMENTED or APPROVED (a fresh all-clear) =>
@@ -58,7 +59,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 # Every GATING_BOTS review, classified into its lane and ordered by
-# submitted_at. `--paginate` is mandatory so a PR with >30 reviews doesn't
+# [submitted_at, id]. `--paginate` is mandatory so a PR with >30 reviews doesn't
 # truncate and hide the latest verdict — same discipline as
 # poll-pr-reviews.sh. Reviews no lane claims are dropped.
 lane_reviews() {
@@ -70,7 +71,7 @@ lane_reviews() {
         (add // []) | [.[] | select(type == "object") | select((.user.login // "") | IN($logins[]))
           | {id, state, commit_id, submitted_at, login: .user.login, lane: review_lane($cfg)}
           | select(.lane != null)]
-        | sort_by(.submitted_at)'
+        | group_by(.lane) | map(ordered_lane_reviews) | add // []'
 }
 
 dismiss_review() {
