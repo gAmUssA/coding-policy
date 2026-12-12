@@ -51,7 +51,10 @@
 #                           lane whose latest verdict (CHANGES_REQUESTED,
 #                           APPROVED or COMMENTED only; a separate PENDING or
 #                           DISMISSED review is not an all-clear) is
-#                           CHANGES_REQUESTED on any commit
+#                           CHANGES_REQUESTED on any commit; ordered by
+#                           [submitted_at, id]; it raises when a lane with
+#                           several verdicts lacks a submitted_at, or when
+#                           verdicts tied at the latest time lack an id
 # Usage (executed): review-lanes.sh
 # Out:   the lane config JSON on stdout:
 #   {"codex-policy":   {"marker": "...", "logins": [...], "gating": true,
@@ -119,9 +122,14 @@ def stale_lane_blocks($cfg):
   | add // 0;
 def unresolved_lane_blocks($cfg):
   [.[] | select(type == "object") | select(.state | IN("CHANGES_REQUESTED", "APPROVED", "COMMENTED"))
-   | {state, submitted_at, lane: review_lane($cfg)} | select(.lane != null and $cfg[.lane].gating == true)]
+   | {id, state, submitted_at, lane: review_lane($cfg)} | select(.lane != null and $cfg[.lane].gating == true)]
   | group_by(.lane)
-  | map(select((max_by(.submitted_at)).state == "CHANGES_REQUESTED") | .[0].lane);
+  | map(if length > 1 and any(.[]; (.submitted_at | type) != "string" or .submitted_at == "")
+        then error("review-lanes: a \(.[0].lane) verdict lacks submitted_at; cannot order it") else . end
+      | (map(.submitted_at) | max) as $t
+      | if ([.[] | select(.submitted_at == $t)] | length > 1 and any(.[]; (.id | type) != "number"))
+        then error("review-lanes: tied \(.[0].lane) verdicts lack an id; cannot order them") else . end
+      | select((max_by([.submitted_at, .id])).state == "CHANGES_REQUESTED") | .[0].lane);
 JQ
 }
 

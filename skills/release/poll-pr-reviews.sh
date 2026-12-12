@@ -684,7 +684,7 @@ main() {
   # an owed lane waits out. A lane that is no longer owed never posts again,
   # so its unresolved block is kept here instead.
   unresolved_blocks=$(jq -c --argjson cfg "$lanes_cfg" "${lanes_jq} unresolved_lane_blocks(\$cfg)" <<<"$all_reviews") \
-    || { echo "error: failed to find unresolved lane change requests" >&2; exit 1; }
+    || { echo "error: could not order the lane verdicts on ${owner}/${repo}#${pr_number} — inspect them with 'gh api --hostname github.com --paginate repos/${owner}/${repo}/pulls/${pr_number}/reviews?per_page=100', then re-run" >&2; exit 1; }
   local other_reviews other_comments
   other_reviews=$(unlaned_reviews "$owner" "$repo" "$pr_number" "$head_sha") \
     || { echo "error: failed to fetch reviews outside the review lanes" >&2; exit 1; }

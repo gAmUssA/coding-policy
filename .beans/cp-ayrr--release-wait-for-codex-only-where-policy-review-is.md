@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T04:14:18Z
+updated_at: 2026-12-12T04:30:11Z
 ---
 
 A small fix in an owned repo with ordinary CI should merge when its checks pass. A configured policy reviewer still owes a verdict on the current head.
@@ -59,3 +59,7 @@ Defensive test only. A simulated gh pr checks returning pending JSON with exit 8
 ## Correction after test-1
 
 - A gating lane that is no longer owed keeps its unresolved `CHANGES_REQUESTED` from an older commit in the new snapshot field `unowed_lane_blocks`. Its latest verdict decides it, counting only `CHANGES_REQUESTED`, `APPROVED` and `COMMENTED`. A separate PENDING or DISMISSED review is not an all-clear, while a dismissed original request leaves no block. The watch returns `changes_requested` before either ready path, and local eligibility gets the `changes_requested` blocker. An owed lane's stale block still waits for a fresh verdict, and a stale positive review leaves an unenrolled PR free.
+
+## Correction after architect-5
+
+- `unresolved_lane_blocks` orders a lane's verdicts by `[submitted_at, id]`, so equal timestamps resolve the same way in either API order. A lane with several verdicts where one lacks `submitted_at`, or tied latest verdicts lacking an `id`, fails the poll.

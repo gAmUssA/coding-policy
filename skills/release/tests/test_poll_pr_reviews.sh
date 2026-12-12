@@ -1132,6 +1132,20 @@ t_unowed_codex_block_kept() { assert_eq "unowed" '["codex-policy"]' "$(unowed_wi
 t_unowed_dismissed_block_dropped() { assert_eq "unowed" '[]' "$(unowed_with "[$(jq -c '.state = "DISMISSED"' <<<"$CODEX_CR")]")"; }
 t_unowed_superseded_block_dropped() { assert_eq "unowed" '[]' "$(unowed_with "[${CODEX_CR},${CODEX_OK}]")"; }
 t_unowed_advisory_block_ignored() { assert_eq "unowed" '[]' "$(unowed_with "[${CLAUDE_CR}]")"; }
+# A verdict that cannot be ordered fails the poll; an equal-timestamp pair
+# orders by id whatever order the API returns it in.
+t_unowed_missing_timestamp_fails_closed() {
+  poll_fails MOCK_MERGE_STATE=clean MOCK_WF_BASE=absent MOCK_WF_HEAD=absent \
+    "MOCK_REVIEWS_BODY=[$(jq -c 'del(.submitted_at)' <<<"$CODEX_CR"),${CODEX_OK}]"
+}
+t_unowed_equal_timestamps_order_by_id() {
+  local tie
+  tie=$(jq -c '.submitted_at = "2026-10-20T10:00:00Z"' <<<"$CODEX_OK")
+  assert_eq "CR id 1, OK id 2" '[]' "$(unowed_with "[${CODEX_CR},${tie}]")" || return 1
+  assert_eq "reversed input"   '[]' "$(unowed_with "[${tie},${CODEX_CR}]")" || return 1
+  assert_eq "OK id 1, CR id 2" '["codex-policy"]' \
+    "$(unowed_with "[$(jq -c '.id = 2' <<<"$CODEX_CR"),$(jq -c '.id = 1' <<<"$tie")]")"
+}
 t_owed_lane_block_not_listed() {
   assert_eq "unowed" '[]' "$(poll_json '.unowed_lane_blocks' MOCK_MERGE_STATE=clean "MOCK_REVIEWS_BODY=[${CODEX_CR}]")"
 }
@@ -1271,6 +1285,8 @@ run "unowed_lane_blocks: an unowed Codex block is kept"               t_unowed_c
 run "unowed_lane_blocks: a dismissed block is dropped"                t_unowed_dismissed_block_dropped
 run "unowed_lane_blocks: a same-lane all-clear drops the block"       t_unowed_superseded_block_dropped
 run "unowed_lane_blocks: an advisory lane's block is ignored"         t_unowed_advisory_block_ignored
+run "unowed_lane_blocks: a verdict without submitted_at fails closed" t_unowed_missing_timestamp_fails_closed
+run "unowed_lane_blocks: equal timestamps order by id, either input order" t_unowed_equal_timestamps_order_by_id
 run "unowed_lane_blocks: an owed lane's block is not listed"          t_owed_lane_block_not_listed
 run "ci: two JSON arrays on stdout fail closed"                       t_ci_record $'[{"name":"unit","bucket":"pass","workflow":"Tests"}]\n[]'
 
