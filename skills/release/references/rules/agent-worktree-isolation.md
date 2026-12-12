@@ -19,7 +19,7 @@
 
 - A worktree's lifecycle ends when its branch merges or is abandoned — remove it at that point; do not leave orphans in `git worktree list`
 - Use `git worktree remove <path>`; never `rm -rf` the directory
-- When the worktree's branch lands via `skills/release/SKILL.md` Step 7, the post-merge order is mandatory: `cd` back to the base checkout → fast-forward base `main` → `git worktree remove <worktree-path>` → `git branch -d <branch>`. Teardown precedes branch delete
+- When the worktree's branch lands via `skills/release/SKILL.md` Step 7, the post-merge order is mandatory: `cd` back to the base checkout → confirm the reviewed merge and its push runs → fast-forward the actual PR base → `git worktree remove <worktree-path>` → `git branch -d <branch>`. Teardown precedes branch delete
 - `hooks/stop-handoff-hygiene.sh` blocks the handoff once on an orphaned worktree
 
 ## Exception — Single-Reader Inspection

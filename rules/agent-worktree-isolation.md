@@ -14,7 +14,7 @@ alwaysApply: true
 
 - Preserve other edits.
 - Never reset, clean or stash the whole tree.
-- After merge sync the base, remove only the clean merged worktree, then delete its branch.
+- After confirming the merge and its push runs, sync the actual PR base, remove only the clean merged worktree, then delete its branch.
 
 ## Binding detail
 

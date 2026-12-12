@@ -19,6 +19,7 @@ alwaysApply: true
 - Require Codex review only when enrolled on the PR base or head.
 - Use the release watcher.
 - Only accept local proof on the exact head with no hosted gates.
+- Verify each expected push run against the actual PR base and merge SHA.
 - Verify each publication.
 
 ## Binding detail
