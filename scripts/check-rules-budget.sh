@@ -23,10 +23,9 @@
 
 set -euo pipefail
 
-# The budget: rules/ measured 87,927 bytes when this gate landed; 95,000 leaves
-# ~8% headroom. Raising it is a policy change for its own PR — move text into
-# a skill's references/ first.
-readonly DEFAULT_RULES_BUDGET_BYTES=95000
+# Leave space for ACR framing and project guidance under the 24,000-byte
+# Antigravity limit. Measure rendered instructions before release.
+readonly DEFAULT_RULES_BUDGET_BYTES=20000
 
 # How many of the largest files the over-budget diagnostic names.
 readonly LARGEST_NAMED=5

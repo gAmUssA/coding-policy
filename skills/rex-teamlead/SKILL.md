@@ -27,30 +27,11 @@ section lists; use those names when pointing the operator at a tab:
 skills/rex-teamlead/state-schema.md
 ```
 
-| Command | Reads | stdout fields | Side effects |
-| --- | --- | --- | --- |
-| `up` | `--task`, `--repo`, optional `--title` (one line, 1 to 80 characters after trimming, no control characters; a bad value is exit 2 `usage_error` naming that limit) | `session`, `base`, `reused`, `workers`, `open_attention`, `stows`, `title` (the stored string, or null), `tab_label` | Creates or reuses the task's Rex session and state record. `--title` stores `title` on the record and a later `up` without it leaves that value. Binds the round to this terminal's `REX_SESSION` for the Stop gate; in a Rex terminal it writes the lead marker `$REX_TEAM_HOME/leads/<session id>` (the line `schema_version: 1`) once it has succeeded, and only warns if the marker cannot be written |
-| `spawn` | `--task`, `--role`, `--agent`, optional `--model`, `--effort`, `--ref`, `--read-only`, `--safe`, `--timeout` | `block`, `worktree`, `branch`, `commit`, `state`, `reused`, `launch` (the agent's argv: the model and effort flags it was started with, none meaning the agent's own default; plus the agent's allow-all flag, with `--safe` the ask-first flags of claude, grok or codex, or for a `legacy` worker the agent argv with no permission flags), `tab_label` | Creates or adopts a worktree (an adopted writer worktree reports the commit it is really at; `--ref` ahead of it fast-forwards a clean tree, any other mismatch is exit 1 `worktree_conflict`), opens the worker's tab; exit 2 for a `judge` role without an `--effort` at or above the judge floor, exit 1 `tier_mismatch` when a live worker was started at another model or effort, a judge below the floor, `--safe` on a live allow-all claude, grok or codex worker, `--safe` on a `legacy` claude, grok or codex worker, a repeated `spawn` whose `--ref` resolves to another commit than the one the worker was spawned at (`team down --task <task> --role <role>` and spawn again at the new commit), or a repeated `spawn` that asks read-only of a writer or a writer of a read-only worker; exit 2 for a `design` or `architect` role without `--read-only`, or an `architect` without `--model` or an `--effort` at or above the architect floor; exit 2 for `pi` without `--model` or with `--read-only`, exit 2 for `--safe` on `agy`, `pi` or `copilot`, exit 1 `model_mismatch` when a `pi` tab's footer does not name the requested model |
-| `assign` | `--task`, `--role`, `--brief`, optional `--fix` | `report`, `nonce`, `tab_label` | Records the worktree's `HEAD` with the dispatch, pastes the brief plus its delivery section into the worker; `--fix` counts it as a fix round, exit 1 `fix_exhausted` once the allowance is spent, `fix_stopped` after a `stop` ruling, `diagnosis_unverified` when a recorded judge report is missing or changed |
-| `wait` | `--task`, `--role`, optional `--timeout` | `state`, `kind`, `delivered`, `reason`, `report`, `tab_label`; `stall` (`kind`, `ahead`, `dirty`, and `reason` for `unknown_base` after a git failure) when a `done` or `error` worker left no report | Relabels the tab with the outcome |
-| `candidate` | `--task`, `--role`, `--sha` | `branch`, `candidate` | None; exit 1 `candidate_mismatch` unless `--sha` is the branch tip |
-| `check` | `--task`, `--role`, `--candidate`, one or more `--run`, optional `--timeout` | `candidate`, `verdict`, `runs[]`: `command`, `exit`, `verdict`, `reason`, `seconds`; `tab_label` | Runs each command in the writer's worktree, keeps none of its output, kills what is left in its process group (a process that left the group with `setsid` survives), records the check; exit 1 `check_mismatch`, `check_unsupported` or `check_dirty` before any run; exit 1 `check_interrupted` if interrupted, including during a run |
-| `verdict` | `--task`, `--role`, `--candidate` | `reviewed`, `verdict`, `report` | Records a valid verdict in the ledger; exit 1 `review_mismatch`, `no_verdict`, `not_delivered`, or `candidate_mismatch` once the developer's branch moved |
-| `package` | `--task`, `--candidate` | `package`, `base`, `candidate` | Writes `review-<base7>..<candidate7>.diff` under the task's reports directory and records the package in the ledger; exit 1 `candidate_mismatch` unless `--candidate` is the developer's branch tip, `package_conflict` if a different file holds the name |
-| `authority` | `--task` | `repo`, `viewer_login`, `owner_login`, `owner_type`, `viewer_permission`, `namespace_owner`, `authorized` | Records a reached verdict, a denial included, in the ledger; reads `origin` and calls `gh`; exit 1 `no_remote` or `authority_failed`, never a verdict on an unanswered check |
-| `diagnose` | `--task`, `--role` (the judge), `--assessment` (the investigator), `--candidate` | `remedy`, `bound`, `allowance`, `diagnoses`, `report`; `replayed` when the ruling was already recorded | Appends the judge's ruling to the task record, or returns it again; exit 1 `candidate_mismatch`, `replay_mismatch`, `checkout_moved`, `fix_overrun`, `diagnosis_unverified`, `not_exhausted`, `fix_stopped`, `diagnoses_spent`, `not_dispatched`, `not_delivered`, `review_mismatch`, `no_verdict`, `assessment_mismatch`, `assessment_stale`, `bound_invalid`, `ladder_backwards`, `rung_spent` or `progress_missing`; exit 2 when `--role` is not a judge role or `--assessment` is not an investigator role |
-| `attention` | `--task`, optional `--all` | `open`, `entries` (each `id`, `kind`, `role`, `detail`, `opened_at`, `resolved_at`, `resolution`) | None; the entries were opened by `wait`, `assign` and `diagnose` |
-| `resolve` | `--task`, `--id`, `--resolution` | `id`, `resolved_at`, `open` | Closes one obligation; exit 1 `no_attention` or `already_resolved`, exit 2 for an empty or over-long resolution |
-| `stow` | `--task`, `--note` | `id`, `path`, `stows` | Copies the note into the task's memory directory and records its hash; exit 1 `note_unreadable`, exit 2 for an empty or over-long note |
-| `resume` | `--task`, optional `--id` | `id`, `stowed_at`, `note`, `open_attention`, `hint` | None; exit 1 `no_stow` or `memory_unverified` |
-| `standup` | `--task`, optional `--ask`, `--timeout` (bounds and shared budget: `ASK_TIMEOUT_SEC` in `skills/rex-teamlead/rexlead/src/cli.rs`, `ASK_TIMEOUT_MAX_SEC` in `skills/rex-teamlead/rexlead/src/commands/session/standup.rs`; a worker with an open `delivery_unconfirmed` obligation is never asked) | `workers[]` (`role`, `agent`, `state`, `dispatches`, `delivered`, `fix_rounds` or null, `check`, `open_attention`), `retro` (as in `status`), `open_attention`, `markdown` (a fixed-width table); with `--ask` each worker adds `ask` (`answered`, `no_answer`, `unparseable`, `refused`, `unconfirmed`, `rex_failed`, `blocked`, `error` or `not_asked`; `error` names the Rex diagnostic) and `answer` (`done`, `plan`, `blocked`, `report`) | Reads Rex's live status per worker; with `--ask` also pastes the question into each ready worker's tab, the worker writes its answer file under `reports/`, and an unconfirmed paste or a blocked or errored turn opens an obligation (no dispatch, no other record change) |
-| `retro` | `--task`, `--note` | `id`, `path`, `covers`, `retros` | Writes `<id>.md` under the task's retros directory (a digest, then the note) and records its hash; exit 1 `note_unreadable` or `retro_exists`, exit 2 for an empty or over-long note |
-| `retros` | `--task`, optional `--id` | the list (`id`, `at`, `covers`, `path`), or one with its `text` | None; exit 1 `no_retro` or `retro_unverified` |
-| `ledger` | `--task` | `base`, `entries` (each `event`, `at` and its event's fields), `diagnoses` (each `judge`, `remedy`, `bound` or null, `candidate`, `report`) | None; the entries were written by `authority`, `check`, `package` and `verdict` |
-| `suggest` | `--task`, `--role`, optional repeated `--avoid <agent>`, optional `--writer` (any role but `dev` that writes) | `pick`, `seated`, `note` (seated only), `candidates[]` (`agent`, `seats`, `usage` with an unknown `reason`, least used first), `excluded[]` (`agent`, `reason`) | None; runs `openusage` once, read-only (`skills/rex-teamlead/state-schema.md` Agent Usage); for an unseated role, ranks the installed agent kinds the role admits by the seats currently held in this round, then known usage with the most room, then unknown usage, rotating equal ones with the task and role; excludes a kind at `LIMIT_UTILIZATION` (`skills/rex-teamlead/rexlead/src/usage.rs`) or above of a counted window, its reason naming the window and its reset; never the developer's kind for a read-only role, never `pi` (seated only on request); exit 1 `no_agent` when none is eligible, its message naming every reason, exit 2 for an unknown `--avoid`. For a seated role it never fails with `no_agent`: `pick` is the held kind with `seated: true`, whatever `--avoid` or installation says, the held kind is left out of `excluded` and added last to `candidates` when ineligible, and `note` gives its reasons, a window at the limit included, and the `down` that changes it |
-| `status` | `--task` | `workers.<role>`: `agent`, `block` (the worker's Rex block id), `state`, `delivered`, `check`, `usage` (`state` `known`, `unknown` or `not_applicable`, `used_percent`, `window`, `resets_at`, `reason`); a writer adds `fix_rounds`, `fix_allowance`; `diagnoses`: each recorded `judge`, `remedy`, `bound`, `candidate`; `retro`: `due`, `reason`, `last_at` (advisory, see Step 2); `next_diagnosis`: the `investigator` and `judge` role names to use | None; runs `openusage` once, read-only |
-| `down` | `--task`, optional `--role` | `session` (the task's Rex session id), `closed`, `worktrees_removed`, `worktrees_kept`, `workers_left` (workers still recorded), `warnings` (present only when non-empty) | Closes tabs, removes reviewer checkouts, forgets workers, never closes a session; a `down` that leaves the task with no workers removes this terminal's lead marker unless another round it leads still has workers, and `spawn` writes it again; exit 1 `worktree_remove_failed` keeps the worker for a retry; exit 1 `retro_required` closes nothing when a named worker has an assignment no verified retrospective saved after it covers |
-| `board` | optional `--project`, `--width` (bounds and default: `MIN_WIDTH`, `MAX_WIDTH`, `DEFAULT_WIDTH` in `skills/rex-teamlead/rexlead/src/board.rs`); no `--task` | `schema_version`, `generated_at`, `projects[]` (`repo`, `name`, `settings`, `columns`, `tasks[]` with `title`, `stage`, `column`, `stage_at`, `reason`, `open_attention`, `check`, `review`, `test`, `error`), `usage` (each agent kind's usage), `markdown` (plain text no wider than `--width`, a usage line per kind last); [Trellis](https://github.com/gAmUssA/trellis) reads this JSON | None: reads every record without locking or migrating, each project's `.rex-team/board.json`, and `openusage` once, whose failure leaves usage `unknown`; exit 1 `board_unreadable` or `project_unresolved` |
+Set `REX_TEAMLEAD_DIR` to the absolute directory containing this installed SKILL.md for each shell call. Keep the consumer checkout as the working directory. Read command inputs, outputs and side effects before dispatch:
+
+```text
+skills/rex-teamlead/references/commands.md
+```
 
 Any command that succeeds may add `warnings`, a list of strings, to its JSON; relay each to the operator before going on, as the lead marker warnings of `up`, `spawn` and `down` are. Relay too each `{"warning":…}` line the launcher writes to stderr (`cleanup_failed`, `lead_session_unknown`); `lead_session_unknown` means the round is not bound to this terminal, so the operator exports `REX_SESSION` from `rex whoami --json` (`session_id`) and the command runs again.
 Exit 0 is success; exit 1 carries an error `code` such as `not_ready`,
@@ -72,7 +53,7 @@ command's error. Before you hand the round to another lead, `stow` a note of
 where it stands:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh stow --task <task> --note <note-file>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" stow --task <task> --note <note-file>
 ```
 
 ## Step 1 — Confirm the Round
@@ -120,7 +101,7 @@ Proceed immediately to Step 2.
 Creates or reuses the task's Rex session and records the base commit:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh up --task <task> --repo <repo-path>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" up --task <task> --repo <repo-path>
 ```
 
 `open_attention` above 0 or `stows` above 0 means an earlier lead left the
@@ -128,8 +109,8 @@ round, whether or not the Rex session survived (`reused`): read what it kept
 before anything else:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh resume --task <task>
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh attention --task <task>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" resume --task <task>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" attention --task <task>
 ```
 
 - `resume` returns a hint, never the round's state: rebuild the state from `status` and `ledger`
@@ -163,7 +144,7 @@ Answers whether the operator owns the repository (namespace ownership; write
 permission never decides), from `gh` and the repository's `origin` push URL:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh authority --task <task>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" authority --task <task>
 ```
 
 - `authorized: true` — proceed immediately to Step 4
@@ -184,13 +165,13 @@ Provisions a writer worktree on branch `team/<task>-dev` under
 `~/.worktrees/` and starts the agent in its own tab. Take `--agent` from the `pick` of:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role dev
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" suggest --task <task> --role dev
 ```
 
 `no_agent` means no installed kind can take the role: report the missing kinds and their install commands to the operator and install nothing, drop an `--avoid`, or tell the operator which windows are at the limit and when they reset.
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role dev --agent <claude|codex|grok|pi|copilot|agy> [--model <id>] [--effort <level>]
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" spawn --task <task> --role dev --agent <claude|codex|grok|pi|copilot|agy> [--model <id>] [--effort <level>]
 ```
 
 Allow-all mode (`rules/agent-team-operation.md` Workers):
@@ -254,14 +235,14 @@ immediately to Step 6, and cite each spec report in the developer brief.
 
 ## Step 6 — Write the Developer Brief
 
-Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-developer.md` for this task into a
+Fill `skills/rex-teamlead/templates/brief-developer.md` for this task into a
 file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
 path and nonce; the brief never names them. Proceed immediately to Step 7.
 
 ## Step 7 — Dispatch the Developer
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role dev --brief <brief-file> [--fix]
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" assign --task <task> --role dev --brief <brief-file> [--fix]
 ```
 
 Steps 15 and 20 add `--fix`; a stall resend or a check or candidate correction
@@ -288,7 +269,7 @@ Otherwise proceed immediately to Step 8.
 ## Step 8 — Wait for the Developer
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role dev
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role dev
 ```
 
 `wait` returns by its default budget, `DEFAULT_WAIT_TIMEOUT_SEC` in
@@ -319,7 +300,7 @@ Confirm the commit the developer reported is the tip of its branch; a
 mismatch goes back to the developer through Step 7:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh candidate --task <task> --role dev --sha <reported-sha>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" candidate --task <task> --role dev --sha <reported-sha>
 ```
 
 The returned `candidate` is the commit under review. Proceed immediately to
@@ -332,7 +313,7 @@ check commands from Step 1 yourself in the developer's worktree, one `--run`
 each; never take them from the worker's report:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh check --task <task> --role dev --candidate <candidate> --run '<command>' [--run '<command>' ...]
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" check --task <task> --role dev --candidate <candidate> --run '<command>' [--run '<command>' ...]
 ```
 
 Each command's budget is `--timeout`, default `DEFAULT_CHECK_TIMEOUT_SEC` in
@@ -378,13 +359,13 @@ the same `<review-role>` through Step 15. The reviewer gets a read-only
 checkout of the candidate. Take `--agent` from the `pick` of:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role <review-role>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" suggest --task <task> --role <review-role>
 ```
 
 `<level>` is at or above the developer's effort and `<id>` names a model other than the developer's:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <review-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" spawn --task <task> --role <review-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
 ```
 
 Handle `no_agent`, `not_ready` and `agent_failed` as in Step 4. `not_independent` means
@@ -393,7 +374,7 @@ immediately to Step 12.
 
 ## Step 12 — Write the Reviewer Brief
 
-Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-reviewer.md` with the task, the
+Fill `skills/rex-teamlead/templates/brief-reviewer.md` with the task, the
 candidate SHA, the base from Step 2 and the check commands that passed in
 Step 10 into a file outside the repository.
 Proceed immediately to Step 13.
@@ -401,7 +382,7 @@ Proceed immediately to Step 13.
 ## Step 13 — Dispatch the Reviewer
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role <review-role> --brief <brief-file>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" assign --task <task> --role <review-role> --brief <brief-file>
 ```
 
 A failed `assign` is routed as in Step 7, minus `--fix` and `fix_exhausted`.
@@ -410,7 +391,7 @@ Otherwise proceed immediately to Step 14.
 ## Step 14 — Wait for the Reviewer
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <review-role>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <review-role>
 ```
 
 Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
@@ -423,7 +404,7 @@ Check the report reviews exactly the candidate and carries one verdict, then
 read it in full:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh verdict --task <task> --role <review-role> --candidate <candidate>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" verdict --task <task> --role <review-role> --candidate <candidate>
 ```
 
 `review_mismatch` or `no_verdict` sends the reviewer one correction brief
@@ -467,7 +448,7 @@ Writes the immutable package for the base and the candidate under the task's
 reports directory, `package` in the JSON; the tester reads it in Step 18:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh package --task <task> --candidate <candidate>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" package --task <task> --candidate <candidate>
 ```
 
 `candidate_mismatch` means the developer's branch moved; return to Step 9.
@@ -482,13 +463,13 @@ tester gets a read-only checkout of the candidate, from an agent kind other
 than the developer's. Take `--agent` from the `pick` of:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh suggest --task <task> --role <test-role>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" suggest --task <task> --role <test-role>
 ```
 
 `<level>` and `<id>` follow Step 11:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh spawn --task <task> --role <test-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" spawn --task <task> --role <test-role> --agent <pick> --model <id> --effort <level> --ref <candidate-sha> --read-only
 ```
 
 Handle `no_agent`, `not_ready`, `agent_failed` and `not_independent` as in Step 11. Once
@@ -496,12 +477,12 @@ Handle `no_agent`, `not_ready`, `agent_failed` and `not_independent` as in Step 
 
 ## Step 18 — Dispatch the Tester
 
-Fill `.tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/templates/brief-tester.md` with the task, the
+Fill `skills/rex-teamlead/templates/brief-tester.md` with the task, the
 candidate SHA, the base, the package path and the check commands that passed
 in Step 10 into a file outside the repository, then send it:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh assign --task <task> --role <test-role> --brief <brief-file>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" assign --task <task> --role <test-role> --brief <brief-file>
 ```
 
 A failed `assign` is routed as in Step 7, minus `--fix` and `fix_exhausted`.
@@ -510,7 +491,7 @@ Otherwise proceed immediately to Step 19.
 ## Step 19 — Wait for the Tester
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh wait --task <task> --role <test-role>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <test-role>
 ```
 
 Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
@@ -523,7 +504,7 @@ Check the report tests exactly the candidate and carries one verdict, then
 read it in full:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh verdict --task <task> --role <test-role> --candidate <candidate>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" verdict --task <task> --role <test-role> --candidate <candidate>
 ```
 
 `review_mismatch` or `no_verdict` sends the tester one correction brief
@@ -554,7 +535,7 @@ skills/rex-teamlead/references/exhaustion.md
 Its last command records the judge's ruling:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" diagnose --task <task> --role <judge> --assessment <investigator> --candidate <candidate>
 ```
 
 - `remedy: continue` or `restructure` — send the developer the remedy brief the reference describes through Step 7 with `--fix`
@@ -573,7 +554,7 @@ write what held up the round and what to change next time in a note file, and
 save it; the command prepends a digest it computes from the record:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh retro --task <task> --note <note-file>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" retro --task <task> --note <note-file>
 ```
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
@@ -587,7 +568,7 @@ Close the worker tabs. Reviewer checkouts are removed; the developer's
 worktree stays for the release:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh down --task <task>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" down --task <task>
 ```
 
 If the output carries `warnings`, relay each to the operator before going on: the lead marker was kept, and the retry is named in the warning.
@@ -612,7 +593,7 @@ Run `ledger`, and put its authority, check, review and test entries and each
 diagnosis in the pull request body's Policy and risks section, one line each:
 
 ```bash
-bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh ledger --task <task>
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" ledger --task <task>
 ```
 
 Ship `team/<task>-dev` from the developer's worktree through the release

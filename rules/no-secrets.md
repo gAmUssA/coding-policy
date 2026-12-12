@@ -4,29 +4,19 @@ alwaysApply: true
 
 # No Secrets
 
-## Never Commit Secrets
+## Protection
 
-- Never commit API keys, tokens, passwords, private keys, or `.env` files
-- This includes test/development credentials — they tend to leak into production
-- If a secret was committed, rotate it immediately — removing the commit is not enough
+- Never hardcode, commit or log credentials.
+- Use a secret manager or environment variables.
+- Redact before logging.
+- Rotate exposed credentials immediately.
 
-## Use Environment Variables or Secrets Managers
+## Prevention
 
-- Read secrets from environment variables or a secrets manager at runtime
-- Never hardcode credentials in source code, config files, or scripts
+- Block secrets with pre-commit scanning.
+- Document required variables and their sources with placeholders and hosted CI settings links.
+- Never expose credentials in diagnostics.
 
-## Document Required Variables
+## Binding detail
 
-- Maintain a `.env.example` file listing every required environment variable with placeholder values
-- Document what each variable is for and where to get the value
-- For hosted-CI secrets, include a deep link to the platform's secrets configuration page in the file header so a new maintainer can reach it in one click (GitHub Actions: `https://github.com/gAmUssA/coding-policy/settings/secrets/actions`; GitLab CI: `https://gitlab.com/<group>/<project>/-/settings/ci_cd`)
-
-## Pre-commit Scanning
-
-- Use pre-commit hooks for secret scanning (e.g., detect-secrets, gitleaks, trufflehog)
-- Block commits that contain patterns matching secrets
-
-## Logging
-
-- **Never log secrets** — not at any log level, not in error messages, not in stack traces
-- Sanitize or redact sensitive values before they reach any logging or monitoring system
+- Before handling secrets or configuration, read `skills/release/references/rules/no-secrets.md`.

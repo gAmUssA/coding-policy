@@ -11,7 +11,7 @@ ChatGPT subscription). This repo is the policy, so review every pull request aga
 **own in-tree `rules/*.md` on the PR head branch**. Read them fully; they are the
 authoritative policy for the review.
 
-- Read every `rules/*.md`. Also read any `skills/*/SKILL.md` that governs a changed path and
+- Read every `rules/*.md` and all linked binding references under this plugin’s `skills/`, including CI safety details. Also read any `skills/*/SKILL.md` that governs a changed path and
   check it against `rules/skill-authoring.md`.
 - A new or changed `rules/*.md` must satisfy the rules it itself declares. Self-consistency is
   non-negotiable, because this repo is the policy.

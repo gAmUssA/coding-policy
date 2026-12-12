@@ -19,13 +19,21 @@ Runs end-to-end from `git push` through merge + cleanup verification in one agen
 
 ## Step 1 — Verify Readiness
 
+- Set `RELEASE_DIR` to the absolute directory containing this installed SKILL.md for each shell call. Keep git and gh in the consumer checkout.
+- Read both binding CI references before shipping.
+
+```text
+skills/release/references/rules/ci-safety.md
+skills/release/references/ci-safety-details.md
+```
+
 - Confirm you are on a feature branch (not `main`/`master`)
 - Run the test suite — all tests must pass (`uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh` in this plugin repo; the project's own runner elsewhere)
 - Run the linter and the language-diagnostics gate — zero findings (`bash scripts/run-diagnostics.sh` here; the project's `tsc --noEmit` / `./gradlew check` / `swiftlint` / `ruff` + `pyright` elsewhere, per `rules/language-diagnostics.md`)
 - Self-audit the diff against every rule whose domain covers the touched paths — the policy reviewer is a backstop, not the first read
 - `bash -n <script>` must exit 0 on every changed shell script, and its own test suite must pass
 - Plugin repos carrying `changelog.d/`: run `bash scripts/check-changelog-fragment.sh origin/main` on the committed branch; a red result means Step 3 is still owed or the branch edits a version it must not
-- Resolve origin's GitHub repository: `skills/release/origin-repo.sh` prints `{"repo", "owner", "name", "host", "target"}`; a non-zero exit stops the release — fix `origin` first
+- Resolve origin's GitHub repository: `bash "${RELEASE_DIR:?}/origin-repo.sh"` prints `{"repo", "owner", "name", "host", "target"}`; a non-zero exit stops the release — fix `origin` first
 - Every `<owner>`/`<repo>` below is that answer; every `gh` command carries `--repo github.com/<owner>/<repo>` (the `target` field), never `gh repo set-default` and never a hostless `--repo` that `GH_HOST` could redirect
 - If anything fails, fix it before proceeding
 
@@ -85,16 +93,16 @@ Proceed immediately to Step 5.
 
 ## Step 5 — Watch PR State to a Terminal Verdict
 
-Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI; mechanics in `skills/release/references/ci-safety-details.md`):
+Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI):
 
 ```bash
-skills/release/watch-pr-reviews.sh [--local-checks-head <sha>] <owner> <repo> <pr-number>
+bash "${RELEASE_DIR:?}/watch-pr-reviews.sh" [--local-checks-head <sha>] <owner> <repo> <pr-number>
 ```
 
 It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elapsed_seconds": N}`. Exit 2 is a validation or poll failure, failed enrollment discovery included: never a pass, re-run once the stderr cause is fixed. Branch on `.watch.result`:
 
-- `ready` (exit 0) — the watcher's ready predicate held (see the `skills/release/watch-pr-reviews.sh` header)
-  - Verdicts are read per review lane (`skills/release/review-lanes.sh`); only a lane with `gating: true` gates
+- `ready` (exit 0) — the watcher's ready predicate held (see the `"${RELEASE_DIR:?}/watch-pr-reviews.sh"` header)
+  - Verdicts are read per review lane (`"${RELEASE_DIR:?}/review-lanes.sh"`); only a lane with `gating: true` gates
   - A lane with `expected: true` has posted before `ready`, gating or not; the policy lane is expected where `enrollment["codex-policy"].enrolled` is true
   - Read every non-empty `lanes.*.body` and `other_reviews[].reviews[].body` — a `COMMENTED` verdict with zero inline comments still carries a body (`rules/reviewer-feedback-reading.md`)
   - Proceed to Step 6
@@ -107,7 +115,7 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
 - `stale_review_block` (exit 0) — a later all-clear from the same bot lane left an earlier `CHANGES_REQUESTED` active on GitHub. Hosted checks passed or the local path has no other blocker. Dismiss the superseded request with the command below, then return to Step 5. Local checks still need to pass on the exact head before merge.
 
   ```bash
-  skills/release/dismiss-stale-reviews.sh <owner> <repo> <pr-number>
+  bash "${RELEASE_DIR:?}/dismiss-stale-reviews.sh" <owner> <repo> <pr-number>
   ```
 - `changes_requested` (exit 0) — the policy reviewer, a gating lane, or a reviewer in `other_reviews` (human or bot) requested changes. Step 6, push, re-run the watcher. A lane in `unowed_lane_blocks` is no longer enrolled and never re-reviews, so its block stays until it is dismissed or that lane posts a later all-clear.
 - `ci_failure` (exit 0) — a check failed. Fix it (Step 6), push, re-run the watcher.
@@ -137,13 +145,13 @@ Superseded review gates are cleared at Step 5 `stale_review_block`, before the w
 **Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication, or a repo with no channel, skips this:
 
 ```bash
-baseline_json=$(skills/release/capture-registry-baseline.sh <workspace> <plugin>) \
+baseline_json=$(bash "${RELEASE_DIR:?}/capture-registry-baseline.sh" <workspace> <plugin>) \
   || { echo "Baseline not captured — the release stops before merge" >&2; exit 1; }
 PRE=$(jq -er '.version | strings' <<<"$baseline_json") \
   || { echo "Baseline output has no .version string — the release stops before merge" >&2; exit 1; }
 ```
 
-`PRE` is a numeric version or `unpublished`. Pass it to `verify-publish-landed.sh` unchanged. Either guard firing stops the release before merge. The output contract is the `skills/release/capture-registry-baseline.sh` header.
+`PRE` is a numeric version or `unpublished`. Pass it to `verify-publish-landed.sh` unchanged. Either guard firing stops the release before merge. The output contract is the `"${RELEASE_DIR:?}/capture-registry-baseline.sh"` header.
 
 **(A) From the base checkout:**
 
@@ -171,7 +179,7 @@ git remote prune origin
 
 ```bash
 merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
-run_json=$(skills/release/resolve-publish-run.sh <owner> <repo> "$merge_sha" "<assigning-workflow>") \
+run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "<assigning-workflow>") \
   || { echo "Assigning run not resolved — see stderr" >&2; exit 1; }
 run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
@@ -188,18 +196,18 @@ The conclusion must read `success`. When the PR carried a fragment, the subject 
 
 ```bash
 merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
-tessl_run_json=$(skills/release/resolve-publish-run.sh <owner> <repo> "$merge_sha" "Publish Plugin") \
+tessl_run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "Publish Plugin") \
   || { echo "Publish run not resolved — see stderr" >&2; exit 1; }
 tessl_run_id=$(jq -er '.database_id | numbers' <<<"$tessl_run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
 gh run watch "$tessl_run_id" --repo github.com/<owner>/<repo>
 ```
 
-Assign-on-merge repos: classify the run before the two checks below (contract and exit codes in the `skills/release/publish-outcome.sh` header):
+Assign-on-merge repos: classify the run before the two checks below (contract and exit codes in the `"${RELEASE_DIR:?}/publish-outcome.sh"` header):
 
 ```bash
 outcome_rc=0
-outcome_json=$(skills/release/publish-outcome.sh <owner> <repo> "$tessl_run_id") || outcome_rc=$?
+outcome_json=$(bash "${RELEASE_DIR:?}/publish-outcome.sh" <owner> <repo> "$tessl_run_id") || outcome_rc=$?
 ```
 
 - Exit 2 (empty output) — the outcome is unknown; report the stderr diagnostic and resolve it before reporting anything
@@ -208,10 +216,10 @@ outcome_json=$(skills/release/publish-outcome.sh <owner> <repo> "$tessl_run_id")
 - Exit 0, `.outcome` `published` — run the two checks below
 
 ```bash
-landed=$(skills/release/verify-publish-landed.sh <workspace> <plugin> "$PRE" "$tessl_run_id" <owner> <repo>) \
+landed=$(bash "${RELEASE_DIR:?}/verify-publish-landed.sh" <workspace> <plugin> "$PRE" "$tessl_run_id" <owner> <repo>) \
   || { echo "Publish not confirmed — $(jq -r '.reason // "see stderr"' <<<"$landed")" >&2; exit 1; }
 CURRENT=$(jq -r '.current' <<<"$landed")
-skills/release/verify-moderation-cleared.sh <workspace> <plugin> "$CURRENT"
+bash "${RELEASE_DIR:?}/verify-moderation-cleared.sh" <workspace> <plugin> "$CURRENT"
 ```
 
 `verify-publish-landed.sh` exits 0 only when the run concluded `success` AND the registry advanced past `PRE`. From `unpublished`, advancing means the registry shows a published version. `verify-moderation-cleared.sh` exits 0 only when the published version is installable. Its exit 1 means blocked or still pending at budget: an unconfirmed release, never reported as success.
@@ -220,37 +228,37 @@ skills/release/verify-moderation-cleared.sh <workspace> <plugin> "$CURRENT"
 
 ```bash
 merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
-run_json=$(skills/release/resolve-publish-run.sh <owner> <repo> "$merge_sha" "<assigning-workflow>") \
+run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "<assigning-workflow>") \
   || { echo "Assigning run not resolved — see stderr" >&2; exit 1; }
 run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
 gh run watch "$run_id" --repo github.com/<owner>/<repo>
 outcome_rc=0
-outcome_json=$(skills/release/publish-outcome.sh <owner> <repo> "$run_id") || outcome_rc=$?
-git fetch origin main && skills/release/assigned-version.sh "$merge_sha" origin/main
+outcome_json=$(bash "${RELEASE_DIR:?}/publish-outcome.sh" <owner> <repo> "$run_id") || outcome_rc=$?
+git fetch origin main && bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" origin/main
 ```
 
 Branch on the classifier as for a Tessl publication: exit 2, `failed` or `ambiguous` is no release; `no_publication` ends the check, reporting the version only when `assigned-version.sh` found one; `published` continues:
 
 ```bash
-skills/release/verify-github-release.sh <owner> <repo> "v<version>" "$run_id"
+bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v<version>" "$run_id"
 ```
 
 `<version>` is the one `assigned-version.sh` printed.
 
-A skipped `Publish` step is `no_publication` (`skills/release/publish-outcome.sh`), never a release.
+A skipped `Publish` step is `no_publication` (`"${RELEASE_DIR:?}/publish-outcome.sh"`), never a release.
 
 **GitHub tag/asset publication, agent-tagged** — push the tag from the fast-forwarded `main`; its workflow fires on the tag, whose run carries the tag name as `headBranch`, so the resolver takes the tag as its fifth argument:
 
 ```bash
 git tag v<version> && git push origin v<version>
 tag_sha=$(git rev-list -n 1 "v<version>")
-tag_run_json=$(skills/release/resolve-publish-run.sh <owner> <repo> "$tag_sha" "<tag-publish-workflow>" "v<version>") \
+tag_run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$tag_sha" "<tag-publish-workflow>" "v<version>") \
   || { echo "Tag publish run not resolved — see stderr" >&2; exit 1; }
 tag_run_id=$(jq -er '.database_id | numbers' <<<"$tag_run_json") \
   || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
 gh run watch "$tag_run_id" --repo github.com/<owner>/<repo>
-skills/release/verify-github-release.sh <owner> <repo> "v<version>" "$tag_run_id"
+bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v<version>" "$tag_run_id"
 ```
 
 `verify-github-release.sh` exits 0 only when the run concluded `success` AND a published, non-draft release exists at that exact tag with every asset retrievable; exit 1 is a definitive no, exit 2 is indeterminate (run in flight, gh unreachable), and neither is a landing. Which conjuncts each helper reads is its header's contract, not restated here (`rules/script-delegation.md` Black Box). Omit `--exit-status` from every watch so the helper, not the watch, reports the failed conjunct.

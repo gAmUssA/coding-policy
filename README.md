@@ -8,19 +8,17 @@ A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-po
 
 ## Installation
 
-### Tessl
+### ACR from a local checkout
 
-```
-tessl install gamussa/coding-policy
-```
+From the consumer repository, run `acr install /absolute/path/to/coding-policy --agent codex --freshness none --non-interactive` and `acr realize`. Keep machine-specific local paths out of commits. Use the appropriate adapter for your client. Antigravity uses shared skills with Codex.
 
-To wire a repository (plugin at `latest`, per-repo Codex policy reviewer, `.tessl/` hygiene), run the `onboard-repo` skill from that repository. See [docs/consumer-setup.md](docs/consumer-setup.md).
+Read the short rules first. Each points to binding detail under its installed skill directory. Keep git and gh in the consumer checkout. Without native hooks, perform the same sync, tracking, review and cleanup checks directly. The legacy `onboard-repo` workflow still targets Tessl.
 
 ### Codex personal marketplace
 
 Use the `plugin-creator` skill to register this repository as `gamussa-coding-policy` in your personal marketplace and install it. Preserve existing marketplace entries and source files. The Codex manifest is [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json).
 
-Review the plugin hooks with `/hooks` in Codex, then start a new thread. Choose Tessl or the Codex plugin for a given Codex environment; enabling both runs both sets of hooks. See [docs/codex-setup.md](docs/codex-setup.md) for installation, path handling, updates, and verification.
+Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one installation per environment. See [docs/codex-setup.md](docs/codex-setup.md) for installation, path handling, updates, and verification.
 
 ## What's Included
 

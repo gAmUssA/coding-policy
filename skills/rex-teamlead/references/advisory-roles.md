@@ -3,7 +3,7 @@
 The sequence behind `skills/rex-teamlead/SKILL.md` Steps 5 and 15. Both roles are
 read-only advisers: each spawns with `--read-only` and `--ref <sha>` from an agent kind other than the developer's,
 and never edits a file. `<cmd>` below is
-`bash .tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh`.
+`bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh"`.
 
 ## Roles
 
