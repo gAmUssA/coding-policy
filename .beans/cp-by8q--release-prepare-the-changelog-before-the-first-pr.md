@@ -1,13 +1,13 @@
 ---
 # cp-by8q
 title: 'release: prepare the changelog before the first PR push'
-status: todo
+status: completed
 type: bug
 priority: normal
 tags:
     - daily-driver
 created_at: 2026-12-12T02:27:07Z
-updated_at: 2026-12-12T02:27:20Z
+updated_at: 2026-12-12T15:18:19Z
 ---
 
 A plugin change should trigger one initial review with a complete diff.
@@ -19,8 +19,12 @@ A plugin change should trigger one initial review with a complete diff.
 
 ## Acceptance
 
-- [ ] Prepare any required entry before the readiness gate and first push. Reuse a valid entry and keep the existing release mode decision.
-- [ ] Walk through a shipped change with and without an existing fragment, an internal change with none required and an ordinary app. Each opens the PR once with its complete verified diff.
-- [ ] Preserve the hand-bump exception and update any cross-references affected by moving the instructions.
+- [x] Prepare any required entry before the readiness gate and first push. Reuse a valid entry and keep the existing release mode decision.
+- [x] Walk through a shipped change with and without an existing fragment, an internal change with none required and an ordinary app. Each opens the PR once with its complete verified diff.
+- [x] Preserve the hand-bump exception and update any cross-references affected by moving the instructions.
 
 From the solo workflow review cp-lfkf at 23349d9.
+
+## Summary of Changes
+
+Step 1 prepares or reuses the entry, Step 2 checks the committed diff and Step 3 pushes it once. Updated references. Walked five isolated branches through one local feature push each and simulated PR creation for new and existing fragments, internal work, an app and a hand bump.
