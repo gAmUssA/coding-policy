@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.15.1 — 2026-12-12
+
+### Fixed
+
+- Report the version that consumed the merge’s own fragments when successive PRs land before the first release finishes.
+
 ## 3.15.0 — 2026-12-12
 
 ### Changed
