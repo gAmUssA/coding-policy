@@ -33,12 +33,15 @@ Do this:
    - `advisory` — fixing it changes only presentation: prose placement, a presentation-only
      bullet split, CHANGELOG wording, naming taste, synonym preference.
 
-Repo facts (do not raise these as violations):
-- Dependency renewal for GitHub Actions and the pinned CLIs is via a committed
-  `.github/renovate.json` (Renovate `config:recommended` tracks action version tags; the
-  `# renovate:`-annotated pins are tracked by its custom manager). Major-version action tags
-  and annotated pins are compliant under the `dependency-management` rule's Freshness
-  section, not "unpinned".
+Check dependency renewal in the repository under review (`dependency-management`, Freshness).
+- Inspect its committed Dependabot or Renovate configuration. Exclude the policy checkout
+  under `.coding-policy/`. A comment such as `# renovate:` alone proves no coverage.
+- Check changed action tags and CLI pins separately. Verify that an enabled manager
+  covers the workflow path and dependency, accounting for exclusions. For a custom
+  manager, check that the pattern extracts the actual package and pinned version.
+- Recognize covered pins. For a pin no scanner tracks, check for a documented renewal
+  cadence beside it. Report each uncovered pin at its changed line with the smallest
+  applicable fix. Do not assume or install a service.
 
 Return ONLY the JSON object required by the output schema:
 - `summary`: begin with `Policy loaded: N rule files from <RULES_DIR>.` then one short
