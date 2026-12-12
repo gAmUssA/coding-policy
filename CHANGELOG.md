@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.13.0 — 2026-12-12
+
+### Changed
+
+- Answer local questions directly, record substantial investigations in Beans (ADR 0068) and take authorized fixes in owned repositories through verification and release within the requested scope.
+
 ## 3.12.0 — 2026-12-12
 
 ### Changed

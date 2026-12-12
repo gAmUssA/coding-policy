@@ -1,6 +1,6 @@
 {
   "name": "gamussa-coding-policy",
-  "version": "3.12.0",
+  "version": "3.13.0",
   "description": "Coding policy for Viktor Gamov's AI agents: language-agnostic quality rules, autonomous shipping discipline, and stack defaults for JVM, Swift, TypeScript, Python, and Rust",
   "author": {
     "name": "Viktor Gamov",
