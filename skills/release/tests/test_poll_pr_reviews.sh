@@ -1092,6 +1092,13 @@ t_lookup_present_but_tree_lacks_it() {
 t_tree_entry_without_type() {
   poll_fails "${NO_GATE[@]}" 'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"name":"ci.yml"}]}'
 }
+t_tree_entry_with_empty_type() {
+  poll_fails "${NO_GATE[@]}" 'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"name":"ci.yml","type":""}]}'
+}
+t_tree_entry_with_unknown_type() {
+  poll_fails MOCK_MERGE_STATE=clean MOCK_WF_BASE=absent MOCK_WF_HEAD=absent "$LINT_PASS" \
+    'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"name":"review-codex.yml","type":"mystery"}]}'
+}
 t_tree_entry_without_name() {
   poll_fails "${NO_GATE[@]}" 'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"type":"blob"}]}'
 }
@@ -1237,6 +1244,8 @@ run "ci: a passing record beside a malformed one fails closed"        t_ci_recor
 run "gate: the head tree lists the reviewer beside a null lookup"     t_tree_lists_reviewer_beside_null_lookup
 run "gate: a present lookup the head tree does not list"              t_lookup_present_but_tree_lacks_it
 run "gate: a tree entry without a type fails closed"                  t_tree_entry_without_type
+run "gate: a tree entry with an empty type fails closed"              t_tree_entry_with_empty_type
+run "gate: a tree entry with an unknown type fails closed"            t_tree_entry_with_unknown_type
 run "gate: a tree entry without a name fails closed"                  t_tree_entry_without_name
 run "pr view: an omitted reviewDecision fails closed"                 t_review_decision_omitted
 run "pr view: an unrecognized reviewDecision fails closed"            t_review_decision_invalid

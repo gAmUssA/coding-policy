@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T03:43:13Z
+updated_at: 2026-12-12T03:55:38Z
 ---
 
 A small fix in an owned repo with ordinary CI should merge when its checks pass. A configured policy reviewer still owes a verdict on the current head.
@@ -51,3 +51,7 @@ Defensive test only. A simulated gh pr checks returning pending JSON with exit 8
 - An omitted or unrecognized `reviewDecision`, or an omitted `reviewRequests` list, fails the poll. A pending request whose reviewer cannot be resolved still blocks the local path.
 - Hosted `ready` needs merge state `CLEAN`, `HAS_HOOKS` or `UNSTABLE` and `review_decision` null or `APPROVED`. A superseded same-lane block (`stale_lane_blocks`) returns `stale_review_block`; Step 5 dismisses it and watches again.
 - Step 7 merges with `--match-head-commit` set to the ready snapshot's head.
+
+## Correction after review-2
+
+- A `.github/workflows` tree entry's type must be `blob`, `tree` or `commit`; an empty or unknown type fails the poll.

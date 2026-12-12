@@ -437,7 +437,7 @@ GATE_EVIDENCE_JQ='
     if $o == null then []
     elif ($o | type) == "object" and $o.__typename == "Tree" and ($o.entries | type) == "array"
          and all($o.entries[]; type == "object" and (.name | type) == "string" and .name != ""
-                               and (.type | type) == "string")
+                               and (.type | IN("blob", "tree", "commit")))
     then $o.entries
     else fail("the \($what) .github/workflows path is not a directory of named, typed entries") end;
   def yaml_files($e): [$e[] | select(.type == "blob" and (.name | test("\\.ya?ml$")))] | length;
