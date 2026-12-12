@@ -82,8 +82,8 @@
 #
 # `ci` reads `gh pr checks --json`: exit 0 or 8 with a JSON array of objects
 # is a result, and exit 8 (pending) never reads success or none; exit 1 with
-# the exact "no checks reported on the '<branch>' branch" message reads an
-# empty, unreported list. Anything else exits non-zero. An empty list proves
+# empty stdout and the exact "no checks reported on the '<branch>' branch"
+# message as one whole stderr line reads an empty, unreported list. Anything else exits non-zero. An empty list proves
 # only that no hosted check has appeared, never that no gate exists.
 #
 # `no_hosted_gate.eligible` is true only when every blocker below is absent;
@@ -348,10 +348,18 @@ fetch_checks() {
   if ! rm -rf "$tmp"; then
     echo "warning: could not remove ${tmp} — remove it by hand" >&2
   fi
+  # gh may add advisory lines (a `hint:` block) to stderr, so the no-checks
+  # message counts when it is one whole line of it, never a substring.
+  local line no_checks_line=false
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^no\ checks\ reported\ on\ the\ \'.*\'\ branch$ ]]; then
+      no_checks_line=true
+    fi
+  done <<<"$err"
   if (( rc == 0 || rc == 8 )) && jq -e 'type == "array" and all(.[]; type == "object")' >/dev/null 2>&1 <<<"$out"; then
     jq -c --argjson pending "$( (( rc == 8 )) && echo true || echo false )" \
       '{checks: ., reported: true, pending_exit: $pending}' <<<"$out"
-  elif (( rc == 1 )) && [[ -z "$out" && "$err" != *$'\n'* && "$err" =~ ^no\ checks\ reported\ on\ the\ \'.*\'\ branch$ ]]; then
+  elif (( rc == 1 )) && [[ -z "$out" && "$no_checks_line" == true ]]; then
     echo '{"checks": [], "reported": false, "pending_exit": false}'
   else
     echo "error: gh pr checks ${pr} --repo github.com/${owner}/${repo} --json name,bucket,workflow failed or returned no JSON array (rc=${rc}): stdout='${out}' stderr='${err}' — run it directly to inspect, then re-run" >&2

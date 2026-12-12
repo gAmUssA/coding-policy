@@ -987,6 +987,24 @@ t_ci_no_checks_message_is_unreported_none() {
   assert_eq "ci" '{"status":"none","checks":[],"reported":false}' "$(poll_json '.ci' "${NO_GATE[@]}")"
 }
 
+# gh 2.106.1 prints this hint block on stderr for `gh api` calls on a PR
+# (captured from gAmUssA/coding-policy#241); the no-checks line beside it
+# still reads as no checks.
+GH_HINT=$'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:\n    gh event listen --resource https://github.com/gAmUssA/coding-policy/pull/241 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1'
+
+t_ci_no_checks_line_beside_a_hint_is_none() {
+  assert_eq "ci" '{"status":"none","reported":false}' \
+    "$(poll_json '.ci | {status, reported}' "${NO_GATE[@]}" "MOCK_CHECKS_STDERR=${GH_HINT}"$'\n'"no checks reported on the 'fix/typo' branch")"
+}
+
+t_ci_no_checks_inside_a_line_fails_closed() {
+  poll_fails MOCK_MERGE_STATE=clean MOCK_CHECKS_BODY= MOCK_CHECKS_RC=1 "MOCK_CHECKS_STDERR=error: no checks reported on the 'fix/typo' branch (HTTP 502)"
+}
+
+t_ci_no_checks_with_stdout_fails_closed() {
+  poll_fails MOCK_MERGE_STATE=clean 'MOCK_CHECKS_BODY=partial' MOCK_CHECKS_RC=1 "MOCK_CHECKS_STDERR=no checks reported on the 'fix/typo' branch"
+}
+
 t_ci_other_failure_fails_closed() {
   poll_fails MOCK_MERGE_STATE=clean MOCK_CHECKS_BODY= MOCK_CHECKS_RC=4 'MOCK_CHECKS_STDERR=error: no checks API access (HTTP 403)'
 }
@@ -1109,6 +1127,9 @@ run "ci: exit 8 with pending JSON reads pending"                      t_ci_exit8
 run "ci: exit 8 never reads success"                                  t_ci_exit8_passing_json_stays_pending
 run "ci: gh's exact no-checks message reads none, unreported"         t_ci_no_checks_message_is_unreported_none
 run "ci: another failure mentioning no checks fails closed"           t_ci_other_failure_fails_closed
+run "ci: the no-checks line beside a gh hint reads none"              t_ci_no_checks_line_beside_a_hint_is_none
+run "ci: the no-checks text inside a longer line fails closed"        t_ci_no_checks_inside_a_line_fails_closed
+run "ci: the no-checks message with stdout fails closed"              t_ci_no_checks_with_stdout_fails_closed
 run "ci: the --required no-checks wording is not accepted"           t_ci_required_wording_fails_closed
 run "ci: a non-array response fails closed"                           t_ci_non_array_fails_closed
 run "no gate: eligible without local proof"                           t_no_gate_eligible_without_local_proof
