@@ -42,7 +42,11 @@
 # Usage (sourced): defines the constants plus
 #   review_lanes_config  -> prints the lane config JSON (below) on stdout
 #   review_lanes_jq      -> prints jq defs: `review_lane($cfg)` returns the
-#                           lane name or null for the input review object
+#                           lane name or null for the input review object;
+#                           `stale_lane_blocks($cfg)` counts, over an input
+#                           array of reviews, each CHANGES_REQUESTED a later
+#                           COMMENTED or APPROVED from the same lane superseded
+#                           (the reviews dismiss-stale-reviews.sh dismisses)
 # Usage (executed): review-lanes.sh
 # Out:   the lane config JSON on stdout:
 #   {"codex-policy":   {"marker": "...", "logins": [...], "gating": true,
@@ -101,6 +105,13 @@ def review_lane($cfg):
     elif has_login("codex-policy") and marked("codex-policy") then "codex-policy"
     elif has_login("codex-policy") then "codex-policy"
     else null end;
+def stale_lane_blocks($cfg):
+  [.[] | select(type == "object") | {state, submitted_at, lane: review_lane($cfg)} | select(.lane != null)]
+  | group_by(.lane)
+  | map(sort_by(.submitted_at)
+        | if (last.state | IN("COMMENTED", "APPROVED"))
+          then [.[:-1][] | select(.state == "CHANGES_REQUESTED")] | length else 0 end)
+  | add // 0;
 JQ
 }
 

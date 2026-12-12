@@ -7,7 +7,7 @@ priority: high
 tags:
     - daily-driver
 created_at: 2026-12-12T02:26:17Z
-updated_at: 2026-12-12T03:20:20Z
+updated_at: 2026-12-12T03:43:13Z
 ---
 
 A small fix in an owned repo with ordinary CI should merge when its checks pass. A configured policy reviewer still owes a verdict on the current head.
@@ -44,3 +44,10 @@ Defensive test only. A simulated gh pr checks returning pending JSON with exit 8
 - Check records must be one JSON array of objects with a non-empty string `name`, a string `workflow` and a bucket gh defines. `[{}]` used to read green; it now fails the poll. Any bucket other than pass or skipping is never success.
 - PR identity is read before the checks. The gate read after them re-validates head and base OIDs.
 - ADR 0065 and the changelog say exit 8 with pending JSON is defensive coverage: gh 2.106.1 `--json` returns before its status handling.
+
+## Correction after review-1
+
+- The gate read validates every `.github/workflows` entry's name and type, and rejects a workflow lookup that disagrees with its own commit's listing.
+- An omitted or unrecognized `reviewDecision`, or an omitted `reviewRequests` list, fails the poll. A pending request whose reviewer cannot be resolved still blocks the local path.
+- Hosted `ready` needs merge state `CLEAN`, `HAS_HOOKS` or `UNSTABLE` and `review_decision` null or `APPROVED`. A superseded same-lane block (`stale_lane_blocks`) returns `stale_review_block`; Step 5 dismisses it and watches again.
+- Step 7 merges with `--match-head-commit` set to the ready snapshot's head.

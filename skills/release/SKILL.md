@@ -103,6 +103,11 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
   3. Run the repository's relevant checks there: its documented test, lint and diagnostics commands (Step 1)
   4. Every check green: re-run the watcher with `--local-checks-head <head_sha>`
   - A failing or skipped check is fixed and pushed, never attested; a push needs a fresh run on the new head
+- `stale_review_block` (exit 0) — otherwise ready, but a superseded same-lane `CHANGES_REQUESTED` keeps the merge `BLOCKED`; `github-actions[bot]` cannot `APPROVE` (HTTP 422), so a clean re-review never supersedes it. Dismiss it (idempotent, JSON summary, decision predicate in the script header), then re-run the watcher so the remaining gates are read again:
+
+  ```bash
+  skills/release/dismiss-stale-reviews.sh <owner> <repo> <pr-number>
+  ```
 - `changes_requested` (exit 0) — the policy reviewer, a gating lane, or a reviewer in `other_reviews` (human or bot) requested changes. Step 6, push, re-run the watcher.
 - `ci_failure` (exit 0) — a check failed. Fix it (Step 6), push, re-run the watcher.
 - `dirty` (exit 0) — the branch conflicts with the base and GitHub skipped the `pull_request:` workflows. Rebase, resolve, force-push, re-run the watcher.
@@ -124,11 +129,9 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
 
 Only proceed when Step 5 returned `ready`, every non-empty review body has been read, and every inline comment has a reply per Step 6. Then merge automatically per `rules/ship-on-green.md` — do not pause to ask.
 
-**Clear superseded review gates first.** `github-actions[bot]` cannot `APPROVE` (HTTP 422), so a clean re-review lands as `COMMENT` and does not supersede its own earlier `CHANGES_REQUESTED`; the stale request keeps the merge `BLOCKED`. Dismiss it (idempotent, JSON summary, decision predicate in the script header); only a later all-clear from the same review lane dismisses:
+Superseded review gates are cleared at Step 5 `stale_review_block`, before the watch that returned `ready`.
 
-```bash
-skills/release/dismiss-stale-reviews.sh <owner> <repo> <pr-number>
-```
+**Merge only the head that was proven.** `<head_sha>` below is `.head_sha` from the Step 5 snapshot that returned `ready`. `--match-head-commit` makes GitHub refuse the merge when the branch has moved since; on that refusal, return to Step 5 for fresh evidence on the new head.
 
 **Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication skips this:
 
@@ -144,7 +147,7 @@ PRE=$(jq -er '.version | strings' <<<"$baseline_json") \
 **(A) From the base checkout:**
 
 ```bash
-gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch
+gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch --match-head-commit <head_sha>
 git checkout main && git pull --ff-only
 git branch -d <branch>
 git remote prune origin
@@ -153,7 +156,7 @@ git remote prune origin
 **(B) From an additional worktree** (`rules/agent-worktree-isolation.md`) — order is mandatory, `git branch -d` refuses a branch checked out anywhere:
 
 ```bash
-gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch
+gh pr merge <N> --repo github.com/<owner>/<repo> --merge --delete-branch --match-head-commit <head_sha>
 cd <path-to-base-checkout>
 git checkout main && git pull --ff-only
 git worktree remove <path-to-worktree>

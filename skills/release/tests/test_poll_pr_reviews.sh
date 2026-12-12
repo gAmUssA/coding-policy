@@ -74,8 +74,11 @@ run() {
 # Contract-checked like the reviewRequests mock, then answered in the raw
 # shape GitHub returned for this query on gAmUssA/coding-policy#241. Knobs:
 #   MOCK_WF_BASE / MOCK_WF_HEAD  present (default) | absent | tree
-#   MOCK_WF_DIR_FILES            yml blobs per .github/workflows tree (default 1;
-#                                0 makes both directories absent)
+#   MOCK_WF_DIR_FILES            other yml blobs per .github/workflows tree
+#                                (default 1); a tree lists review-codex.yml when
+#                                that side's workflow is present, and is absent
+#                                when it would list nothing else
+#   MOCK_WF_DIR_RAW_BASE/_HEAD   replaces that side's raw tree object
 #   MOCK_OWNER                   user (default: viewer owns) | other-user |
 #                                org-admin | org
 #   MOCK_PROTECTION              raw branchProtectionRule JSON (default null)
@@ -114,6 +117,7 @@ _gate_evidence_mock() {
   [[ -z "${MOCK_RULES:-}" ]] || rules="$MOCK_RULES"
   jq -cn --arg base "$base_var" --arg head "$head_var" --arg gate_head "${MOCK_GATE_HEAD:-$head_var}" \
     --arg gate_base "${MOCK_GATE_BASE:-$base_var}" \
+    --argjson dir_base "${MOCK_WF_DIR_RAW_BASE:-null}" --argjson dir_head "${MOCK_WF_DIR_RAW_HEAD:-null}" \
     --arg wf_base "${MOCK_WF_BASE:-present}" --arg wf_head "${MOCK_WF_HEAD:-present}" \
     --argjson files "${MOCK_WF_DIR_FILES:-1}" --arg owner "${MOCK_OWNER:-user}" \
     --argjson protection "${MOCK_PROTECTION:-null}" \
@@ -121,8 +125,10 @@ _gate_evidence_mock() {
     --argjson cross "${MOCK_CROSS:-false}" --arg base_commit "${MOCK_BASE_COMMIT:-commit}" '
     def wf($k): if $k == "present" then {__typename: "Blob", oid: "ea32da0303c0125e8dfc740f9b94e41593fc48bc"}
                 elif $k == "tree" then {__typename: "Tree"} else null end;
-    def dir: if $files == 0 then null
-             else {__typename: "Tree", entries: ([range($files) | {name: "w\(.).yml", type: "blob"}] + [{name: "README.md", type: "blob"}])} end;
+    def dir($k): if $files == 0 and $k != "present" then null
+             else {__typename: "Tree", entries: ([range($files) | {name: "w\(.).yml", type: "blob"}]
+                    + (if $k == "present" then [{name: "review-codex.yml", type: "blob"}] else [] end)
+                    + [{name: "README.md", type: "blob"}])} end;
     {data: {viewer: {login: "gAmUssA"},
             repository: {
               owner: (if $owner == "user" then {__typename: "User", login: "gAmUssA"}
@@ -134,7 +140,7 @@ _gate_evidence_mock() {
               baseCommit: (if $base_commit == "commit" then {__typename: "Commit", oid: $base} else null end),
               headCommit: {__typename: "Commit", oid: $head},
               baseWorkflow: wf($wf_base), headWorkflow: wf($wf_head),
-              baseWorkflowDir: dir, headWorkflowDir: dir}}}' \
+              baseWorkflowDir: ($dir_base // dir($wf_base)), headWorkflowDir: ($dir_head // dir($wf_head))}}}' \
     | jq -c "del(${MOCK_GATE_DEL:-.__unset})"
 }
 
@@ -176,7 +182,8 @@ _gh_mock() {
           esac
           jq -cn --arg s "$status" --arg m "$mergeable" --arg h "$head" --arg b "$BASE_SHA" \
             --arg d "${MOCK_REVIEW_DECISION:-}" \
-            '{mergeStateStatus: $s, mergeable: $m, headRefOid: $h, baseRefOid: $b, reviewDecision: $d}'
+            '{mergeStateStatus: $s, mergeable: $m, headRefOid: $h, baseRefOid: $b, reviewDecision: $d}' \
+            | if [[ "${MOCK_REVIEW_DECISION_OMIT:-0}" == 1 ]]; then jq -c 'del(.reviewDecision)'; else cat; fi
           ;;
         checks)
           # gh pr checks <N> --repo <o/r> --json name,bucket,workflow; stdout,
@@ -301,7 +308,8 @@ t_fetch_requested_logins_reads_the_raw_graphql_shape() {
     {"requestedReviewer":null}]}}}}}'
   out=$(fetch_requested_logins owner repo 7)
   unset MOCK_REQUESTED_RAW
-  assert_eq "logins" '["github-actions","some-human","core-team"]' "$out"
+  # A request whose reviewer cannot be resolved still counts, as "".
+  assert_eq "logins" '["github-actions","some-human","core-team",""]' "$out"
 }
 
 # A PR number is validated before any call: `-F` would read a file for an
@@ -1070,6 +1078,43 @@ t_ci_record() { # <stdout>
   poll_fails MOCK_MERGE_STATE=clean MOCK_CHECKS_RC=0 MOCK_CHECKS_STDERR= "MOCK_CHECKS_BODY=$1"
 }
 
+# Finding 1 (review-1): a tree entry without a name or type, or a workflow
+# lookup that disagrees with its own commit's listing, fails closed.
+LINT_PASS='MOCK_CHECKS_BODY=[{"name":"lint","bucket":"pass","workflow":"Lint"}]'
+t_tree_lists_reviewer_beside_null_lookup() {
+  poll_fails MOCK_MERGE_STATE=clean MOCK_WF_BASE=absent MOCK_WF_HEAD=absent "$LINT_PASS" \
+    'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"name":"review-codex.yml","type":"blob"}]}'
+}
+t_lookup_present_but_tree_lacks_it() {
+  poll_fails MOCK_MERGE_STATE=clean MOCK_WF_BASE=absent MOCK_WF_HEAD=present "$LINT_PASS" \
+    'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"name":"lint.yml","type":"blob"}]}'
+}
+t_tree_entry_without_type() {
+  poll_fails "${NO_GATE[@]}" 'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"name":"ci.yml"}]}'
+}
+t_tree_entry_without_name() {
+  poll_fails "${NO_GATE[@]}" 'MOCK_WF_DIR_RAW_HEAD={"__typename":"Tree","entries":[{"type":"blob"}]}'
+}
+
+# Finding 2 (review-1): a missing or invalid review decision or request
+# list fails closed, and an unresolvable pending request still blocks.
+t_review_decision_omitted() { poll_fails "${NO_GATE[@]}" MOCK_REVIEW_DECISION_OMIT=1; }
+t_review_decision_invalid() { poll_fails "${NO_GATE[@]}" MOCK_REVIEW_DECISION=MAYBE; }
+t_review_requests_omitted() {
+  poll_fails "${NO_GATE[@]}" 'MOCK_REQUESTED_RAW={"data":{"repository":{"pullRequest":{}}}}'
+}
+
+# stale_lane_blocks counts what dismiss-stale-reviews.sh would dismiss: a lane
+# CHANGES_REQUESTED that a later all-clear from the SAME lane superseded.
+stale_blocks_with() { # <reviews-json>
+  poll_json '.stale_lane_blocks' MOCK_MERGE_STATE=clean "MOCK_REVIEWS_BODY=$1"
+}
+CODEX_CR='{"id":1,"user":{"login":"github-actions[bot]","type":"Bot"},"state":"CHANGES_REQUESTED","submitted_at":"2026-10-20T10:00:00Z","commit_id":"'"$OLD_SHA"'","body":"<!-- coding-policy:codex-policy-review:v1 -->\nOne violation."}'
+CODEX_OK='{"id":2,"user":{"login":"github-actions[bot]","type":"Bot"},"state":"COMMENTED","submitted_at":"2026-10-20T10:05:00Z","commit_id":"'"$HEAD_SHA"'","body":"<!-- coding-policy:codex-policy-review:v1 -->\nAll rules pass."}'
+CLAUDE_OK='{"id":3,"user":{"login":"github-actions[bot]","type":"Bot"},"state":"COMMENTED","submitted_at":"2026-10-20T10:05:00Z","commit_id":"'"$HEAD_SHA"'","body":"<!-- coding-policy:claude-quality-review:v1 -->\nNo issues."}'
+t_stale_block_superseded_by_same_lane() { assert_eq "stale" "1" "$(stale_blocks_with "[${CODEX_CR},${CODEX_OK}]")"; }
+t_stale_block_not_superseded_by_other_lane() { assert_eq "stale" "0" "$(stale_blocks_with "[${CODEX_CR},${CLAUDE_OK}]")"; }
+
 # --- driver ---
 
 echo "== poll-pr-reviews.sh tests =="
@@ -1173,7 +1218,7 @@ run "no gate: a pending review request blocks"                        t_blocker 
 run "no gate: an active human block blocks"                           t_blocker "changes_requested" "MOCK_REVIEWS_BODY=${HUMAN_BLOCK}"
 run "no gate: a hosted check blocks"                                  t_blocker "hosted_checks_present" MOCK_CHECKS_RC=0 MOCK_CHECKS_STDERR= 'MOCK_CHECKS_BODY=[{"name":"lint","bucket":"pass","workflow":"Lint"}]'
 run "no gate: gh exit 8 with no listed check blocks"                  t_blocker "hosted_checks_present" MOCK_CHECKS_RC=8 MOCK_CHECKS_STDERR= 'MOCK_CHECKS_BODY=[]'
-run "no gate: an enrolled reviewer blocks"                            t_blocker "reviewer_enrolled" MOCK_WF_HEAD=present
+run "no gate: an enrolled reviewer blocks"                            t_blocker "reviewer_enrolled,workflow_files_present" MOCK_WF_HEAD=present
 
 run "gate: an omitted baseWorkflow key fails closed"                  t_gate_omitted_key .data.repository.baseWorkflow
 run "gate: an omitted headWorkflow key fails closed"                  t_gate_omitted_key .data.repository.headWorkflow
@@ -1189,6 +1234,16 @@ run "ci: a record with an empty name fails closed"                    t_ci_recor
 run "ci: an unknown bucket fails closed"                              t_ci_record '[{"name":"unit","bucket":"queued","workflow":"Tests"}]'
 run "ci: a non-string bucket fails closed"                            t_ci_record '[{"name":"unit","bucket":1,"workflow":"Tests"}]'
 run "ci: a passing record beside a malformed one fails closed"        t_ci_record '[{"name":"unit","bucket":"pass","workflow":"Tests"},{}]'
+run "gate: the head tree lists the reviewer beside a null lookup"     t_tree_lists_reviewer_beside_null_lookup
+run "gate: a present lookup the head tree does not list"              t_lookup_present_but_tree_lacks_it
+run "gate: a tree entry without a type fails closed"                  t_tree_entry_without_type
+run "gate: a tree entry without a name fails closed"                  t_tree_entry_without_name
+run "pr view: an omitted reviewDecision fails closed"                 t_review_decision_omitted
+run "pr view: an unrecognized reviewDecision fails closed"            t_review_decision_invalid
+run "requests: an omitted reviewRequests list fails closed"           t_review_requests_omitted
+run "no gate: a request with a null reviewer still blocks"            t_blocker "review_requested" 'MOCK_REQUESTED_RAW={"data":{"repository":{"pullRequest":{"reviewRequests":{"nodes":[{"requestedReviewer":null}]}}}}}'
+run "stale_lane_blocks: a same-lane all-clear supersedes a block"   t_stale_block_superseded_by_same_lane
+run "stale_lane_blocks: another lane's all-clear does not"            t_stale_block_not_superseded_by_other_lane
 run "ci: two JSON arrays on stdout fail closed"                       t_ci_record $'[{"name":"unit","bucket":"pass","workflow":"Tests"}]\n[]'
 
 echo "== summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed =="

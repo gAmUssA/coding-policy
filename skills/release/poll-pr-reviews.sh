@@ -39,6 +39,9 @@
 #     },
 #     "no_hosted_gate": {"eligible": bool, "blockers": ["..."],
 #                        "local_checks_head": "<SHA>|null", "local_checks_match": bool},
+#     "stale_lane_blocks": N,  // lane CHANGES_REQUESTED reviews a later same-lane
+#                              // all-clear superseded; dismiss-stale-reviews.sh
+#                              // dismisses them (review-lanes.sh stale_lane_blocks)
 #     "other_reviews": [   // active verdict per login no lane claims, oldest first
 #       {"login": "...", "is_bot": bool,
 #        "state": "APPROVED|CHANGES_REQUESTED|COMMENTED|none",
@@ -328,12 +331,16 @@ toplevel_comments_excluding() {
 # Also carries the PR head and base SHAs and the review decision so review
 # verdicts, enrollment and gate evidence bind to one consistent read. main
 # splits head_sha, base_sha and review_decision to top-level fields and keeps
-# merge_state as {status, mergeable}. reviewDecision reads "" for null.
+# merge_state as {status, mergeable}. reviewDecision reads "" for null; an
+# omitted or unrecognized reviewDecision fails the read.
 fetch_merge_state() {
   local owner="$1" repo="$2" pr="$3"
   gh pr view "$pr" --repo "github.com/${owner}/${repo}" --json mergeStateStatus,mergeable,headRefOid,baseRefOid,reviewDecision \
-    | jq -c '{status: .mergeStateStatus, mergeable: .mergeable, head_sha: .headRefOid,
-              base_sha: .baseRefOid, review_decision: (if (.reviewDecision // "") == "" then null else .reviewDecision end)}'
+    | jq -c 'if has("reviewDecision") and (.reviewDecision == null
+                 or (.reviewDecision | IN("", "APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED")))
+             then . else error("the PR read returned no valid reviewDecision") end
+             | {status: .mergeStateStatus, mergeable: .mergeable, head_sha: .headRefOid,
+                base_sha: .baseRefOid, review_decision: (if (.reviewDecision // "") == "" then null else .reviewDecision end)}'
 }
 
 # Stdout must be exactly one JSON array whose every record carries a string
@@ -426,11 +433,19 @@ GATE_EVIDENCE_JQ='
     if $o == null then false
     elif ($o | type) == "object" and $o.__typename == "Blob" then true
     else fail("the \($what) workflow path is not a file") end;
-  def yaml_files($o; $what):
-    if $o == null then 0
+  def entries($o; $what):
+    if $o == null then []
     elif ($o | type) == "object" and $o.__typename == "Tree" and ($o.entries | type) == "array"
-    then [$o.entries[] | select(.type == "blob" and ((.name // "") | test("\\.ya?ml$")))] | length
-    else fail("the \($what) .github/workflows path is not a directory") end;
+         and all($o.entries[]; type == "object" and (.name | type) == "string" and .name != ""
+                               and (.type | type) == "string")
+    then $o.entries
+    else fail("the \($what) .github/workflows path is not a directory of named, typed entries") end;
+  def yaml_files($e): [$e[] | select(.type == "blob" and (.name | test("\\.ya?ml$")))] | length;
+  # The workflow lookup and the directory listing come from one commit and
+  # must agree on the reviewer file.
+  def agree($file; $e; $what):
+    if $file == any($e[]; .name == $wf_name and .type == "blob") then $file
+    else fail("the \($what) workflow lookup and .github/workflows listing disagree on \($wf_name)") end;
   if (.errors // []) != [] then fail("GraphQL errors: \(.errors | tostring)") else . end
   | (.data // fail("no data")) as $d
   | ((field($d; "viewer"; "data") | .login?) // fail("no viewer login")) as $viewer
@@ -448,6 +463,8 @@ GATE_EVIDENCE_JQ='
   | (field($r; "owner"; "repository") // fail("no repository owner")) as $o
   | (if ($o.__typename | IN("User", "Organization")) and ($o.login | type) == "string"
      then . else fail("unrecognized repository owner") end)
+  | entries(field($r; "baseWorkflowDir"; "repository"); "base") as $base_entries
+  | entries(field($r; "headWorkflowDir"; "repository"); "head") as $head_entries
   | commit(field($r; "baseCommit"; "repository"); $base; "base") as $_b
   | commit(field($r; "headCommit"; "repository"); $head; "head") as $_h
   | {viewer: $viewer,
@@ -461,10 +478,9 @@ GATE_EVIDENCE_JQ='
         requires_code_owner_reviews: boolean($bp.requiresCodeOwnerReviews; "requiresCodeOwnerReviews"),
         requires_deployments: boolean($bp.requiresDeployments; "requiresDeployments")} end),
      rules: {total: $rules.totalCount, types: [$rules.nodes[].type]},
-     workflow_at_base: file(field($r; "baseWorkflow"; "repository"); "base"),
-     workflow_at_head: file(field($r; "headWorkflow"; "repository"); "head"),
-     workflow_files: (yaml_files(field($r; "baseWorkflowDir"; "repository"); "base")
-                      + yaml_files(field($r; "headWorkflowDir"; "repository"); "head"))}'
+     workflow_at_base: agree(file(field($r; "baseWorkflow"; "repository"); "base"); $base_entries; "base"),
+     workflow_at_head: agree(file(field($r; "headWorkflow"; "repository"); "head"); $head_entries; "head"),
+     workflow_files: (yaml_files($base_entries) + yaml_files($head_entries))}'
 
 fetch_gate_evidence() { # <owner> <repo> <pr> <base-sha> <head-sha> <workflow-path>
   local owner="$1" repo="$2" pr="$3" base="$4" head="$5" path="$6" raw
@@ -478,7 +494,7 @@ fetch_gate_evidence() { # <owner> <repo> <pr> <base-sha> <head-sha> <workflow-pa
           -f baseWorkflow="${base}:${path}" -f headWorkflow="${head}:${path}" \
           -f baseDir="${base}:.github/workflows" -f headDir="${head}:.github/workflows") \
     || { echo "error: the gate-evidence GraphQL query failed for ${owner}/${repo}#${pr}" >&2; return 1; }
-  jq -c --arg base "$base" --arg head "$head" "$GATE_EVIDENCE_JQ" <<<"$raw"
+  jq -c --arg base "$base" --arg head "$head" --arg wf_name "${path##*/}" "$GATE_EVIDENCE_JQ" <<<"$raw"
 }
 
 # Logins with a review request still pending on the PR, lowercased and with the
@@ -511,8 +527,10 @@ fetch_requested_logins() {
     return 1
   fi
   gh api --hostname github.com graphql -f query="$REQUESTED_LOGINS_QUERY" -f owner="$owner" -f repo="$repo" -F pr="$pr" \
-    --jq '[.data.repository.pullRequest.reviewRequests.nodes[]?.requestedReviewer
-           | (.login // .slug) | select(. != null) | ascii_downcase | sub("\\[bot\\]$"; "")]' \
+    --jq 'if (.data.repository.pullRequest.reviewRequests.nodes | type) != "array"
+          then error("reviewRequests.nodes is missing or not an array") else . end
+          | [.data.repository.pullRequest.reviewRequests.nodes[]
+             | ((.requestedReviewer // {}) | (.login // .slug // "")) | ascii_downcase | sub("\\[bot\\]$"; "")]' \
     | jq -c '.'
 }
 
@@ -651,6 +669,11 @@ main() {
   codex_review=$(printf '%s' "$codex_review" | jq --argjson r "$codex_requested" '. + {requested: $r}')
   codex_comments=$(toplevel_comments_by "$owner" "$repo" "$pr_number" "${CODEX_COMMENT_LOGINS[@]}") \
     || { echo "error: failed to count Codex inline comments" >&2; exit 1; }
+  local stale_blocks lanes_jq
+  lanes_jq=$(review_lanes_jq)
+  stale_blocks=$(slurp_api_array "repos/${owner}/${repo}/pulls/${pr_number}/reviews?per_page=100" "review" \
+      | jq --argjson cfg "$lanes_cfg" "${lanes_jq} stale_lane_blocks(\$cfg)") \
+    || { echo "error: failed to count superseded lane reviews" >&2; exit 1; }
   local other_reviews other_comments
   other_reviews=$(unlaned_reviews "$owner" "$repo" "$pr_number" "$head_sha") \
     || { echo "error: failed to fetch reviews outside the review lanes" >&2; exit 1; }
@@ -690,6 +713,7 @@ main() {
     --argjson lanes "$lanes" \
     --argjson enrollment "$enrollment" \
     --argjson no_hosted_gate "$no_hosted_gate" \
+    --argjson stale_blocks "$stale_blocks" \
     --argjson other_reviews "$other_reviews" \
     --argjson other_comments "$other_comments" \
     '{
@@ -702,6 +726,7 @@ main() {
       lanes: $lanes,
       enrollment: $enrollment,
       no_hosted_gate: $no_hosted_gate,
+      stale_lane_blocks: $stale_blocks,
       other_reviews: $other_reviews,
       inline_comments: {codex: $codex_comments, other: $other_comments},
       merge_state: ($merge_state | {status, mergeable})

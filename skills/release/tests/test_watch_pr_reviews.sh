@@ -144,6 +144,8 @@ snap() {
         codex: {state: $codex, submitted_at: null, body: null, requested: false}
       },
       inline_comments: {codex: $ghc},
+      review_decision: null,
+      stale_lane_blocks: 0,
       merge_state: {status: $mstatus, mergeable: $mergeable}
     }'
 }
@@ -340,6 +342,7 @@ cat > "$FAKE_BIN/gh" <<'FAKEGH' \
 # workflow file at base/head; FAKE_GH_DIRS 1 (default) | 0 — workflow files
 # in .github/workflows; FAKE_GH_GATE_FAIL=1 fails the gate-evidence read;
 # FAKE_GH_GATE_DEL is a jq path the gate response omits;
+# FAKE_GH_MERGE_STATUS / FAKE_GH_REVIEW_DECISION shape `gh pr view`;
 # FAKE_GH_CHECKS_RC / FAKE_GH_CHECKS_STDERR shape `gh pr checks`.
 set -euo pipefail
 head="0123456789abcdef0123456789abcdef01234567"
@@ -351,7 +354,7 @@ else
   [[ "$args" == *" --repo github.com/"* ]] || { echo "fake gh: unpinned call: $*" >&2; exit 97; }
 fi
 case "$1 ${2:-}" in
-  "pr view")   echo '{"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","headRefOid":"'"$head"'","baseRefOid":"'"$base"'","reviewDecision":""}' ;;
+  "pr view")   echo '{"mergeStateStatus":"'"${FAKE_GH_MERGE_STATUS:-CLEAN}"'","mergeable":"MERGEABLE","headRefOid":"'"$head"'","baseRefOid":"'"$base"'","reviewDecision":"'"${FAKE_GH_REVIEW_DECISION:-}"'"}' ;;
   "pr checks")
     [[ -z "${FAKE_GH_CHECKS_STDERR:-}" ]] || echo "$FAKE_GH_CHECKS_STDERR" >&2
     [[ ! -s "$FAKE_GH_CHECKS_FILE" ]] || cat "$FAKE_GH_CHECKS_FILE"
@@ -362,7 +365,10 @@ case "$1 ${2:-}" in
       [[ "$args" == *" base=${base} "* && "$args" == *" head=${head} "* ]] || { echo "fake gh: gate read not at the PR's exact OIDs: $*" >&2; exit 2; }
       jq -cn --arg b "$base" --arg h "$head" --arg wf "${FAKE_GH_WF:-present}" --argjson dirs "${FAKE_GH_DIRS:-1}" '
         def blob: {__typename: "Blob", oid: "ea32da0303c0125e8dfc740f9b94e41593fc48bc"};
-        def dir: if $dirs == 1 then {__typename: "Tree", entries: [{name: "tests.yml", type: "blob"}]} else null end;
+        def dir($present):
+          ((if $dirs == 1 then [{name: "tests.yml", type: "blob"}] else [] end)
+           + (if $present then [{name: "review-codex.yml", type: "blob"}] else [] end)) as $e
+          | if $e == [] then null else {__typename: "Tree", entries: $e} end;
         {data: {viewer: {login: "gamussa"}, repository: {
           owner: {__typename: "User", login: "gamussa"},
           pullRequest: {isCrossRepository: false, headRefOid: $h, baseRefOid: $b,
@@ -370,7 +376,7 @@ case "$1 ${2:-}" in
           baseCommit: {__typename: "Commit", oid: $b}, headCommit: {__typename: "Commit", oid: $h},
           baseWorkflow: (if $wf == "present" then blob else null end),
           headWorkflow: (if $wf == "absent" then null else blob end),
-          baseWorkflowDir: dir, headWorkflowDir: dir}}}' | jq -c "del(${FAKE_GH_GATE_DEL:-.__unset})"
+          baseWorkflowDir: dir($wf == "present"), headWorkflowDir: dir($wf != "absent")}}}' | jq -c "del(${FAKE_GH_GATE_DEL:-.__unset})"
     elif [[ "$args" == *" graphql "* ]]; then
       filter=""
       while [[ $# -gt 0 ]]; do [[ "$1" == --jq ]] && filter="$2"; shift; done
@@ -855,6 +861,67 @@ test_e2e_empty_check_record_exits_2() {
   assert_eq "stdout" "" "$out"
 }
 run "e2e: an empty check record never reads green" test_e2e_empty_check_record_exits_2
+
+# --- Test 17: unresolved required gates hold hosted ready (review-1 #3) ------
+gate_snap() { # <mstatus> <review_decision-json> <stale-blocks>
+  codex_snap success COMMENTED true | jq -c --arg ms "$1" --argjson rd "$2" --argjson sb "$3" \
+    '.merge_state.status = $ms | .review_decision = $rd | .stale_lane_blocks = $sb'
+}
+
+test_blocked_merge_state_holds_ready() {
+  watch_once "$(gate_snap BLOCKED null 0)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a BLOCKED merge state holds hosted ready" test_blocked_merge_state_holds_ready
+
+test_review_required_holds_ready() {
+  watch_once "$(gate_snap CLEAN '"REVIEW_REQUIRED"' 0)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "REVIEW_REQUIRED holds hosted ready" test_review_required_holds_ready
+
+test_missing_review_decision_holds_ready() {
+  watch_once "$(gate_snap CLEAN null 0 | jq -c 'del(.review_decision)')"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a snapshot without review_decision is not ready" test_missing_review_decision_holds_ready
+
+test_stale_lane_block_is_dismissable() {
+  watch_once "$(gate_snap BLOCKED '"CHANGES_REQUESTED"' 1)"
+  assert_eq "exit code" "0" "$WATCH_RC" || return 1
+  assert_eq "result" "stale_review_block" "$(result_of "$WATCH_OUT")"
+}
+run "a superseded lane block returns stale_review_block" test_stale_lane_block_is_dismissable
+
+test_stale_block_with_review_required_waits() {
+  watch_once "$(gate_snap BLOCKED '"REVIEW_REQUIRED"' 1)"
+  assert_eq "exit code" "1" "$WATCH_RC" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$WATCH_OUT")"
+}
+run "a stale block beside REVIEW_REQUIRED still waits" test_stale_block_with_review_required_waits
+
+# The reviewer's probe: one passing lint check, BLOCKED and REVIEW_REQUIRED.
+test_e2e_required_gates_hold_ready() {
+  local out rc=0
+  out=$(FAKE_GH_WF=absent FAKE_GH_MERGE_STATUS=BLOCKED FAKE_GH_REVIEW_DECISION=REVIEW_REQUIRED \
+        watch_with_reviews '[]' '[{"bucket":"pass","name":"lint","workflow":"Lint"}]') || rc=$?
+  assert_watch_rc "1" "$rc" || return 1
+  assert_eq "result" "pending_at_budget" "$(result_of "$out")"
+}
+run "e2e: BLOCKED with REVIEW_REQUIRED and passing lint is not ready" test_e2e_required_gates_hold_ready
+
+test_e2e_superseded_codex_block() {
+  local reviews out rc=0
+  reviews="[$(review_json 1 'github-actions[bot]' CHANGES_REQUESTED 00 "${CODEX_MARK}"$'\nOne violation.'),$(review_json 2 'github-actions[bot]' COMMENTED 01 "${CODEX_MARK}"$'\nAll rules pass.')]"
+  out=$(FAKE_GH_MERGE_STATUS=BLOCKED FAKE_GH_REVIEW_DECISION=CHANGES_REQUESTED watch_with_reviews "$reviews") || rc=$?
+  assert_watch_rc "0" "$rc" || return 1
+  assert_eq "result" "stale_review_block" "$(result_of "$out")" || return 1
+  assert_eq "stale blocks" "1" "$(echo "$out" | jq -r '.stale_lane_blocks')"
+}
+run "e2e: a superseded Codex block returns stale_review_block" test_e2e_superseded_codex_block
 
 echo
 echo "results: ${PASS_COUNT} pass, ${FAIL_COUNT} fail"
