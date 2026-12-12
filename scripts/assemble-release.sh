@@ -2,15 +2,15 @@
 # Assemble pending changelog fragments into a release: assign the next
 # version, write it into both manifests, head a CHANGELOG entry, and consume
 # the fragments. Run by .github/workflows/publish.yml on every push to main;
-# the workflow commits the result back and publishes when `publish` is true
-# (docs/adr/0003-version-on-merge.md).
+# the workflow commits the result back (docs/adr/0003-version-on-merge.md).
+# Nothing is published from here: the registry is not read and no publication
+# follows (docs/adr/0064-stop-publishing-to-tessl.md).
 #
 # Behavior:
-#   - No fragments: change nothing; report the manifest version and whether
-#     it is still ahead of the registry (a re-run after a failed publish).
+#   - No fragments: change nothing; report the manifest version.
 #   - Fragments: validate EVERY fragment before writing anything (grammar:
 #     scripts/check-changelog-fragment.sh, sourced here — one home).
-#     base = max(registry latest, .tessl-plugin version, .codex-plugin version);
+#     base = max(.tessl-plugin version, .codex-plugin version);
 #     next = base bumped by the highest requested level (major > minor > patch).
 #     Both manifests get `version = next` via jq (2-space indent, trailing
 #     newline). A root `agent-plugin.yaml`, when present, gets its single
@@ -23,22 +23,16 @@
 #     is never consumed. Every new file is staged beside its target first and
 #     renamed into place only after all of them are built.
 #
-# Usage: assemble-release.sh [--root <dir>] [--date YYYY-MM-DD] [--registry-cmd <cmd>]
+# Usage: assemble-release.sh [--root <dir>] [--date YYYY-MM-DD]
 #   --root          plugin repo root (default: current directory)
 #   --date          CHANGELOG heading date (default: `date -u +%F`)
-#   --registry-cmd  command printing registry-version.sh JSON
-#                   ({"version":"x.y.z"} or {"version":null}); default
-#                   `bash skills/release/registry-version.sh <ws> <plugin>` from
-#                   the manifest `name`. Tests inject a fake; no network.
 # Out:   one JSON object on stdout:
 #          {"assembled": bool, "version": "<manifest version after the run>",
-#           "registry": "<registry latest, 0.0.0 when never published>",
-#           "publish": bool (version strictly ahead of registry),
 #           "bump": "patch|minor|major"|null, "fragments": ["changelog.d/x.md", ...]}
 # Exit:  0 success (assembled or no-op); 1 a malformed fragment or a stray
 #        file in changelog.d/ (nothing written, actionable stderr); 2 on
-#        tool/setup error (jq missing, manifest or CHANGELOG missing,
-#        registry lookup failed) with empty stdout.
+#        tool/setup error (jq missing, manifest or CHANGELOG missing) with
+#        empty stdout.
 
 set -euo pipefail
 
@@ -163,13 +157,12 @@ manifest_field() {
 }
 
 main() {
-  local root="." date="" registry_cmd=""
+  local root="." date=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --root) root="${2:?--root needs a directory}"; shift 2 ;;
       --date) date="${2:?--date needs YYYY-MM-DD}"; shift 2 ;;
-      --registry-cmd) registry_cmd="${2:?--registry-cmd needs a command}"; shift 2 ;;
-      *) echo "usage: $0 [--root <dir>] [--date YYYY-MM-DD] [--registry-cmd <cmd>]" >&2; return 2 ;;
+      *) echo "usage: $0 [--root <dir>] [--date YYYY-MM-DD]" >&2; return 2 ;;
     esac
   done
 
@@ -184,8 +177,7 @@ main() {
   if [[ -z "$date" ]]; then date=$(date -u +%F); fi
   [[ "$date" =~ $DATE_RE ]] || { echo "error: --date '${date}' is not YYYY-MM-DD" >&2; return 2; }
 
-  local name tv cv
-  name=$(manifest_field "$TESSL_MANIFEST" .name) || return 2
+  local tv cv
   tv=$(manifest_field "$TESSL_MANIFEST" .version) || return 2
   cv=$(manifest_field "$CODEX_MANIFEST" .version) || return 2
   for f in "$tv" "$cv"; do
@@ -198,7 +190,7 @@ main() {
     return 2
   fi
 
-  # Collect and validate fragments before any read of the registry or write.
+  # Collect and validate fragments before any write.
   local frags=() entry base_name
   # The publish workflow assembles only in a repo that carries changelog.d/;
   # its absence is a broken configuration, never "no fragments".
@@ -234,37 +226,13 @@ main() {
     if (( rank > top )); then top=$rank; bump="$FRAGMENT_BUMP"; fi
   done
 
-  local rjson rc=0 rversion
-  if [[ -n "$registry_cmd" ]]; then
-    # Test-only override; the publish workflow never passes it.
-    rjson=$(bash -c "$registry_cmd") || rc=$?
-  else
-    # The name comes from a PR-editable manifest: hold it to the registry's
-    # name grammar and pass it as argv, never through a shell string.
-    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
-      || { echo "error: manifest name '${name}' is not <workspace>/<plugin> (letters, digits, '.', '_', '-'); fix .tessl-plugin/plugin.json 'name'" >&2; return 2; }
-    rjson=$(bash "${REPO_ROOT}/skills/release/registry-version.sh" "${name%%/*}" "${name#*/}") || rc=$?
-  fi
-  if (( rc != 0 )) || [[ -z "$rjson" ]]; then
-    echo "error: registry lookup failed (exit ${rc}) — check 'tessl' auth/connectivity and re-run" >&2
-    return 2
-  fi
-  rversion=$(printf '%s' "$rjson" | jq -r '.version // empty' 2>/dev/null) \
-    || { echo "error: registry lookup returned non-JSON: ${rjson}" >&2; return 2; }
-  [[ -n "$rversion" ]] || rversion="0.0.0"
-  [[ "$rversion" =~ $VERSION_RE ]] \
-    || { echo "error: registry version '${rversion}' is not numeric MAJOR.MINOR.PATCH" >&2; return 2; }
-
   if (( ${#frags[@]} == 0 )); then
-    local publish=false
-    if version_gt "$tv" "$rversion"; then publish=true; fi
-    jq -n --arg v "$tv" --arg r "$rversion" --argjson p "$publish" \
-      '{assembled: false, version: $v, registry: $r, publish: $p, bump: null, fragments: []}'
+    jq -n --arg v "$tv" '{assembled: false, version: $v, bump: null, fragments: []}'
     return 0
   fi
 
   local base next
-  base=$(max_version "$rversion" "$tv" "$cv")
+  base=$(max_version "$tv" "$cv")
   next=$(bump_version "$base" "$bump")
 
   trap cleanup_staged EXIT
@@ -299,9 +267,9 @@ main() {
   rm -f "${frags[@]}" \
     || { echo "error: deleting consumed fragments failed — remove ${frags[*]} by hand before committing" >&2; return 2; }
 
-  jq -n --arg v "$next" --arg r "$rversion" --arg b "$bump" \
+  jq -n --arg v "$next" --arg b "$bump" \
     --argjson fr "$(printf '%s\n' "${frags[@]}" | jq -R . | jq -s .)" \
-    '{assembled: true, version: $v, registry: $r, publish: true, bump: $b, fragments: $fr}'
+    '{assembled: true, version: $v, bump: $b, fragments: $fr}'
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

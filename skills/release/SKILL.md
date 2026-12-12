@@ -49,13 +49,14 @@ Runs end-to-end from `git push` through merge + cleanup verification in one agen
 
 Proceed immediately to Step 3.
 
-## Step 3 — Record the Release Entry (publishing repos)
+## Step 3 — Record the Release Entry (publishing or versioned repos)
 
-Applies to repos that publish a package. Name the channels first, by reading the publish workflow and the manifest; a repo can publish on more than one:
+Applies to repos that publish a package or assign versions on merge. Name the channels first, by reading the publish workflow; a repo can publish on more than one:
 
-- **Tessl** — a `.tessl-plugin/plugin.json` manifest, or a publish path calling `tessl plugin publish`
+- **Tessl** — a publish path calling `tessl plugin publish`, directly or through a reusable workflow that does
+- A `.tessl-plugin/plugin.json` manifest alone is NOT a channel
 - **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets
-- **Neither** — proceed immediately to Step 4
+- **No channel** — an assign-on-merge repo still records its entry below and confirms the assigning run after merge (Step 7); any other repo proceeds immediately to Step 4
 
 Decide the level per semver: patch for fixes and rule tightening, minor for a new rule/skill/hook or a process change, major for a removed or contract-breaking one. Then record it by the repo's mode:
 
@@ -124,7 +125,7 @@ Only proceed when Step 5 returned `ready`, every non-empty review body has been 
 skills/release/dismiss-stale-reviews.sh <owner> <repo> <pr-number>
 ```
 
-**Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication skips this:
+**Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication, or a repo with no channel, skips this:
 
 ```bash
 baseline_json=$(skills/release/capture-registry-baseline.sh <workspace> <plugin>) \
@@ -156,6 +157,21 @@ git remote prune origin
 ```
 
 **After merge — ordinary repos:** confirm `main` advanced (`git log -1 --oneline` shows the merge) and watch CI on `main` to green (the run id from `gh run list --repo github.com/<owner>/<repo> --branch main --limit 5`, then `gh run watch <run-id> --repo github.com/<owner>/<repo>`). Report the merged PR URL. Finish here.
+
+**After merge — assign-on-merge repos with no channel:** the workflow that assigns the version is the only run owed. Bind it to the merge commit, require it to succeed, and confirm the release commit it pushed:
+
+```bash
+merge_sha=$(gh pr view <N> --repo github.com/<owner>/<repo> --json mergeCommit --jq '.mergeCommit.oid')
+run_json=$(skills/release/resolve-publish-run.sh <owner> <repo> "$merge_sha" "<assigning-workflow>") \
+  || { echo "Assigning run not resolved — see stderr" >&2; exit 1; }
+run_id=$(jq -er '.database_id | numbers' <<<"$run_json") \
+  || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
+gh run watch "$run_id" --repo github.com/<owner>/<repo>
+gh run view "$run_id" --repo github.com/<owner>/<repo> --json conclusion --jq '.conclusion'
+git fetch origin main && git log --format=%s "$merge_sha"..origin/main
+```
+
+The conclusion must read `success`. When the PR carried a fragment, the subject list must hold `chore(release): <version>`; report that version. With no fragment nothing is assigned; report that no version was assigned. Report the merged PR URL. Finish here.
 
 **After merge — publishing repos:** the confirmation is owed once per publication, each read from the channel that carried it (`rules/ci-safety.md` Always Watch CI). A green GitHub release confirms nothing about a pending Tessl moderation, and a cleared Tessl publish confirms nothing about an absent GitHub asset. Bind every run to its exact commit, never "latest on main".
 

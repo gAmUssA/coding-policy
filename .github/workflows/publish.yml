@@ -1,44 +1,31 @@
 name: Publish Plugin
 
-# Assigns the version and publishes on every push to main
-# (docs/adr/0003-version-on-merge.md). PRs never edit the manifest version or
-# add a CHANGELOG heading; each one carries changelog.d/ fragments instead,
-# gated pre-merge by tests.yml's changelog-fragment job.
+# Assigns the version on every push to main (docs/adr/0003-version-on-merge.md)
+# and publishes nowhere: Tessl is retired and ACR is not wired yet
+# (docs/adr/0064-stop-publishing-to-tessl.md). PRs never edit the manifest
+# version or add a CHANGELOG heading; each one carries changelog.d/ fragments
+# instead, gated pre-merge by tests.yml's changelog-fragment job.
 #
 # Steps, in order:
 #   1. The `rust` job checks out the CURRENT tip of main, not the triggering SHA:
-#      a run queued behind another publish must see the release commit that run
+#      a run queued behind another release must see the release commit that run
 #      pushed, or it would re-assemble fragments already consumed. It runs the
 #      Rust checks on that tip on a macOS Apple Silicon runner and passes the
-#      tip's SHA on; the `publish` job checks out exactly that SHA, so what the
-#      registry receives is what the checks ran on (docs/adr/0057).
-#      scripts/check-gated-tip.sh fails the job when a release commit already sits
-#      after that SHA (an earlier attempt pushed it): re-run ALL jobs of the push
-#      run, never only the failed ones. Only a push run pushes or publishes; a
-#      dispatch is a dry run. A merge that lands meanwhile is
-#      fine: push-release.sh lands the release commit on the new tip from a
-#      throwaway worktree, leaving the published checkout on the gated source.
-#   2. Lint, diagnostics and unit suites, as defense-in-depth over tests.yml.
-#   3. scripts/assemble-release.sh: with pending fragments it bumps both
-#      manifests from max(registry, manifest), heads a CHANGELOG entry and
-#      deletes the fragments; with none it changes nothing.
+#      tip's SHA on; the `publish` job checks out exactly that SHA
+#      (docs/adr/0057). scripts/check-gated-tip.sh fails the job when a release
+#      commit already sits after that SHA (an earlier attempt pushed it): re-run
+#      ALL jobs of the push run, never only the failed ones. Only a push run
+#      pushes; a dispatch is a dry run. A merge that lands meanwhile is fine:
+#      push-release.sh lands the release commit on the new tip from a throwaway
+#      worktree.
+#   2. Diagnostics and unit suites, as defense-in-depth over tests.yml.
+#   3. scripts/assemble-release.sh: with pending fragments it bumps the
+#      manifests from the highest of their versions, heads a CHANGELOG entry
+#      and deletes the fragments; with none it changes nothing.
 #   4. scripts/push-release.sh (only after an assembly): commits
-#      `chore(release): <version>` as github-actions[bot] and pushes to main,
-#      landing it on a later tip from a throwaway worktree if a merge landed
-#      meanwhile. A push made with the
-#      workflow's GITHUB_TOKEN does not trigger new workflow runs, so the
-#      release commit cannot loop back into this workflow.
-#   5. scripts/publish-plugin.sh writes the rexlead source bundle into a
-#      staging copy of the tracked files (ADR 0060) and there runs
-#      `tessl plugin publish`, only when the manifest version is strictly ahead
-#      of the registry (assemble-release.sh's `publish` field). A merge with no
-#      fragments assigns no version and publishes nothing new; re-running a run whose publish failed
-#      publishes the already-committed version.
-#
-# The release skill (skills/release/SKILL.md Step 7) resolves this run by the
-# merge commit SHA + push event — the run's headSha stays the triggering merge
-# even though the job checks out the current tip — and confirms the registry
-# advanced and the moderation state cleared before reporting the release done.
+#      `chore(release): <version>` as github-actions[bot] and pushes to main.
+#      A push made with the workflow's GITHUB_TOKEN does not trigger new
+#      workflow runs, so the release commit cannot loop back into this workflow.
 
 on:
   push:
@@ -94,15 +81,8 @@ jobs:
           BRANCH: ${{ github.event_name == 'push' && 'main' || github.ref_name }}
         run: bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$BRANCH"
 
-      - uses: tesslio/setup-tessl@v2
-        with:
-          token: ${{ secrets.TESSL_TOKEN }}
-
-      - name: Lint plugin
-        run: tessl plugin lint
-
-      # Defense-in-depth: tests.yml already gates PRs, but publish.yml runs
-      # independently on push to main — block the publish on either failing
+      # Defense-in-depth: tests.yml already gates PRs, but this workflow runs
+      # independently on push to main — block the release on either failing
       # here too. Static checks first.
       - uses: ./.github/actions/setup-diagnostics
       - name: Run language diagnostics
@@ -125,8 +105,6 @@ jobs:
           {
             echo "assembled=$(jq -r .assembled <<<"$out")"
             echo "version=$(jq -r .version <<<"$out")"
-            echo "registry=$(jq -r .registry <<<"$out")"
-            echo "publish=$(jq -r .publish <<<"$out")"
           } >> "$GITHUB_OUTPUT"
 
       - name: Commit and push the release
@@ -134,21 +112,3 @@ jobs:
         env:
           VERSION: ${{ steps.assemble.outputs.version }}
         run: bash scripts/push-release.sh "$VERSION"
-
-      - name: Report no publication
-        if: steps.assemble.outputs.publish != 'true'
-        env:
-          VERSION: ${{ steps.assemble.outputs.version }}
-          REGISTRY: ${{ steps.assemble.outputs.registry }}
-        run: echo "::notice::No pending changelog fragments and manifest ${VERSION} is not ahead of the registry (${REGISTRY}) — nothing to publish"
-
-      # Publishes from a staging copy that also holds the rexlead source bundle (docs/adr/0060-rexlead-source-bundle.md).
-      # The checkout is never written.
-      - name: Publish
-        if: steps.assemble.outputs.publish == 'true' && github.event_name == 'push'
-        run: bash scripts/publish-plugin.sh
-
-      # A dispatch with a pending fragment runs the same script as a dry run, bundle step included.
-      - name: Dry-run the publish
-        if: steps.assemble.outputs.publish == 'true' && github.event_name != 'push'
-        run: bash scripts/publish-plugin.sh --dry-run

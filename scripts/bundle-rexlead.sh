@@ -6,8 +6,9 @@
 # files, so the crate under skills/rex-teamlead/rexlead never reaches a
 # registry install. This packs the crate's build inputs into one .txt file,
 # which build-rexlead.sh unpacks and verifies before building.
-# scripts/publish-plugin.sh writes it into its staging copy just before
-# `tessl plugin publish`; the bundle is never written into the checkout.
+# No workflow writes it since Tessl publication stopped
+# (docs/adr/0064-stop-publishing-to-tessl.md); a future publish path stages it
+# in a copy, never in the checkout.
 #
 # Contract:
 #   argv  : --output <file>, required: write the bundle there, from the crate.
