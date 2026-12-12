@@ -43,7 +43,9 @@ main() {
   # shellcheck disable=SC2016 # the literal text "$ASSEMBLED" "$LANDED" is the pattern, not an expansion
   if [[ "$run" == *'require-gated-tip.sh "$ASSEMBLED" "$LANDED"'* && "$run" == *publish-acr.sh* && "${run%%publish-acr.sh*}" == *require-gated-tip.sh* ]]; then pass; else fail "Publish does not guard the tip before publishing: $run"; fi
 
+  # shellcheck disable=SC2016 # the workflow expression text is the literal expected value
   if [[ "$(step Publish '.env.ASSEMBLED // ""')" == '${{ steps.assemble.outputs.assembled }}' ]]; then pass; else fail "ASSEMBLED mapping: $(step Publish '.env.ASSEMBLED // ""')"; fi
+  # shellcheck disable=SC2016 # the workflow expression text is the literal expected value
   if [[ "$(step Publish '.env.LANDED // ""')" == '${{ steps.release.outputs.landed }}' ]]; then pass; else fail "LANDED mapping: $(step Publish '.env.LANDED // ""')"; fi
 
   cond=$(step "Rehearse the ACR publish" '.if // ""')
