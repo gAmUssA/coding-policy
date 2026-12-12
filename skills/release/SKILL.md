@@ -85,7 +85,7 @@ Proceed immediately to Step 5.
 
 ## Step 5 — Watch PR State to a Terminal Verdict
 
-Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI):
+Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI; mechanics in `skills/release/references/ci-safety-details.md`):
 
 ```bash
 skills/release/watch-pr-reviews.sh <owner> <repo> <pr-number>

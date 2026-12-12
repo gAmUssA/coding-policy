@@ -1,0 +1,6 @@
+---
+bump: patch
+---
+### Changed
+
+- **`rules/ci-safety.md` keeps only its directives**. The watch mechanics, publication forms, review-dismissal reasoning, branch-naming detail and the queued-checks diagnosis moved word for word into `skills/release/references/ci-safety-details.md`, which the release skill points to. The rule drops from 7,390 to 2,231 bytes; no requirement was removed. ADR 0066 records the approach, the first step of fitting the rules into ACR's 24 KB rendered limit.
