@@ -155,3 +155,10 @@ artifacts:
       path: rules/stateful-artifacts.md
       activation:
         mode: always
+  skills:
+    - id: release
+      path: skills/release
+    - id: onboard-repo
+      path: skills/onboard-repo
+    - id: rex-teamlead
+      path: skills/rex-teamlead

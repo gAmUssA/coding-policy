@@ -37,7 +37,7 @@ description: Plugin structure, rule format and frontmatter, prose discipline, su
 - Cut noise intensifiers (very, extremely, quite, really, fully, exactly, completely) unless carrying a real constraint (`sum to exactly 100`)
 - Cut meta-justification, reference incidents, worked examples, and cross-rule rationale — CHANGELOG is the archive for all of it
 - Keep file paths, command names, flag literals, version numbers, env vars, error codes, and constraint words (required, optional, mandatory, forbidden)
-- Keep carve-out preconditions in full
+- Keep carve-out preconditions in full, in the rule or in the skill reference the rule links as binding
 - Atomic bullets — one directive per bullet; anti-patterns as bullets ("X does NOT qualify"), never buried in prose
 - Carve-outs: lead with "Narrow exception for X.", then numbered preconditions, then a one-line reset stating every other case follows the rule; never comma-splice preconditions
 - 3–6 H2 sections per rule, ~25–45 lines; a rule covering one coherent policy area with several sub-aspects may run larger
