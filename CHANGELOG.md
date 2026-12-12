@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.15.0 — 2026-12-12
+
+### Changed
+
+- Suggest a Rex round once when a contract or security change warrants independent checks. Explain the work involved and keep going solo unless the operator requests a team.
+
 ## 3.14.0 — 2026-12-12
 
 ### Fixed
