@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.9.0 — 2026-12-12
+
+### Added
+
+- **ACR publish path, off by default**. The publish workflow can install a pinned `acr` and tag and publish the release commit, only while the repository variable `ACR_PUBLISH` is `true` (`scripts/install-acr.sh`, `scripts/publish-acr.sh`, `skills/release/github-release-version.sh`). The release skill and `rules/ci-safety.md` read a workflow-tagged GitHub release. ADR 0065 records it. ACR still refuses the 30 rules (24 KB Antigravity `AGENTS.md` limit), so the switch stays off.
+
 ## 3.8.0 — 2026-12-12
 
 ### Changed
