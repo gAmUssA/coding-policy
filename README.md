@@ -8,6 +8,10 @@ A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-po
 
 ## Installation
 
+### ACR from a published release
+
+From the consumer root run `acr install github:gamussa/coding-policy` (lowercase owner; add `@v<version>` to pin a release, for example `@v3.17.1`), then `acr realize`. Each release is an immutable GitHub Release carrying `acr-package.json`, `checksums.txt` and `coding-policy-<version>.tar.gz`. Antigravity needs `sharedSkills: true` in `agents.yaml` alongside Codex. A consumer install was verified end to end: install, realize, reference resolution and checksums, then a Rex team round from the installed `rex-teamlead` skill. Review is opt-in and separate; see [consumer setup](docs/consumer-setup.md).
+
 ### ACR from a local checkout
 
 From the consumer root run `bash /absolute/path/to/coding-policy/skills/onboard-repo/setup.sh guidance codex /absolute/path/to/coding-policy` with a clean checkout. The setup script checks the supported ACR version before installation. Keep machine-specific local paths out of commits. Use the appropriate adapter for your client. For Antigravity select Codex and Antigravity together with `sharedSkills: true`. See [consumer setup](docs/consumer-setup.md).
@@ -109,7 +113,7 @@ Every PR that changes shipped content adds a changelog fragment, `changelog.d/<n
 bash scripts/check-changelog-fragment.sh origin/main
 ```
 
-On merge, `.github/workflows/publish.yml` runs `scripts/assemble-release.sh` to assign the version and write the CHANGELOG entry, commits it to `main` as `chore(release): <version>` through `scripts/push-release.sh`. Tessl publication stopped ([ADR 0064](docs/adr/0064-stop-publishing-to-tessl.md)). The ACR publish path runs only while the repository variable `ACR_PUBLISH` is `true` ([ADR 0065](docs/adr/0065-acr-publish-path-behind-a-switch.md)), so releases publish nowhere by default. A merge with no fragment assigns no version. The version-on-merge decision is recorded in [ADR 0003](docs/adr/0003-version-on-merge.md).
+On merge, `.github/workflows/publish.yml` runs `scripts/assemble-release.sh` to assign the version and write the CHANGELOG entry, commits it to `main` as `chore(release): <version>` through `scripts/push-release.sh`. Tessl publication stopped ([ADR 0064](docs/adr/0064-stop-publishing-to-tessl.md)). The ACR publish path runs only while the repository variable `ACR_PUBLISH` is `true` ([ADR 0065](docs/adr/0065-acr-publish-path-behind-a-switch.md)); it is `true` on this repository, so each assigned version publishes a GitHub Release through `scripts/publish-acr.sh`, which needs a clean worktree and one pushed `v<version>` tag at the release commit, and which `scripts/require-gated-tip.sh` guards against a newer tip. Other repositories publish nowhere by default. `skills/release/verify-github-release.sh` confirms a release after the run. A merge with no fragment assigns no version. The version-on-merge decision is recorded in [ADR 0003](docs/adr/0003-version-on-merge.md).
 
 ### Evals
 
