@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.18.0 — 2026-12-15
+
+### Added
+
+- **Design dashboards on demand.** The `design-dashboards` skill helps build and review KPI overviews, analytical views and live monitoring screens. Its local guide includes a worked example of a rollout decision when data goes stale.
+
 ## 3.17.1 — 2026-12-12
 
 ### Fixed
