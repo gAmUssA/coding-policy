@@ -8,9 +8,9 @@ The native Codex plugin is `gamussa-coding-policy`. Daily use needs no Tessl ins
 2. Keep the complete plugin directory at `~/plugins/gamussa-coding-policy`. Register `./plugins/gamussa-coding-policy` in `~/.agents/plugins/marketplace.json` with installation policy `AVAILABLE`, authentication policy `ON_INSTALL`, and category `Productivity`. Preserve the marketplace's existing name and display name.
 3. Install with `codex plugin add gamussa-coding-policy@personal`, substituting the marketplace's actual name when it differs.
 4. Open `/hooks` in Codex and review the eight plugin hook handlers. Trust the definitions you intend to run.
-5. Start a new thread. Confirm the three skills appear and the policy-loading hook identifies this plugin's installed version and rule paths.
+5. Start a new thread. Confirm the skills listed in the [README](../README.md#skills) appear. Check that the policy-loading hook identifies this plugin's installed version and rule paths.
 
-Requirements: macOS, Linux, or WSL with Bash and `jq`. The existing hook scripts retain their documented tool requirements and diagnostics. The onboarding skill still installs Tessl in consumer repositories. Choose one installation path for a Codex environment to avoid duplicate hook execution.
+Requirements: macOS, Linux, or WSL with Bash and `jq`. The existing hook scripts retain their documented tool requirements and diagnostics. The onboarding skill installs guidance through ACR. Choose one installation path for a Codex environment to avoid duplicate hook execution.
 
 ## Runtime contract
 

@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "Gamussa Coding Policy",
     "shortDescription": "Viktor Gamov’s coding rules, release workflow, and Rex team skills.",
-    "longDescription": "Viktor Gamov’s coding policy: shared rules, release and onboarding workflows, Rex team skills, and lifecycle hooks for Codex and Tessl.",
+    "longDescription": "Viktor Gamov’s coding policy: shared rules, release and onboarding workflows, on-demand dashboard design, Rex team skills, and lifecycle hooks.",
     "developerName": "Viktor Gamov",
     "category": "Productivity",
     "capabilities": [
