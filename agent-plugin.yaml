@@ -160,5 +160,7 @@ artifacts:
       path: skills/release
     - id: onboard-repo
       path: skills/onboard-repo
+    - id: design-dashboards
+      path: skills/design-dashboards
     - id: rex-teamlead
       path: skills/rex-teamlead
