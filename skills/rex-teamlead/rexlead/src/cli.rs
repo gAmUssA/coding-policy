@@ -266,6 +266,16 @@ pub const COMMANDS: &[Command] = &[
         options: &[req("--task")],
     },
     Command {
+        name: "evidence",
+        options: &[
+            req("--task"),
+            req("--candidate"),
+            req("--kind"),
+            req("--result"),
+            text("--pr", None),
+        ],
+    },
+    Command {
         name: "package",
         options: &[req("--task"), req("--candidate")],
     },
@@ -1312,7 +1322,7 @@ mod tests {
     fn unknown_commands_and_arguments_are_named() {
         assert_eq!(
             usage(&["bogus"]),
-            "argument command: invalid choice: 'bogus' (choose from 'up', 'spawn', 'assign', 'wait', 'candidate', 'check', 'verdict', 'diagnose', 'attention', 'resolve', 'stow', 'resume', 'standup', 'retro', 'retros', 'ledger', 'package', 'authority', 'suggest', 'status', 'down', 'board')"
+            "argument command: invalid choice: 'bogus' (choose from 'up', 'spawn', 'assign', 'wait', 'candidate', 'check', 'verdict', 'diagnose', 'attention', 'resolve', 'stow', 'resume', 'standup', 'retro', 'retros', 'ledger', 'evidence', 'package', 'authority', 'suggest', 'status', 'down', 'board')"
         );
         assert_eq!(usage(&[]), "the following arguments are required: command");
         assert_eq!(

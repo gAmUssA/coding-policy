@@ -1,18 +1,55 @@
 #!/usr/bin/env bash
-# One advisory System One choice for two findings on the same candidate.
+# Optional advisory comparison for two findings on the same candidate.
 # stdin: one JSON object with redacted criterion, open and new strings.
-# env: REX_DECISION_PROVIDER (off, clef, decider, jev), REX_DECISION_PORT,
+# env: REX_DECISION_PROVIDER (off, liquid, decider-duplicates, clef, decider, jev), REX_DECISION_PORT,
 #   REX_DECISION_MODEL and REX_DECISION_LOCAL_KEY for a loopback server.
 #   Jev requires both --allow-hosted and TYPESAFE_API_KEY.
 # stdout: {"advice":"same|distinct|outside|unclear","provider":...,"reason":...}
 # stderr: JSON error, exit 1 for service/dependency failure, 2 for caller error.
-# Exit 0 includes disabled and uncertain results. At most one POST, no state writes.
+# Exit 0 includes disabled and uncertain results. Two local POSTs for duplicate scoring, one for choice, no state writes.
 set +x
 set -euo pipefail
 
 decision_error() {
   printf '{"error":{"code":"%s","message":"%s"}}\n' "$2" "$3" >&2
   exit "$1"
+}
+
+post() {
+  local reply
+  reply="$(curl -q --silent --fail --noproxy '*' --max-time "$timeout" --max-filesize 16384 \
+    --header 'Content-Type: application/json' --header @- --data-binary @/dev/fd/3 \
+    --write-out '\n%{http_code}' "$2" 3<<<"$1" <<<"$3" 2>/dev/null)" ||
+    decision_error 1 unavailable 'Provider unavailable. Keep findings separate and continue without advice.'
+  [[ "${reply##*$'\n'}" == 200 ]] ||
+    decision_error 1 unavailable 'Expected HTTP 200. Check the selected server.'
+  printf '%s' "${reply%$'\n'*}"
+}
+
+duplicates() {
+  local provider="$2" kind=noul order request reply score forward
+  if [[ $provider == liquid ]]; then kind=bool; fi
+  for order in forward reverse; do
+    request=$(jq -ce --arg kind "$kind" --arg order "$order" '
+      (.state | fromjson) as $d
+      | (if $order == "forward" then [$d.open,$d.new] else [$d.new,$d.open] end) as $pair
+      | .state = "Requirement: \($d.criterion)\nReport A: \($pair[0])\nReport B: \($pair[1])"
+      | .questions = {duplicate:{type:$kind,instructions:"Are both reports describing the same underlying bug?"}}
+      | if .model == "" then del(.model) else . end' <<<"$1" 2>/dev/null) ||
+      decision_error 1 request 'Cannot format comparison. Keep both reports.'
+    reply=$(post "$request" "$3" "$4") || exit 1
+    score=$(jq -se --arg kind "$kind" '
+      select(length == 1) | .[0] | select(.truncated != true)
+      | .answers.duplicate | select(.type == $kind)
+      | if $kind == "bool" then .probability else .noul end
+      | select(type == "number" and . >= 0 and . <= 1)' <<<"$reply" 2>/dev/null) ||
+      decision_error 1 response 'Invalid local probability. Keep both reports.'
+    if [[ $order == forward ]]; then forward=$score; fi
+  done
+  jq -cn --arg provider "$provider" --argjson a "$forward" --argjson b "$score" '
+    (if $a >= 0.8 and $b >= 0.8 then "same"
+     elif $a <= 0.2 and $b <= 0.2 then "distinct" else "unclear" end) as $advice
+    | {provider:$provider,advice:$advice,reason:(if $advice=="unclear" then "uncertain" else "suggestion" end)}'
 }
 
 main() {
@@ -26,7 +63,7 @@ main() {
     off)
       echo '{"advice":"unclear","provider":"off","reason":"disabled"}'
       return 0 ;;
-    clef|decider)
+    liquid|decider-duplicates|clef|decider)
       port="${REX_DECISION_PORT:-8000}"
       if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
         decision_error 2 port 'Set REX_DECISION_PORT to a valid loopback port.'
@@ -36,6 +73,10 @@ main() {
       # Quarterly, check the Perplexity model card and verify the local System One contract before updating.
       if [[ "$provider" == decider ]]; then model=perplexity-ai/pplx-decider-flash-v1.2; fi
       model="${REX_DECISION_MODEL:-$model}"
+      if [[ $provider == liquid || $provider == decider-duplicates ]]; then
+        model="${REX_DECISION_MODEL:-}"
+        if [[ $provider == liquid ]]; then url="http://127.0.0.1:$port/v1/decisions"; fi
+      fi
       key="${REX_DECISION_LOCAL_KEY:-}" ;;
     jev)
       [[ $# -eq 1 ]] || decision_error 2 consent 'Get approval for this redacted pair before using --allow-hosted.'
@@ -44,7 +85,7 @@ main() {
       model=jev-1.14.0
       key="${TYPESAFE_API_KEY:-}"
       [[ -n "$key" ]] || decision_error 2 key 'Supply TYPESAFE_API_KEY through the secret store.' ;;
-    *) decision_error 2 provider 'Select off, clef, decider or jev.' ;;
+    *) decision_error 2 provider 'Select off, liquid, decider-duplicates, clef, decider or jev.' ;;
   esac
   unset TYPESAFE_API_KEY REX_DECISION_LOCAL_KEY
   [[ ! "$key" =~ [[:cntrl:]] ]] || decision_error 2 key 'Supply a single-line key.'
@@ -61,12 +102,11 @@ main() {
   # Keep the key and request off argv. Ignore curl configuration and proxies.
   local header=''
   if [[ -n "$key" ]]; then header="Authorization: Bearer $key"; fi
-  reply="$(curl -q --silent --fail --noproxy '*' --max-time "$timeout" --max-filesize 16384 \
-    --header 'Content-Type: application/json' --header @- --data-binary @/dev/fd/3 \
-    --write-out '\n%{http_code}' "$url" 3<<<"$request" <<<"$header" 2>/dev/null)" ||
-    decision_error 1 unavailable 'Provider unavailable. Keep findings separate and continue without advice.'
-  [[ "${reply##*$'\n'}" == 200 ]] ||
-    decision_error 1 unavailable 'Expected HTTP 200. Check the selected server.'
+  if [[ $provider == liquid || $provider == decider-duplicates ]]; then
+    duplicates "$request" "$provider" "$url" "$header"
+    return
+  fi
+  reply=$(post "$request" "$url" "$header") || exit 1
   result="$(jq -cse --arg provider "$provider" --argjson min "$min_score" --argjson choices "$choices" '
     def unit: type == "number" and . >= 0 and . <= 1;
     select(length == 1) | .[0].answers.relation
@@ -77,7 +117,7 @@ main() {
     | if $choice == "unclear" or .confidence < $min or $p[$choice] < $min
       then {advice:"unclear",provider:$provider,reason:"uncertain"}
       else {advice:$choice,provider:$provider,reason:"suggestion"} end
-    ' <<<"${reply%$'\n'*}" 2>/dev/null)" ||
+    ' <<<"$reply" 2>/dev/null)" ||
     decision_error 1 response 'Invalid decision response. Keep findings separate.'
   printf '%s\n' "$result"
 }

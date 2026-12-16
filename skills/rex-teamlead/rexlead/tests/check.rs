@@ -1663,3 +1663,52 @@ fn a_check_timeout_beyond_the_clock_never_expires_and_the_check_answers() {
         "{err:?} {stderr}"
     );
 }
+
+#[test]
+fn round_evidence_is_bounded_private_and_candidate_specific() {
+    let c = Checked::new("board_evidence");
+    let report = |sha: &str, kind: &str, result: &str, pr: &str| {
+        c.round
+            .cli(&[
+                "evidence",
+                "--task",
+                "t1",
+                "--candidate",
+                sha,
+                "--kind",
+                kind,
+                "--result",
+                result,
+                "--pr",
+                pr,
+            ])
+            .0
+    };
+    assert_ne!(report(&c.tip, "release", "pending", "42"), 0);
+    assert_eq!(
+        c.check(&["git status --short -- private-name", "true"]).0,
+        0
+    );
+    assert_ne!(report("other", "release", "merged", "42"), 0);
+    assert_ne!(report(&c.tip, "release", "pending", "0"), 0);
+    assert_ne!(report(&c.tip, "release", "bad", "42"), 0);
+    assert_ne!(report(&c.tip, "liquid", "same", "42"), 0);
+    for n in 1..=17 {
+        assert_eq!(report(&c.tip, "release", "pending", &n.to_string()), 0);
+    }
+    let mut state = c.round.state();
+    let record = state.as_object_mut().unwrap();
+    record.remove("workers");
+    let view = rexlead::round_view::snapshot(record);
+    let runs = at(&view, &["checks"]).as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(at(&runs[0], &["tool"]).as_str(), Some("git"));
+    assert_eq!(at(&runs[1], &["tool"]).as_str(), Some("check"));
+    assert!(!rexlead::json::dumps(&view).contains("private-name"));
+    let obs = at(&view, &["observations"]).as_array().unwrap();
+    assert_eq!(obs.len(), 16);
+    assert_eq!(at(&obs[0], &["pr"]), &Value::int(17));
+    assert_eq!(c.check(&["true"]).0, 0);
+    let again = rexlead::round_view::snapshot(c.round.state().as_object().unwrap());
+    assert!(at(&again, &["observations"]).as_array().unwrap().is_empty());
+}

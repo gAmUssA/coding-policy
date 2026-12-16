@@ -27,3 +27,24 @@ comes last in `markdown`.
 
 The live view is the operator's [Trellis](https://github.com/gAmUssA/trellis), which reads this JSON.
 The board needs Git 2.36 or later, the first with `git worktree list -z`; an older Git leaves every task in the unresolved project.
+
+## Report a decision or release
+
+The lead can attach a display label to the last checked commit, including after teardown.
+
+```bash
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" evidence --task <task> --candidate <sha> --kind release --result pending --pr 42
+```
+
+Use only observed results. Leave the field absent when unavailable. A new check clears all prior labels.
+
+| Kind | Result |
+| --- | --- |
+| `release` | `pending`, `failed`, `merged`, `published` |
+| `liquid`, `decider` | `same`, `distinct`, `unclear`, `unavailable` |
+| `lead` | `grouped`, `separate`, `needs-human` |
+| `jev` | `approval` while waiting, then `match`, `different`, `unclear` or `cancelled` |
+
+Only release observations take the optional positive PR number. A stale candidate returns
+`candidate_mismatch`. Skip that observation. Never rerun checks, contact a provider or
+authorize a release to fill a display field.

@@ -559,7 +559,7 @@ fn checked(
     let fresh = {
         let lock = interruptible_lock(ctx, task)?;
         let mut fresh = ctx.store.load(task, true)?;
-        set_check(&mut fresh, role, &candidate, verdict, ctx)?;
+        set_check(&mut fresh, role, &candidate, verdict, &runs, ctx)?;
         note(
             &mut fresh,
             "check",
@@ -617,6 +617,7 @@ fn set_check(
     role: &str,
     candidate: &str,
     verdict: &str,
+    runs: &[Run],
     ctx: &Ctx,
 ) -> Result<(), Failure> {
     let worker = record
@@ -635,9 +636,26 @@ fn set_check(
             format!("task {task} has no {role} worker — `team spawn --role {role}` first"),
         ));
     };
+    // Arguments and output may contain private data. Keep only known tool names.
+    let summaries: Vec<Value> = runs
+        .iter()
+        .take(64)
+        .map(|r| {
+            let tool = crate::round_view::tool(
+                r.command.to_str().and_then(|s| s.split_whitespace().next()),
+            );
+            object! {"tool"=>tool,"verdict"=>r.verdict,"seconds"=>Value::Float(r.seconds)}
+        })
+        .collect();
+    let branch = worker.get("branch").cloned().unwrap_or(Value::Null);
     worker.insert(
         "check",
         object! { "candidate" => candidate, "verdict" => verdict, "checked_at" => ctx.now().isoformat() },
+    );
+    // The release may be reported after down removes the last worker.
+    record.insert(
+        "board_evidence",
+        object! {"version"=>1_i64,"candidate"=>candidate,"branch"=>branch,"runs"=>summaries},
     );
     Ok(())
 }

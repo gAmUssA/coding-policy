@@ -934,6 +934,7 @@ fn task_row(task: &str, record: Option<&Value>, problem: Option<&Unknown>) -> Ob
         Some(Value::Str(text)) => Value::Str(text.clone()),
         _ => Value::Null,
     };
+    row.insert("round", crate::round_view::snapshot(record));
     row.insert("title", title);
     row
 }

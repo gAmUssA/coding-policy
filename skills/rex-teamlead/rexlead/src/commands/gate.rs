@@ -26,6 +26,10 @@ pub const COMMANDS: &[Entry] = &[
         run: review::verdict,
     },
     Entry {
+        name: "evidence",
+        run: crate::round_view::evidence,
+    },
+    Entry {
         name: "package",
         run: review::package,
     },

@@ -75,6 +75,7 @@ proven_absent() { # <path>
   [[ ! -d "$path" ]] && return 0
   [[ -x "$path" && -r "$path" && -n "$child" ]] || return 1
   # An exit-status failure of find means the listing is unknown, never absent.
+  case "$path" in /*) ;; *) path="./$path" ;; esac
   listed="$(find -H "$path" -mindepth 1 -maxdepth 1 -exec sh -c 'for f; do if [ "${f##*/}" = "$0" ]; then echo listed; fi; done' "${child##*/}" {} + 2>/dev/null)" || return 1
   [[ -z "$listed" ]]
 }
