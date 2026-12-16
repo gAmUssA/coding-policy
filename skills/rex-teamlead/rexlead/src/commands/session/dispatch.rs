@@ -26,7 +26,7 @@ const UNDELIVERED: &str = "no report";
 /// The delivery section every brief ends with.
 pub fn delivery_section(report: &str, nonce: &str) -> String {
     format!(
-        "\n\n## Delivery\n\nWrite your complete report to this file:\n\n    {report}\n\nThe report's first line must be exactly:\n\n    task-nonce: {nonce}\n\nFinish your turn once the report is written. Do not ask the lead questions:\ndecide, record the decision in the report, and continue. A genuine block goes\nin a `## BLOCKED` section of the report, then stop.\n"
+        "\n\n## Delivery\n\nWrite your complete report to this file:\n\n    {report}\n\nThe report's first line must be exactly:\n\n    task-nonce: {nonce}\n\nThe Rex session name is shared by the whole team. Leave it as it is: never\nrun `rex session rename`, even if startup guidance asks you to name the session.\n\nFinish your turn once the report is written. Do not ask the lead questions:\ndecide, record the decision in the report, and continue. A genuine block goes\nin a `## BLOCKED` section of the report, then stop.\n"
     )
 }
 

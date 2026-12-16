@@ -140,6 +140,19 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" attention --task <task>
 - One retrospective covers every worker assigned before it
 - `resolve` an obligation only once the operator's answer or the worker's recovery settles it, quoting what settled it
 
+Once `up` has succeeded and any earlier obligations are presented, check this project's
+earlier team sessions for ones that look idle or empty:
+
+```text
+skills/rex-teamlead/references/earlier-sessions.md
+```
+
+- None found and the check complete: proceed silently
+- Some found: report them once with their full session ids, without waiting for an answer
+- Check incomplete or failed: say so in one line and proceed
+- Close one only as that reference's Close one section allows
+- Never close one automatically
+
 A Stop hook (`hooks/rex-team-stop.sh`) holds the lead whose terminal ran `up`:
 it blocks the stop once while a worker's latest assignment has no delivered
 report or an obligation is open. Run `wait` and `attention`, or `stow` a handoff
@@ -584,7 +597,8 @@ Offer the operator the task's own Rex session to close; close it only on their y
 - Give the command with it: `rex session kill <session>` (it ends every program in the session)
 - Run that command only on the operator's yes
 - A tab count, a pane count or a tab label never stands in for that yes
-- Never close a session other than the one `down` reported
+- Under this offer, never close a session other than the one `down` reported
+- Step 2's earlier-session offer is separate: a yes to one never authorizes the other
 - Never close the lead's own `REX_SESSION`
 - Workers left or an obligation open: leave the session open
 - Name to the operator what keeps it open

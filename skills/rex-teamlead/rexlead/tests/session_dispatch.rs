@@ -1056,3 +1056,35 @@ fn test_an_unreadable_paste_failure_opens_the_obligation_that_stops_a_repeat() {
     );
     assert_eq!(kinds(&open_entries(&f, &fake)), ["delivery_unconfirmed"]);
 }
+
+#[test]
+fn test_every_roles_delivery_section_forbids_renaming_the_shared_session() {
+    let roles: [(&str, &[&str]); 3] = [
+        ("dev", &[]),
+        ("review", &["--ref", "HEAD", "--read-only"]),
+        ("test", &["--ref", "HEAD", "--read-only"]),
+    ];
+    for (role, extra) in roles {
+        let f = Fixture::new(&format!("as-session-name-{role}"));
+        let fake = FakeRex::new();
+        f.spawned(&fake, role, extra);
+        let brief = brief(&f);
+        let ran = f.cli(
+            &fake,
+            &["assign", "--task", "t1", "--role", role, "--brief", &brief],
+        );
+        assert_eq!(ran.code, 0, "{role}: {:?}", ran.err);
+        let writes = fake.writes();
+        let Some(Write::Paste(_, text)) = writes.iter().find(|w| matches!(w, Write::Paste(..)))
+        else {
+            panic!("{role}: {writes:?}")
+        };
+        let delivery = text.split_once("\n## Delivery\n").expect("section").1;
+        assert!(
+            delivery.contains(
+                "The Rex session name is shared by the whole team. Leave it as it is: never\nrun `rex session rename`, even if startup guidance asks you to name the session."
+            ),
+            "{role}: {delivery}"
+        );
+    }
+}
