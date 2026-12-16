@@ -132,7 +132,7 @@ main() {
 
   local rows live unreadable
   # shellcheck source=skills/rex-teamlead/rex-session.sh
-  if ! source "$HERE/rex-session.sh"; then
+  if [[ ! -r "$HERE/rex-session.sh" ]] || ! source "$HERE/rex-session.sh"; then
     fail no_dir "cannot load rex-session.sh — restore the complete Rex skill"
     return 1
   fi

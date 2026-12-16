@@ -291,6 +291,11 @@ FAKE
   if [[ $RC -eq 2 && -z "$OUT" && "$(jq -r '.error.code' <<<"$ERR")" == usage_error ]]; then
     pass; else fail "--id that is no full id: want exit 2 usage_error (rc=$RC out=$OUT err=$ERR)"; fi
 
+  rm "$skill/rex-session.sh" || die "cannot remove fixture resolver"
+  check
+  if [[ $RC -eq 1 && -z "$OUT" && "$(jq -er '.error.code' <<<"$ERR")" == no_dir ]]; then
+    pass; else fail "missing resolver: want one JSON diagnostic (rc=$RC out=$OUT err=$ERR)"; fi
+
   if [[ -s "$TMP/all-calls" ]] && ! grep -Evq '^(rex (whoami --json|ls --json|block ls --session [^ ]+ --json --short=false|block call --session [^ ]+ --block [^ ]+ (process|program_status))|team (board --project [^ ]+|status --task [^ ]+))$' "$TMP/all-calls"; then
     pass; else fail "a call outside the read-only set: $(cat "$TMP/all-calls")"; fi
 
