@@ -657,13 +657,9 @@ mod tests {
     #[test]
     fn test_bash_that_cannot_start_is_invalid() {
         let cwd = std::env::temp_dir();
-        let run = run_check(
-            OsStr::new("/nonexistent/rexlead-no-bash"),
-            OsStr::new("true"),
-            &cwd,
-            5,
-        )
-        .expect("classified");
+        // An embedded NUL makes spawn reject the shell before a child can
+        // be interrupted between fork and exec. A real Bash run follows.
+        let run = run_check(OsStr::new("bash\0"), OsStr::new("true"), &cwd, 5).expect("classified");
         assert_eq!((run.exit, run.verdict), (None, "invalid"));
         assert!(
             run.reason.starts_with("bash could not start"),
