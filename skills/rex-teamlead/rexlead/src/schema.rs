@@ -257,6 +257,14 @@ pub fn invalid(record: &Object, version: i64) -> Option<String> {
     {
         return Some("field prior_fixes must be null or a nonnegative integer".to_string());
     }
+    if let Some(legacy) = record.get("legacy_fixes")
+        && (version < 16
+            || !legacy.as_int().and_then(|n| n.as_i64()).is_some_and(|n| {
+                n > 0 && n <= crate::records::task_fixes(record).unwrap_or(0) - FIX_ALLOWANCE
+            }))
+    {
+        return Some("legacy_fixes must cover only spent repairs from a pre-16 record".to_string());
+    }
     for (field, minimum) in [("attention", 6), ("stows", 6)] {
         if record.contains_key(field) && version < minimum {
             return Some(format!("field {field} predates schema_version {minimum}"));

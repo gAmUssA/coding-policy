@@ -36,6 +36,7 @@ writer writes every field on every save.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `schema_version` | integer | `16` |
+| `legacy_fixes` | positive integer, optional | Version 16 migration only. Spent repairs above the new budget after existing diagnosis grants. Never exceeds the spent count minus two. |
 | `prior_fixes` | nonnegative integer or null | Required from version 16. Total marked repairs of removed writers. Null until a writer with a dispatch is removed. Zero preserves a spent initial assignment. |
 | `title` | string or null | Required at `schema_version` 14. One line of 1 to 80 characters after trimming, with no control characters, or null. `up --title` stores the trimmed text. A repeated `up --title` replaces it. A repeated `up` without `--title` leaves it, and the first `up` with none stores null. When it is a non-empty string, `spawn`, `assign`, `wait` and `check` prefix the worker tab with `<title> · `. Added in `schema_version` 14 |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}`. `up` refuses a task id starting with `lead-` unless a record of that name exists as a regular file that loads; a missing entry, a symlink, a directory, an unreadable file or a record that does not load is refused before the lock. A record already named `lead-*` stays valid from `schema_version` 14: `up` on it and every other command, the board and the status hint read and operate on it as before. Its `<task>.lock` lies in the namespace of the lead-marker locks `lead-<session id>.lock`, which is why new ones are refused |
@@ -194,7 +195,7 @@ agent and its latest outcome.
 
 - The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `16`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it was started without the allow-all flag; `launch_mode` says what that means), each worker of a record below 13 gets `launch_mode` `allow-all` when `allow_all` is true, otherwise `legacy`, a record below 14 gets `title`: null, a record below 16 gets `prior_fixes: null`, and a dispatch made before version 3 keeps no `head` or `fix`.
 - `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`, `12` the worker agent `agy`, `13` the worker `launch_mode` string and `ask-first` for `claude` (`ASK_FIRST_SINCE`), `14` the record `title` string or null, `15` `ask-first` for `grok` and `codex` (`ASK_FIRST_SINCE`), `16` the task counter and optional dispatch `progress`. Each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12, worker `launch_mode` below 13, `title` below 14, worker `launch_mode` `ask-first` on a `grok` or `codex` worker below 15, `prior_fixes` or `progress` below 16) was written by no plugin and is refused with `state_corrupt`.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12, worker `launch_mode` below 13, `title` below 14, worker `launch_mode` `ask-first` on a `grok` or `codex` worker below 15, `prior_fixes`, `legacy_fixes` or `progress` below 16) was written by no plugin and is refused with `state_corrupt`.
 - Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and this Contract lists it: `claude` at 13, `grok` and `codex` at 15. The probe procedure is `skills/rex-teamlead/references/safe-spawn.md`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
@@ -361,6 +362,9 @@ never spend repairs. `status` and `standup` count active writers' marked dispatc
 `prior_fixes`. A writer removed by `down` contributes its marked dispatches in the same
 save that removes its seat. Earlier versions lost removed writers' history. Migration
 keeps surviving marks and diagnoses and cannot reconstruct discarded assignments.
+The owner sets `legacy_fixes` once when surviving repairs exceed two plus old grants.
+It records only the excess. These tasks remain exhausted and can be diagnosed.
+A later grant extends the allowance from that point.
 
 `FIX_ALLOWANCE` starts at two. The second repair needs nonblank `--progress` or
 `assign` returns `progress_missing`. Other assignments refuse the flag. At the limit
@@ -371,7 +375,7 @@ The lead stops at exhaustion unless the operator requests a diagnosis for that e
 ## Diagnoses
 
 `diagnose` records the judge's ruling (a repeated call returns the recorded one with `replayed: true`) on an exhausted loop, only when the
-task's `fix_rounds` equal its allowance (`FIX_ALLOWANCE` plus every recorded
+task's `fix_rounds` equal its allowance (`FIX_ALLOWANCE` plus any `legacy_fixes` and every recorded
 `bound`). It binds the ruling to the candidate (`reviewed:`), to the
 investigator report the judge cites (`assessment:`, which must be the current
 delivered report of a `spec-investigator` role assigned after the developer's

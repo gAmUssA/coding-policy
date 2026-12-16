@@ -864,3 +864,26 @@ fn a_refused_ruling_writes_nothing() {
     );
     assert_eq!(json::dumps(&l.round.state()), staged);
 }
+
+#[test]
+fn exhausted_schema_15_tasks_can_still_be_diagnosed() {
+    for (spent, prior_bound) in [(3, 0), (5, 0), (7, 2)] {
+        let l = Loop::new("legacy-exhaustion");
+        if prior_bound != 0 {
+            l.exhaust();
+            assert_eq!(l.ruled("continue", "2").0, 0);
+        }
+        while l.fix_rounds() < spent {
+            l.fix_round();
+        }
+        l.round.put(&support::as_version(&l.round.state(), 15));
+        let (exit, out, err, _) = l.ruled("stop", "none");
+        assert_eq!(exit, 0, "after {spent} fixes: {err:?}");
+        assert_eq!(at(&out, &["allowance"]), &Value::int(spent));
+        assert_eq!(l.fix_rounds(), spent);
+        assert_eq!(
+            at(&l.round.state(), &["legacy_fixes"]),
+            &Value::int(spent - prior_bound - 2)
+        );
+    }
+}

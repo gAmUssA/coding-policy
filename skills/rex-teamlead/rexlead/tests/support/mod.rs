@@ -218,6 +218,7 @@ pub fn as_version(record: &Value, version: i64) -> Value {
     set(&mut old, &["schema_version"], Value::int(version));
     let removals: &[(i64, &str)] = &[
         (16, "prior_fixes"),
+        (16, "legacy_fixes"),
         (14, "title"),
         (8, "retros"),
         (7, "lead_session"),

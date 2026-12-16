@@ -414,6 +414,15 @@ pub fn migrate(record: &mut Object) {
         record.setdefault(field, Value::Array(Vec::new()));
     }
     record.setdefault("prior_fixes", Value::Null);
+    // A migrated writer can already have spent more than today's allowance.
+    // Cover only the excess, after applying any recorded judge grants.
+    if prior < 16 {
+        let spent = crate::records::task_fixes(record).unwrap_or(0);
+        let excess = spent - crate::records::allowance(record);
+        if excess > 0 {
+            record.insert("legacy_fixes", Value::int(excess));
+        }
+    }
     record.setdefault("lead_session", Value::Null);
     record.setdefault("retros", Value::Array(Vec::new()));
     // Below 14 the round has no title. setdefault keeps one a later bump already stored.

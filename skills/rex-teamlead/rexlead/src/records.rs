@@ -196,13 +196,18 @@ pub fn is_writer(worker: &Object) -> bool {
     worker.get("branch").is_some_and(Value::truthy)
 }
 
-/// `team.py` `Team._allowance`: the base allowance plus every diagnosis's bound.
+/// The default budget, spent legacy excess and explicit diagnosis grants.
 pub fn allowance(record: &Object) -> i64 {
-    FIX_ALLOWANCE
-        + list(record, "diagnoses")
-            .iter()
-            .filter_map(|d| d.as_object()?.get("bound")?.as_int()?.as_i64())
-            .sum::<i64>()
+    let legacy = record
+        .get("legacy_fixes")
+        .and_then(Value::as_int)
+        .and_then(|n| n.as_i64())
+        .unwrap_or(0);
+    let grants = list(record, "diagnoses")
+        .iter()
+        .filter_map(|d| d.as_object()?.get("bound")?.as_int()?.as_i64())
+        .sum::<i64>();
+    (FIX_ALLOWANCE + grants).saturating_add(legacy)
 }
 
 fn unresolved(entry: &Value) -> bool {

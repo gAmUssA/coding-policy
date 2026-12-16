@@ -1447,6 +1447,10 @@ fn prior_fixes_require_a_valid_task_counter() {
         scratch.put("t1", &bad);
         assert_eq!(ledger_code(&scratch).1, "state_corrupt");
     }
+    let mut unspent = spawned("t1", &scratch.0);
+    set(&mut unspent, &["legacy_fixes"], Value::int(1));
+    scratch.put("t1", &unspent);
+    assert_eq!(ledger_code(&scratch).1, "state_corrupt");
     let mut old = support::as_version(&spawned("t1", &scratch.0), 15);
     let migrated = migrated(&scratch, &old);
     assert_eq!(at(&migrated, &["prior_fixes"]), &Value::Null);

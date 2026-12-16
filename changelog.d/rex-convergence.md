@@ -7,4 +7,4 @@ bump: minor
 
 ### Fixed
 
-- **Writer replacement preserves the repair budget.** Task records migrate to schema 16. A stop blocks plain assignments too, and the board waits for current adviser approvals. Regression tests cover replacement, terminal stops, missing progress and adviser verdicts.
+- **Writer replacement preserves the repair budget.** Task records migrate to schema 16. Older tasks above the new limit remain exhausted and eligible for diagnosis. A stop blocks plain assignments too, and the board waits for current adviser approvals. Regression tests cover replacement, terminal stops, missing progress and adviser verdicts.

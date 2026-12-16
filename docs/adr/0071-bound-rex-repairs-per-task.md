@@ -19,7 +19,7 @@ This supersedes the sequencing and allowance in ADRs 0020 and 0021, the automati
 - Share one scope. Dispatch testing before waiting for review. Collect current verdicts and send one repair brief. On recheck address the delta, remaining findings and any rebuttal. Escalate a sustained dispute once.
 - Give a task one repair and one more with progress evidence. Count every writer assignment after the first. Preserve removed writers' counts under the task lock. A refused paste rolls back. An unconfirmed send counts.
 - Only the operator requests further diagnosis. Preserve the existing verified remedy ladder for those requests. A stop blocks all writer assignments.
-- Rexlead owns schema 16 and upgrades records in place. The board waits for applicable design and architecture approvals on the candidate. The hooks and board ship together with the owner.
+- Rexlead owns schema 16 and upgrades records in place. Migration preserves excess repairs already spent above the new allowance so diagnosis stays available without another automatic attempt. The board waits for applicable design and architecture approvals on the candidate. The hooks and board ship together with the owner.
 
 ## Consequences
 
