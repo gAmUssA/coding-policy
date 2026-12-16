@@ -175,6 +175,22 @@ pub fn fix_rounds(worker: &Object) -> usize {
         .count()
 }
 
+/// Completed writer seats count even when their tabs and dispatch lists are gone.
+pub fn prior_fixes(record: &Object) -> Option<i64> {
+    record.get("prior_fixes")?.as_int()?.as_i64()
+}
+
+/// None means the task has never sent a writer its initial brief.
+pub fn task_fixes(record: &Object) -> Option<i64> {
+    workers(record)
+        .iter()
+        .filter_map(|(_, w)| w.as_object())
+        .filter(|w| is_writer(w) && !dispatches(w).is_empty())
+        .fold(prior_fixes(record), |spent, worker| {
+            Some(spent.unwrap_or(0).saturating_add(fix_rounds(worker) as i64))
+        })
+}
+
 /// Whether the worker is a writer: it has a branch.
 pub fn is_writer(worker: &Object) -> bool {
     worker.get("branch").is_some_and(Value::truthy)

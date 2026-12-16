@@ -153,9 +153,13 @@ pub const COMMANDS: &[Command] = &[
             req("--task"),
             req("--role"),
             req("--brief"),
+            text(
+                "--progress",
+                Some("evidence of progress for the second repair"),
+            ),
             flag(
                 "--fix",
-                Some("count this assignment as one of the writer's fix rounds"),
+                Some("mark a repair, including on the first writer dispatch"),
             ),
         ],
     },

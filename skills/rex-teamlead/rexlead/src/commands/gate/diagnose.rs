@@ -17,7 +17,7 @@ use crate::isotime::Stamp;
 use crate::json::{Object, Text, Value};
 use crate::object;
 use crate::records::{
-    self, allowance, delivery, dispatches, fix_rounds, is_writer, list, read_bytes, sha256_hex,
+    self, allowance, delivery, dispatches, is_writer, list, read_bytes, sha256_hex,
 };
 use crate::schema::{BOUND_CEILING, LADDER, MAX_DIAGNOSES};
 use std::cmp::Ordering;
@@ -162,7 +162,7 @@ pub fn command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         }
     }
     verify_diagnoses(diagnoses(&record))?;
-    let rounds = i64::try_from(fix_rounds(developer)).unwrap_or(i64::MAX);
+    let rounds = records::task_fixes(&record).unwrap_or(0);
     let granted = allowance(&record);
     if rounds < granted {
         return Err(Failure::team(

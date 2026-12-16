@@ -192,6 +192,7 @@ pub fn up(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
                 "base" => base,
                 "session" => session.clone(),
                 "workers" => Object::new(),
+                "prior_fixes" => Value::Null,
                 "diagnoses" => Vec::<Value>::new(),
                 "ledger" => Vec::<Value>::new(),
                 "attention" => Vec::<Value>::new(),
@@ -259,7 +260,10 @@ pub fn status(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             extend(
                 &mut entry,
                 [
-                    ("fix_rounds", Value::from(records::fix_rounds(worker))),
+                    (
+                        "fix_rounds",
+                        Value::int(records::task_fixes(&record).unwrap_or(0)),
+                    ),
                     ("fix_allowance", Value::int(records::allowance(&record))),
                 ],
             );
@@ -546,6 +550,12 @@ pub fn down(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             }
         } else if !branch_absent {
             kept.push(Value::Str(worktree.clone()));
+        }
+        if records::is_writer(&worker) && !records::dispatches(&worker).is_empty() {
+            let spent = records::prior_fixes(&record)
+                .unwrap_or(0)
+                .saturating_add(records::fix_rounds(&worker) as i64);
+            record.insert("prior_fixes", Value::int(spent));
         }
         workers_mut(&mut record)?.remove(name);
         ctx.store.save(&record, &lock)?;

@@ -48,9 +48,13 @@ impl Diag {
     fn fix_round(&self) -> Ran {
         self.fake.set_status(&self.block, status("done", BEFORE));
         let brief = self.brief();
-        self.cli(&[
+        let mut args = vec![
             "assign", "--task", "t1", "--role", "dev", "--brief", &brief, "--fix",
-        ])
+        ];
+        if self.dev_status("fix_rounds") == 1 {
+            args.extend(["--progress", "F1 passes, F2 still fails"]);
+        }
+        self.cli(&args)
     }
 
     fn dev_status(&self, field: &str) -> i64 {
@@ -329,4 +333,46 @@ fn test_a_current_version_record_without_diagnoses_is_corrupt() {
         }
     });
     assert_eq!(d.status_code(), (1, "state_corrupt".to_string()));
+}
+
+#[test]
+fn ordinary_assignment_cannot_restart_a_stopped_task() {
+    let d = Diag::new("stop-plain");
+    d.exhaust();
+    assert_eq!(d.diagnosis("stop", "none").code, 0);
+    d.fake.set_status(&d.block, status("done", BEFORE));
+    let result = d.cli(&[
+        "assign",
+        "--task",
+        "t1",
+        "--role",
+        "dev",
+        "--brief",
+        &d.brief(),
+    ]);
+    assert_eq!(result.code(), "fix_stopped");
+}
+
+#[test]
+fn replacement_writer_keeps_the_task_budget() {
+    let d = Diag::new("replace-writer");
+    d.exhaust();
+    let spent = d.dev_status("fix_rounds");
+    assert_eq!(
+        d.cli(&["retro", "--task", "t1", "--note", &d.brief()]).code,
+        0
+    );
+    assert_eq!(d.cli(&["down", "--task", "t1", "--role", "dev"]).code, 0);
+    assert_eq!(d.f.spawned(&d.fake, "dev", &[]).code, 0);
+    assert_eq!(d.dev_status("fix_rounds"), spent);
+    let result = d.cli(&[
+        "assign",
+        "--task",
+        "t1",
+        "--role",
+        "dev",
+        "--brief",
+        &d.brief(),
+    ]);
+    assert_eq!(result.code(), "fix_exhausted");
 }

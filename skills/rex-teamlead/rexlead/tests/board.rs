@@ -67,7 +67,7 @@ struct Rec {
 impl Default for Rec {
     fn default() -> Rec {
         Rec {
-            version: 15,
+            version: 16,
             workers: j("{}"),
             attention: vec![],
             ledger: vec![],
@@ -98,6 +98,9 @@ fn record(task: &str, repo: &str, spec: Rec) -> Value {
     support::set(&mut r, &["workers"], w);
     support::set(&mut r, &["attention"], Value::Array(spec.attention));
     support::set(&mut r, &["ledger"], Value::Array(spec.ledger));
+    if spec.version >= 16 {
+        support::set(&mut r, &["prior_fixes"], Value::Null);
+    }
     if spec.version >= 14 {
         support::set(&mut r, &["title"], Value::Null);
     }
@@ -481,12 +484,12 @@ fn dev(dispatches: &[u32]) -> Rec {
 fn test_only_the_current_version_reads() {
     let b = Board::new("b7");
     b.put(&record("current", &b.main_repo, dev(&[1])));
-    assert_eq!(rexlead::schema::SCHEMA_VERSION, 15);
+    assert_eq!(rexlead::schema::SCHEMA_VERSION, 16);
     let row = b.row(&b.board(&[]), "current");
     assert_eq!(at(&row, &["error"]), &Value::Null);
     assert_eq!(
         (at(&row, &["stage"]), at(&row, &["record_schema_version"])),
-        (&s("develop"), &Value::int(15))
+        (&s("develop"), &Value::int(16))
     );
 }
 
@@ -511,7 +514,7 @@ fn test_a_board_task_row_carries_title() {
 #[test]
 fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
     let b = Board::new("b8");
-    for version in 1..15 {
+    for version in 1..16 {
         b.put(&record(
             &format!("v{version}"),
             &b.main_repo,
@@ -522,7 +525,7 @@ fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
         ));
     }
     let rows = b.tasks(&b.board(&[]));
-    assert_eq!(rows.len(), 14);
+    assert_eq!(rows.len(), 15);
     for (task, row) in rows {
         assert_eq!(
             (at(&row, &["stage"]), error_code(&row)),
@@ -535,7 +538,7 @@ fn test_every_older_version_is_unknown_until_its_owner_migrates_it() {
         );
         assert_eq!(at(&row, &["session"]), &Value::Null);
         let expected = format!(
-            "older than the current 15 — run `team status --task {task}` once so its owner migrates it"
+            "older than the current 16 — run `team status --task {task}` once so its owner migrates it"
         );
         assert!(
             at(&row, &["error", "message"])
@@ -567,7 +570,7 @@ fn test_an_older_record_reads_once_its_owner_has_migrated_it() {
     assert_eq!(at(&row, &["error"]), &Value::Null);
     assert_eq!(
         (at(&row, &["stage"]), at(&row, &["record_schema_version"])),
-        (&s("develop"), &Value::int(15))
+        (&s("develop"), &Value::int(16))
     );
 }
 
@@ -618,7 +621,7 @@ fn test_bad_records_become_unknown_beside_valid_ones() {
         "newer",
         &b.main_repo,
         Rec {
-            version: 16,
+            version: 17,
             ..Rec::default()
         },
     ));
@@ -671,7 +674,7 @@ fn test_bad_records_become_unknown_beside_valid_ones() {
         );
     }
     let newer = b.row(&result, "newer");
-    assert_eq!(at(&newer, &["record_schema_version"]), &Value::int(16));
+    assert_eq!(at(&newer, &["record_schema_version"]), &Value::int(17));
     assert!(
         at(&newer, &["error", "message"])
             .as_str()
@@ -1806,4 +1809,42 @@ fn test_openusage_starts_without_the_worker_api_keys() {
         fs::read_to_string(&seen).expect("the fake ran"),
         "xai= anthropic= home=set\n"
     );
+}
+
+#[test]
+fn adviser_changes_hold_the_board_until_a_fresh_approval() {
+    let b = Board::new("b-adv");
+    for role in ["architect-2", "design-2"] {
+        let mut reviews = vec![
+            verdict("review", "c1", "approve", 7),
+            verdict(role, "c1", "changes-requested", 8),
+            verdict("test", "c1", "pass", 9),
+        ];
+        let row = gated(&b, reviews.clone(), &[1]);
+        assert_eq!(at(&row, &["stage"]), &s("review"));
+        assert!(at(&row, &["reason"]).as_str().unwrap().contains(role));
+        reviews.push(verdict(role, "c1", "approve", 10));
+        assert_eq!(at(&gated(&b, reviews, &[1]), &["stage"]), &s("gate"));
+    }
+}
+
+#[test]
+fn seated_adviser_needs_approval_on_this_candidate_before_gate() {
+    let b = Board::new("b-adviser-current");
+    for (tip, stage) in [("c0", "review"), ("c1", "gate")] {
+        let spec = Rec {
+            workers: workers(vec![
+                ("dev", worker(&[1], Some("b"), Some(check("pass", 5)))),
+                ("design", worker(&[2], None, None)),
+            ]),
+            ledger: vec![
+                verdict("review", "c1", "approve", 7),
+                verdict("design-2", tip, "approve", 8),
+                verdict("test", "c1", "pass", 9),
+            ],
+            ..Rec::default()
+        };
+        b.put(&record("t", &b.main_repo, spec));
+        assert_eq!(at(&b.row(&b.board(&[]), "t"), &["stage"]), &s(stage));
+    }
 }

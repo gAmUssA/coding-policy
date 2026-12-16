@@ -413,6 +413,7 @@ pub fn migrate(record: &mut Object) {
     for field in ["diagnoses", "ledger", "attention", "stows"] {
         record.setdefault(field, Value::Array(Vec::new()));
     }
+    record.setdefault("prior_fixes", Value::Null);
     record.setdefault("lead_session", Value::Null);
     record.setdefault("retros", Value::Array(Vec::new()));
     // Below 14 the round has no title. setdefault keeps one a later bump already stored.

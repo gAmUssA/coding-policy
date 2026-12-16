@@ -65,7 +65,7 @@ impl Loop {
     }
 
     fn allowance(&self) -> i64 {
-        5 + at(&self.round.state(), &["diagnoses"])
+        2 + at(&self.round.state(), &["diagnoses"])
             .as_array()
             .map_or(0, |d| {
                 d.iter()
@@ -241,7 +241,7 @@ fn test_a_continue_remedy_adds_its_bound_to_the_allowance() {
             0,
             "continue",
             &Value::int(2),
-            &Value::int(7),
+            &Value::int(4),
             &Value::int(1)
         ),
         "{err:?}"
@@ -270,7 +270,7 @@ fn test_a_continue_remedy_adds_its_bound_to_the_allowance() {
         s(entry, &["report_sha256"]),
         support::sha256(&fs::read(&report).expect("report"))
     );
-    assert_eq!(l.allowance(), 7);
+    assert_eq!(l.allowance(), 4);
 }
 
 /// test_team.py DiagnoseTest.test_a_stop_ruling_is_recorded_together_with_the_obligation_it_opens

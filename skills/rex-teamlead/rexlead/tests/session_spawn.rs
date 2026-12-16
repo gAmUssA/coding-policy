@@ -67,6 +67,7 @@ fn spawn(
 fn set_version(f: &Fixture, version: i64) {
     f.edit_state(|r| {
         set(r, &["schema_version"], Value::int(version));
+        support::del(r, &["prior_fixes"]);
         if version < 14 {
             support::del(r, &["title"]);
         }
@@ -181,12 +182,13 @@ fn test_a_version_6_record_is_migrated_with_no_lead_bound_through_status() {
     up(&f, &fake);
     f.edit_state(|r| {
         set(r, &["schema_version"], Value::int(6));
+        support::del(r, &["prior_fixes"]);
         support::del(r, &["retros"]);
         support::del(r, &["lead_session"]);
         support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(15));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(16));
     assert_eq!(at(&f.state(), &["lead_session"]), &Value::Null);
 }
 
@@ -200,7 +202,7 @@ fn test_up_opens_one_session_and_records_the_base() {
     );
     assert_eq!(s(&ran.out, &["tab_label"]), "shell · repo");
     let record = f.state();
-    assert_eq!(at(&record, &["schema_version"]), &Value::int(15));
+    assert_eq!(at(&record, &["schema_version"]), &Value::int(16));
     assert_eq!(s(&record, &["base"]), s(&ran.out, &["base"]));
     assert_eq!(s(&record, &["base"]), head(&f.repo));
 }
@@ -753,6 +755,7 @@ fn legacy_claude(f: &Fixture, fake: &Rc<FakeRex>) {
     assert_eq!(spawn(f, fake, "w", "claude", &[]).code, 0);
     f.edit_state(|r| {
         set(r, &["schema_version"], Value::int(12));
+        support::del(r, &["prior_fixes"]);
         set(r, &["workers", "w", "allow_all"], Value::from(false));
         support::del(r, &["workers", "w", "launch_mode"]);
         support::del(r, &["title"]);
@@ -767,7 +770,7 @@ fn test_a_version_12_prompted_worker_reconnects_with_no_permission_flags() {
     let ran = spawn(&f, &fake, "w", "claude", &[]);
     assert_eq!((ran.code, ran.out(&["reused"])), (0, &Value::from(true)));
     assert_eq!(strs(ran.out(&["launch"])), ["claude"]);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(15));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(16));
     assert_eq!(s(&f.state(), &["workers", "w", "launch_mode"]), "legacy");
     assert_eq!(
         at(&f.state(), &["workers", "w", "allow_all"]),
@@ -798,6 +801,7 @@ fn test_safe_cannot_reconnect_to_a_legacy_grok_or_codex_worker() {
         assert_eq!(spawn(&f, &fake, "w", agent, &[]).code, 0, "{agent}");
         f.edit_state(|r| {
             set(r, &["schema_version"], Value::int(12));
+            support::del(r, &["prior_fixes"]);
             set(r, &["workers", "w", "allow_all"], Value::from(false));
             support::del(r, &["workers", "w", "launch_mode"]);
             support::del(r, &["title"]);
@@ -1039,12 +1043,13 @@ fn test_a_version_8_record_migrates_its_workers_to_prompted() {
     f.spawned(&fake, "dev", &[]);
     f.edit_state(|r| {
         set(r, &["schema_version"], Value::int(8));
+        support::del(r, &["prior_fixes"]);
         support::del(r, &["workers", "dev", "allow_all"]);
         support::del(r, &["workers", "dev", "launch_mode"]);
         support::del(r, &["title"]);
     });
     assert_eq!(f.cli(&fake, &["status", "--task", "t1"]).code, 0);
-    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(15));
+    assert_eq!(at(&f.state(), &["schema_version"]), &Value::int(16));
     assert_eq!(
         at(&f.state(), &["workers", "dev", "allow_all"]),
         &Value::from(false)
@@ -1068,6 +1073,7 @@ fn test_allow_all_is_rejected_below_version_9_and_unless_a_boolean_at_9() {
         f.spawned(&fake, "dev", &[]);
         f.edit_state(|r| {
             set(r, &["schema_version"], Value::int(version));
+            support::del(r, &["prior_fixes"]);
             set(r, &["workers", "dev", "allow_all"], value.clone());
             support::del(r, &["workers", "dev", "launch_mode"]);
             support::del(r, &["title"]);
@@ -2610,7 +2616,7 @@ fn test_status_lists_the_recorded_diagnoses() {
     );
     assert_eq!(
         at(&out, &["workers", "dev", "fix_allowance"]),
-        &Value::int(8)
+        &Value::int(5)
     );
 }
 

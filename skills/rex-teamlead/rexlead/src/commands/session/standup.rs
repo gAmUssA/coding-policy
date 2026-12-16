@@ -270,7 +270,7 @@ pub fn standup(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             "state" => live_state(&team, &record, worker, Value::str("unknown"))?,
             "dispatches" => records::dispatches(worker).len(),
             "delivered" => delivered(worker)?,
-            "fix_rounds" => if records::is_writer(worker) { Value::from(records::fix_rounds(worker)) } else { Value::Null },
+            "fix_rounds" => if records::is_writer(worker) { Value::int(records::task_fixes(&record).unwrap_or(0)) } else { Value::Null },
             "check" => worker.get("check").and_then(Value::as_object).and_then(|c| c.get("verdict")).cloned().unwrap_or(Value::Null),
             "open_attention" => records::open_attention_for(&record, &name),
         });

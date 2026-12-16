@@ -14,10 +14,17 @@ no subagents.
 1. Confirm `git rev-parse HEAD` is `{{CANDIDATE}}`.
 2. Read the review package in full: `{{PACKAGE}}`. Its second line must be `schema_version: 1`, its BASE `{{BASE}}` and its HEAD `{{CANDIDATE}}`; any other schema version or pair is a `## BLOCKED` report.
 3. The lead ran these checks on the candidate and they passed: {{CHECKS}}. Run every gate `CONTRIBUTING.md` names that they do not cover.
-4. Map each acceptance criterion of the task to the test that proves it, and run it. Add the adversarial cases the task omits: empty input, an absent file, a malformed payload, a second run of an idempotent operation, a boundary value.
+4. Map each acceptance criterion of the task to the test that proves it, and run it. Use relevant adversarial cases to test those criteria and binding rules. Consider empty input, an absent file, a malformed payload, a second run of an idempotent operation, a boundary value.
 5. For a bug fix, show the reproduction failing at `{{BASE}}` and passing at the candidate where feasible; say what any substitute cannot prove.
 
 Prove the change from the diff and your own runs, never from the developer's report.
+
+## Scope of verification
+
+- Verify every criterion in your remit against the named test and the candidate. Identify missing proof by criterion ID.
+- On a recheck, verify each open ID and changes since the prior candidate. Cover regressions caused by those changes. Keep the full required gates.
+- For each disputed ID, withdraw it with a reason or re-raise it with concrete counterevidence. Do not request another rewrite of a disputed claim.
+- Tie each blocker to a failed criterion, introduced regression or binding rule. Include the evidence and smallest fix. List unrelated ideas separately.
 
 ## Report
 
