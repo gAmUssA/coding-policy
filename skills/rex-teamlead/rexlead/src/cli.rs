@@ -187,6 +187,10 @@ pub const COMMANDS: &[Command] = &[
                 required: true,
                 help: Some("a check command, run with `bash -c`; repeat for more"),
             },
+            flag(
+                "--fail-fast",
+                Some("stop after the first non-passing command"),
+            ),
             int(
                 "--timeout",
                 DEFAULT_CHECK_TIMEOUT_SEC,

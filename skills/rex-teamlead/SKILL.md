@@ -100,6 +100,7 @@ Pick the repository's own check
 entry points: the test, lint and diagnostics commands its CI runs, as its CI
 workflow, `CLAUDE.md` or `AGENTS.md` names them.
 
+- Order quick diagnostics and focused checks before long suites, respecting dependencies
 - Pass each entry point to `--run` verbatim (Step 10)
 - Never compose, wrap or rewrite a command
 
@@ -341,8 +342,13 @@ check commands from Step 1 yourself in the developer's worktree, one `--run`
 each; never take them from the worker's report:
 
 ```bash
-bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" check --task <task> --role dev --candidate <candidate> --run '<command>' [--run '<command>' ...]
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" check --task <task> --role dev --candidate <candidate> --fail-fast --run '<command>' [--run '<command>' ...]
 ```
+
+Compare `runs` with the requested commands. Name every unrun command in the failure report.
+After a correction rerun the full list on the new tip. Only a complete passing list can clear the gate.
+If a tool is missing, restore the documented environment within authority and rerun the full list on the same clean tip.
+If blocked by setup, report the missing prerequisite and stop without assigning a code repair.
 
 Each command's budget is `--timeout`, default `DEFAULT_CHECK_TIMEOUT_SEC` in
 `skills/rex-teamlead/rexlead/src/cli.rs`. Give the shell call a longer time limit
@@ -470,7 +476,8 @@ Otherwise start the seated advisers' review sequence on this candidate and proce
 bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <review-role>
 ```
 
-Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
+Apply the review wait limit in `skills/rex-teamlead/references/convergence.md`.
+Run it and route `blocked`, `error` and an undelivered report as in Step 8
 (background, then yield), with the correction brief through Step 13. On
 `delivered: true`, proceed immediately to Step 18.
 
@@ -498,7 +505,8 @@ Keep all findings open until Step 20. Proceed immediately to Step 19 even on `ch
 bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <test-role>
 ```
 
-Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
+Apply the review wait limit in `skills/rex-teamlead/references/convergence.md`.
+Run it and route `blocked`, `error` and an undelivered report as in Step 8
 (background, then yield), with the correction brief through Step 16. On `delivered: true`, proceed
 immediately to Step 20.
 

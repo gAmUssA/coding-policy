@@ -16,6 +16,12 @@ On a repair append the previous candidate, open finding IDs, original reports an
 - On a changed candidate each required role verifies its open findings and the delta from the previous candidate, including affected callers and regressions. Keep all required checks and fresh verdicts on this tip. A new idea about unchanged code cannot expand the task.
 - Report a single update when the decision changes. Include criteria met, repair count and limit, open IDs, deferred scope, next action and any decision needed. A worker transition alone needs no extra update.
 
+## Review wait limit
+
+For each reviewer and tester assignment, announce a budget of two default `wait` calls before the first wait. This limits waiting time for a report, not its execution time. Run each wait in the background and yield. A timeout consumes one call, never a repair or an approval.
+
+On the first timeout report the role, candidate and remaining wait. Wait once more for that same assignment. On a second timeout, check `status` for a just-delivered report. If present, verify its verdict as usual. Otherwise report the pending role and candidate, stow a handoff with the exhausted wait count and next verification step, and stop without release. Keep the worker and worktree. On resume check for delivery first. Only an explicit operator request can extend an exhausted wait.
+
 ## Repair budget
 
 Read `status` before sending a writer another brief. All writer seats share the task's `fix_rounds` and `fix_allowance`. A new writer's first assignment can be a repair.
