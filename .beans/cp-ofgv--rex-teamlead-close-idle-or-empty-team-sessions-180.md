@@ -1,17 +1,23 @@
 ---
 # cp-ofgv
 title: 'rex-teamlead: close idle or empty team sessions (#180)'
-status: todo
+status: completed
 type: feature
 priority: normal
 tags:
     - gh-180
 created_at: 2026-12-08T23:52:25Z
-updated_at: 2026-12-09T01:08:13Z
+updated_at: 2026-12-16T04:21:19Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/180 — the issue holds the detail and discussion.
 
-- [ ] Report leftover team sessions at Step 2
-- [ ] Tell workers not to rename the session
-- [ ] Decide on automatic closing
+- [x] Report leftover team sessions at Step 2
+- [x] Tell workers not to rename the session
+- [x] Decide on automatic closing
+
+## Summary of Changes
+
+- Step 2 reports earlier team sessions that look idle or empty, per `skills/rex-teamlead/references/earlier-sessions.md`, from existing board, status and Rex commands.
+- The generated Delivery section tells every worker to leave the shared session name alone, with a regression test through `assign`.
+- Decision: no automatic closing. An idle-looking session can hold background jobs or work the operator wants to come back to, the check cannot see either, and `rex session kill` ends every program irreversibly. Closing needs an explicit yes for a particular session id, a fresh eligibility check and the warning. The Step 2 and Step 23 offers are separate.
