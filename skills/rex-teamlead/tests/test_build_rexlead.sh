@@ -183,7 +183,7 @@ portable_cases() {
   mkdir -p "$bare" || die "could not create $bare"
   cp "$plugin/build-rexlead.sh" "$bare/" || die "could not copy build-rexlead.sh into $bare"
   build "$bare" "$TMP/h5" PATH="$bin:$PATH"
-  if [[ $RC -eq 1 && -z "$OUT" ]] && setup_error_names "tessl install gamussa/coding-policy"; then
+  if [[ $RC -eq 1 && -z "$OUT" ]] && setup_error_names "acr realize"; then
     pass; else fail "missing source: expected setup_error naming the reinstall, got rc=$RC out=$OUT err=$ERR"; fi
 }
 

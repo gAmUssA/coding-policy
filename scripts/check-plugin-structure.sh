@@ -5,7 +5,7 @@
 # a deterministic structure check that needs no registry and no token.
 #
 # Checks, each reported as one error string:
-#   - .tessl-plugin/plugin.json is valid JSON with a `<workspace>/<plugin>`
+#   - .native-plugin/plugin.json is valid JSON with a `<workspace>/<plugin>`
 #     name, a MAJOR.MINOR.PATCH version and a non-empty description
 #   - every `rules` entry names an existing regular file
 #   - every `skills` entry names a directory whose SKILL.md opens with
@@ -24,7 +24,7 @@
 
 set -euo pipefail
 
-readonly TESSL=".tessl-plugin/plugin.json"
+readonly NATIVE=".native-plugin/plugin.json"
 readonly CODEX=".codex-plugin/plugin.json"
 readonly ACR="agent-plugin.yaml"
 readonly VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
@@ -59,7 +59,7 @@ front_matter_field() {
 
 check_skill() {
   local dir="$1" skill="$1/SKILL.md" fname fdesc
-  if [[ ! -f "$skill" ]]; then err "skill ${dir}: SKILL.md is missing — add it or drop the entry from ${TESSL}"; return 0; fi
+  if [[ ! -f "$skill" ]]; then err "skill ${dir}: SKILL.md is missing — add it or drop the entry from ${NATIVE}"; return 0; fi
   if ! front_matter_closed "$skill"; then
     err "skill ${dir}: SKILL.md front matter is missing or never closed — open and close it with '---' lines"
     return 0
@@ -80,33 +80,33 @@ main() {
   command -v jq >/dev/null 2>&1 \
     || { echo "error: jq is not installed; install with 'brew install jq' or 'apt install jq' and re-run" >&2; return 2; }
   cd "$root" || { echo "error: cannot enter ${root}" >&2; return 2; }
-  [[ -f "$TESSL" ]] || { echo "error: ${TESSL} not found under $(pwd) — run from the plugin repo root or pass its path" >&2; return 2; }
+  [[ -f "$NATIVE" ]] || { echo "error: ${NATIVE} not found under $(pwd) — run from the plugin repo root or pass its path" >&2; return 2; }
 
   local version="" name desc p field codex_version
-  if ! jq -e . "$TESSL" >/dev/null 2>&1; then
-    err "${TESSL} is not valid JSON"
+  if ! jq -e . "$NATIVE" >/dev/null 2>&1; then
+    err "${NATIVE} is not valid JSON"
   else
-    if ! name=$(jq -r '.name // empty' "$TESSL") || ! version=$(jq -r '.version // empty' "$TESSL") \
-      || ! desc=$(jq -r '.description // empty' "$TESSL"); then
-      echo "error: jq could not read name, version and description from ${TESSL} — check the file is a JSON object and re-run" >&2
+    if ! name=$(jq -r '.name // empty' "$NATIVE") || ! version=$(jq -r '.version // empty' "$NATIVE") \
+      || ! desc=$(jq -r '.description // empty' "$NATIVE"); then
+      echo "error: jq could not read name, version and description from ${NATIVE} — check the file is a JSON object and re-run" >&2
       return 2
     fi
-    [[ "$name" =~ $NAME_RE ]] || err "${TESSL}: name '${name}' is not <workspace>/<plugin> in lower case"
-    [[ "$version" =~ $VERSION_RE ]] || err "${TESSL}: version '${version}' is not MAJOR.MINOR.PATCH"
-    [[ -n "$desc" ]] || err "${TESSL}: description is empty"
+    [[ "$name" =~ $NAME_RE ]] || err "${NATIVE}: name '${name}' is not <workspace>/<plugin> in lower case"
+    [[ "$version" =~ $VERSION_RE ]] || err "${NATIVE}: version '${version}' is not MAJOR.MINOR.PATCH"
+    [[ -n "$desc" ]] || err "${NATIVE}: description is empty"
     local list
     for field in rules skills; do
       # A wrong-typed field is an error, never an empty list: the check must reach a verdict.
-      if ! jq -e --arg f "$field" '(.[$f] // []) | type == "array" and all(type == "string")' "$TESSL" >/dev/null 2>&1; then
-        err "${TESSL}: '${field}' must be an array of path strings"
+      if ! jq -e --arg f "$field" '(.[$f] // []) | type == "array" and all(type == "string")' "$NATIVE" >/dev/null 2>&1; then
+        err "${NATIVE}: '${field}' must be an array of path strings"
         continue
       fi
-      list=$(jq -r --arg f "$field" '(.[$f] // [])[]' "$TESSL") \
-        || { err "${TESSL}: cannot read '${field}'"; continue; }
+      list=$(jq -r --arg f "$field" '(.[$f] // [])[]' "$NATIVE") \
+        || { err "${NATIVE}: cannot read '${field}'"; continue; }
       while IFS= read -r p; do
         [[ -z "$p" ]] && continue
         if [[ "$field" == rules ]]; then
-          [[ -f "$p" ]] || err "${TESSL}: rule '${p}' is not a file"
+          [[ -f "$p" ]] || err "${NATIVE}: rule '${p}' is not a file"
         else
           check_skill "$p"
         fi
@@ -122,7 +122,7 @@ main() {
     echo "error: jq could not read the version from ${CODEX} — check the file is a JSON object and re-run" >&2
     return 2
   elif [[ "$codex_version" != "$version" ]]; then
-    err "${CODEX}: version '${codex_version}' differs from ${TESSL} '${version}'"
+    err "${CODEX}: version '${codex_version}' differs from ${NATIVE} '${version}'"
   fi
 
   if [[ -f "$ACR" ]]; then
@@ -132,7 +132,7 @@ main() {
       || ! acr_paths=$(awk '/^ *(- )?path: / { sub(/^ *(- )?path: */, ""); print }' "$ACR"); then
       err "${ACR}: cannot be read — check its permissions and re-run"
     else
-      [[ "$acr_version" == "$version" ]] || err "${ACR}: version '${acr_version}' differs from ${TESSL} '${version}'"
+      [[ "$acr_version" == "$version" ]] || err "${ACR}: version '${acr_version}' differs from ${NATIVE} '${version}'"
       while IFS= read -r p; do
         [[ -z "$p" ]] && continue
         [[ -e "$p" ]] || err "${ACR}: declared path '${p}' does not exist"

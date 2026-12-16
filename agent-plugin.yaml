@@ -131,19 +131,18 @@ artifacts:
         paths:
           - "skills/**/SKILL.md"
           - "skills/**/*.md"
-          - ".tessl-plugin/plugin.json"
+          - ".native-plugin/plugin.json"
     - id: context-artifacts
       path: rules/context-artifacts.md
       activation:
         mode: paths
         paths:
-          - ".tessl-plugin/plugin.json"
+          - ".native-plugin/plugin.json"
           - ".codex-plugin/plugin.json"
           - "agent-plugin.yaml"
           - "rules/**"
           - "skills/**"
           - "hooks/**"
-          - ".tesslignore"
           - "CHANGELOG.md"
           - "changelog.d/**"
           - "README.md"

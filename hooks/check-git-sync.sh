@@ -57,7 +57,7 @@
 #   env   : SYNC_THROTTLE_HOURS (default 1), SYNC_FETCH_TIMEOUT (seconds, default
 #           10, capped at two thirds of SESSION_START_CHILD_DEADLINE_SEC, which
 #           hooks/session-start.sh sets to this hook's own deadline), SESSION_START_MODE (set to "portable" by hooks/session-start.sh
-#           under `tessl hook run`), SYNC_STATE_DIR (tests), SYNC_NOW (test-only
+#           in portable mode), SYNC_STATE_DIR (tests), SYNC_NOW (test-only
 #           injected clock; defaults to `date +%s`).
 set -euo pipefail
 
@@ -115,7 +115,7 @@ team_role() {
   fi
 
   [[ "$git_dir" != "$common_dir" ]] || return 1
-  ROLE_WHY="SessionStart ran through tessl, which hides the session's environment, and this linked worktree may be a Rex worker's."
+  ROLE_WHY="SessionStart ran through a portable adapter that may hide the session's environment, and this linked worktree may be a Rex worker's."
   return 2
 }
 
@@ -449,10 +449,10 @@ main() {
     return 0
   fi
 
-  # Strictly behind after a fresh fetch. Under tessl the environment is
+  # Strictly behind after a fresh fetch. Under portable adapters the environment is
   # stripped, so report rather than write.
   if [[ "${SESSION_START_MODE:-}" == portable ]]; then
-    FF_WHY="SessionStart ran through tessl, which hides the session's environment"
+    FF_WHY="SessionStart ran through a portable adapter that may hide the session's environment"
   elif fast_forward "$db"; then
     emit_notice "Session-start status — git: fast-forwarded local \`${db}\` by ${behind} commit(s) to \`origin/${db}\`"
     return 0

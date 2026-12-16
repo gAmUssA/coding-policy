@@ -56,7 +56,7 @@ set -euo pipefail
 case "$*" in
   "version --json")
     # renovate: datasource=github-releases depName=jbaruch/agentic-context-registry
-    version=v0.14.0
+    version=v0.18.0
     jq -cn --arg v "${fake_version:-${version#v}}" '{ok:true,command:"version",result:{version:$v}}' ;;
   "install github:gamussa/coding-policy --agent codex --freshness none --non-interactive")
     [[ -z "${broken:-}" ]] || exit 1

@@ -15,7 +15,7 @@ authoritative policy for the review.
   check it against `rules/skill-authoring.md`.
 - A new or changed `rules/*.md` must satisfy the rules it itself declares. Self-consistency is
   non-negotiable, because this repo is the policy.
-- A PR that changes shipped content (`rules/`, `skills/`, `hooks/`, `.tessl-plugin/`,
+- A PR that changes shipped content (`rules/`, `skills/`, `hooks/`, `.native-plugin/`,
   `.codex-plugin/`) must add a `changelog.d/<name>.md` fragment with a `bump` level. It must
   not edit a manifest `version` or add a `## <version>` heading to `CHANGELOG.md`; the publish
   workflow writes both on merge (`rules/context-artifacts.md` Versioning and CHANGELOG).

@@ -14,21 +14,9 @@
           },
           {
             "type": "command",
-            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" check-policy-freshness.sh",
-            "timeout": 50,
-            "statusMessage": "check-policy-freshness"
-          },
-          {
-            "type": "command",
             "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" check-git-sync.sh",
             "timeout": 50,
             "statusMessage": "check-git-sync"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${PLUGIN_ROOT}/hooks/codex-session-start.sh\" check-tessl-latest.sh",
-            "timeout": 50,
-            "statusMessage": "check-tessl-latest"
           },
           {
             "type": "command",

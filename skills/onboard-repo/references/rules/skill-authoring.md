@@ -39,16 +39,16 @@
 - Never call `Skill()` on a rule (rules are auto-loaded, not invoked via Skill)
 - Deterministic operations must be executable script files, not inline code blocks — see `rules/script-delegation.md`
 - In rule prose, documentation, and skill cross-references, use repo-relative paths (`skills/<name>/<file>.<ext>`)
-- In step bodies, use the path that resolves at the invocation site: repo-relative when the skill runs from a clone of this repo (`skills/release/poll-pr-reviews.sh`), absolute path from the installed SKILL.md directory in a consumer, or a known plugin mount for legacy onboarding (`.tessl/plugins/gamussa/coding-policy/skills/onboard-repo/scaffold.sh`)
+- In step bodies, use the path that resolves at the invocation site: repo-relative when the skill runs from a clone of this repo (`skills/release/poll-pr-reviews.sh`), absolute path from the installed SKILL.md directory in a consumer.
 - Don't mix conventions inside one SKILL.md — if one step invokes via a mount path, every other script-invoking step must too
 - Include the expected input/output contract in the step description
 
 ## plugin.json Manifest Reference
 
-The manifest lives at `.tessl-plugin/plugin.json`.
+ACR distributes rules and skills from `agent-plugin.yaml`. The native integration index lives at `.native-plugin/plugin.json`.
 
 - Required: `name` (`<workspace>/<plugin-name>`), `version` (semver string), `description` (one sentence)
 - Optional: `private` (`true` prevents publishing; set `false` to publish), `skills` (directory path or array of skill directory paths), `rules` (directory path or array of rule-file paths), `repository`, `homepage`, `license`, `author`
-- `hooks` — cross-agent hook declarations keyed by event (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SessionStart`, `Stop`), each mapping to hook groups (`matcher` optional, `hooks` array of `{type:"command", command, args?}`); Tessl translates the consensus payload to each agent's native form
+- `hooks` — cross-agent hook declarations keyed by event (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SessionStart`, `Stop`), each mapping to hook groups (`matcher` optional, `hooks` array of `{type:"command", command, args?}`); the portable caller translates the consensus payload to each agent's native form
 - `nativeHooks` — per-agent hook declarations keyed by agent id (`claude-code`, `codex`), same group shape, written straight to that agent's native config; required for a `Stop` hook that blocks
 - `alwaysApply` and `applyTo:` are not manifest fields — rule scope lives in the rule file frontmatter per `rules/context-artifacts.md`

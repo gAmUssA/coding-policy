@@ -36,9 +36,9 @@ check_has() { if [[ "$2" == *"$3"* ]]; then pass; else fail "$1: expected [$3] i
 
 mk_plugin() { # <dir>
   rm -rf "$1" || die "cannot reset $1"
-  mkdir -p "$1/hooks" "$1/rules" "$1/.tessl-plugin" || die "cannot create $1"
+  mkdir -p "$1/hooks" "$1/rules" "$1/.native-plugin" || die "cannot create $1"
   cp "$REPO/hooks/codex-session-start.sh" "$REPO/hooks/bounded-run.sh" "$1/hooks/" || die "cannot copy the hooks"
-  printf '%s\n' '{"version":"1.2.3","rules":["rules/always.md","rules/scoped.md"]}' > "$1/.tessl-plugin/plugin.json" || die "cannot write the fixture manifest — check the temp directory is writable"
+  printf '%s\n' '{"version":"1.2.3","rules":["rules/always.md","rules/scoped.md"]}' > "$1/.native-plugin/plugin.json" || die "cannot write the fixture manifest — check the temp directory is writable"
   printf 'check.sh\n' > "$1/hooks/session-start-hooks.txt" || die "cannot write the fixture hook list — check the temp directory is writable"
   printf -- '---\nalwaysApply: true\n---\n# Always\n' > "$1/rules/always.md" || die "cannot write the fixture rule always.md — check the temp directory is writable"
   printf -- '---\nalwaysApply: false\napplyTo: "hooks/** — editing hooks"\n---\n# Scoped\n' > "$1/rules/scoped.md" || die "cannot write the fixture rule scoped.md — check the temp directory is writable"
@@ -95,14 +95,14 @@ main() {
   check_eq "5 exit" 1 "$RC"; check_has "5" "$ERR" "applyTo"
 
   echo "== 6. a rule path cannot escape the plugin =="
-  mk_plugin "$plugin"; printf '%s\n' '{"version":"1.2.3","rules":["../outside.md"]}' > "$plugin/.tessl-plugin/plugin.json" || die "cannot write a fixture file — check the temp directory is writable"
+  mk_plugin "$plugin"; printf '%s\n' '{"version":"1.2.3","rules":["../outside.md"]}' > "$plugin/.native-plugin/plugin.json" || die "cannot write a fixture file — check the temp directory is writable"
   run_hook "$plugin" "$EVENT"
   check_eq "6 exit" 1 "$RC"; check_has "6" "$ERR" "escapes the plugin root"
 
   echo "== 7. a hook outside the list is never executed =="
   mk_plugin "$plugin"
   # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
-  printf 'touch "$TESSL_PLUGIN_DIR/ran"\n' > "$plugin/hooks/session-start.sh" || die "cannot write a fixture file — check the temp directory is writable"
+  printf 'touch "$POLICY_PLUGIN_DIR/ran"\n' > "$plugin/hooks/session-start.sh" || die "cannot write a fixture file — check the temp directory is writable"
   run_hook "$plugin" "$EVENT" ../check.sh
   check_eq "7a exit" 1 "$RC"; check_has "7a" "$ERR" "session-start-hooks.txt"
   run_hook "$plugin" "$EVENT" session-start.sh
@@ -112,7 +112,7 @@ main() {
   echo "== 8. a child's context, stdin and plugin dir are preserved =="
   mk_plugin "$plugin"
   # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
-  printf 'set -euo pipefail\nevent="$(cat)"\njq -n --arg c "$(jq -r .cwd <<<"$event")|$TESSL_PLUGIN_DIR|$SESSION_START_CHILD_DEADLINE_SEC" %s\n' "'{additionalContext: \$c}'" > "$plugin/hooks/check.sh" || die "cannot write a fixture file — check the temp directory is writable"
+  printf 'set -euo pipefail\nevent="$(cat)"\njq -n --arg c "$(jq -r .cwd <<<"$event")|$POLICY_PLUGIN_DIR|$SESSION_START_CHILD_DEADLINE_SEC" %s\n' "'{additionalContext: \$c}'" > "$plugin/hooks/check.sh" || die "cannot write a fixture file — check the temp directory is writable"
   run_hook "$plugin" "$EVENT" check.sh
   check_eq "8 exit" 0 "$RC"
   check_eq "8 context" "/fixture/repository|$root|45" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$OUT")"
@@ -145,7 +145,7 @@ main() {
 
   echo "== 13. a child past its deadline is reported and its group stopped =="
   # shellcheck disable=SC2016 # the fixture text must reach the child unexpanded
-  printf 'sleep 30 &\necho $! > "$TESSL_PLUGIN_DIR/pid"\nwait\n' > "$plugin/hooks/check.sh" || die "cannot write a fixture file — check the temp directory is writable"
+  printf 'sleep 30 &\necho $! > "$POLICY_PLUGIN_DIR/pid"\nwait\n' > "$plugin/hooks/check.sh" || die "cannot write a fixture file — check the temp directory is writable"
   OUT="$(printf '%s' "$EVENT" | CODEX_SESSION_START_TIMEOUT_SEC=1 bash "$plugin/hooks/codex-session-start.sh" check.sh 2>"$TMP/err")"; RC=$?
   ERR="$(cat "$TMP/err")"
   check_eq "13 exit" 1 "$RC"; check_has "13" "$ERR" "timed out"
@@ -158,11 +158,11 @@ main() {
   mk_plugin "$plugin"
   run_hook "$plugin" "$EVENT$EVENT"
   check_eq "13b two events exit" 1 "$RC"; check_has "13b two events" "$ERR" "JSON object"
-  printf '%s\n' '{"version":"1.2.3","rules":["rules/always.md",7]}' > "$plugin/.tessl-plugin/plugin.json" || die "cannot write a fixture file — check the temp directory is writable"
+  printf '%s\n' '{"version":"1.2.3","rules":["rules/always.md",7]}' > "$plugin/.native-plugin/plugin.json" || die "cannot write a fixture file — check the temp directory is writable"
   run_hook "$plugin" "$EVENT"
   check_eq "13b mixed rules exit" 1 "$RC"; check_has "13b mixed rules" "$ERR" "non-empty list of strings"
   mk_plugin "$plugin"
-  printf '%s\n' '{"version":"1.2.3","rules":[]}' > "$plugin/.tessl-plugin/plugin.json" || die "cannot write a fixture file — check the temp directory is writable"
+  printf '%s\n' '{"version":"1.2.3","rules":[]}' > "$plugin/.native-plugin/plugin.json" || die "cannot write a fixture file — check the temp directory is writable"
   run_hook "$plugin" "$EVENT"
   check_eq "13b empty rules exit" 1 "$RC"
   mk_plugin "$plugin"
@@ -204,17 +204,17 @@ main() {
   need "registered handler names" jq -r '[.hooks.SessionStart[].hooks[].command | split(" ") | last | gsub("\""; "") | select(endswith(".sh")) | select(. != "${PLUGIN_ROOT}/hooks/codex-session-start.sh")] | join(",")' "$REPO/hooks/hooks.json"; actual="${NEED##*/}"
   check_eq "14 handler order" "$expected" "$actual"
 
-  echo "== 15. the Codex manifest matches the Tessl manifest =="
-  need "Tessl version" jq -er '.version | strings' "$REPO/.tessl-plugin/plugin.json"; expected="$NEED"
+  echo "== 15. the Codex manifest matches the native manifest =="
+  need "native version" jq -er '.version | strings' "$REPO/.native-plugin/plugin.json"; expected="$NEED"
   need "Codex version" jq -er '.version | strings | split("+")[0]' "$REPO/.codex-plugin/plugin.json"; check_eq "15 version" "$expected" "$NEED"
   need "Codex name" jq -er '.name | strings' "$REPO/.codex-plugin/plugin.json"; check_eq "15 name" gamussa-coding-policy "$NEED"
-  need "Tessl skills" jq -er '.skills[]' "$REPO/.tessl-plugin/plugin.json"; expected="$(sort <<<"$NEED" | paste -sd, -)"
+  need "native skills" jq -er '.skills[]' "$REPO/.native-plugin/plugin.json"; expected="$(sort <<<"$NEED" | paste -sd, -)"
   actual="$(cd "$REPO" && for f in skills/*/SKILL.md; do dirname "$f"; done | sort | paste -sd, -)" || actual="<listing failed>"
   check_eq "15 skills" "$expected" "$actual"
 
-  echo "== 16. the Stop handlers match Tessl's native Codex Stop hooks =="
+  echo "== 16. the Stop handlers match native's native Codex Stop hooks =="
   # shellcheck disable=SC2016 # jq program text, not shell expansion
-  need "Tessl Stop hooks" jq -ec '.nativeHooks.codex.Stop | arrays | [.[].hooks[].command | gsub("\\$\\{TESSL_PLUGIN_DIR\\}"; "${PLUGIN_ROOT}")]' "$REPO/.tessl-plugin/plugin.json"; expected="$NEED"
+  need "native Stop hooks" jq -ec '.nativeHooks.codex.Stop | arrays | [.[].hooks[].command | gsub("\\$\\{POLICY_PLUGIN_DIR\\}"; "${PLUGIN_ROOT}")]' "$REPO/.native-plugin/plugin.json"; expected="$NEED"
   need "Codex Stop hooks" jq -ec '.hooks.Stop | arrays | [.[].hooks[].command]' "$REPO/hooks/hooks.json"; check_eq "16" "$expected" "$NEED"
 
   echo "test-summary: passed=$PASS failed=$FAIL token=$SUMMARY_TOKEN"

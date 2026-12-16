@@ -10,7 +10,7 @@
 #   - No fragments: change nothing; report the manifest version.
 #   - Fragments: validate EVERY fragment before writing anything (grammar:
 #     scripts/check-changelog-fragment.sh, sourced here — one home).
-#     base = max(.tessl-plugin version, .codex-plugin version);
+#     base = max(.native-plugin version, .codex-plugin version);
 #     next = base bumped by the highest requested level (major > minor > patch).
 #     Both manifests get `version = next` via jq (2-space indent, trailing
 #     newline). A root `agent-plugin.yaml`, when present, gets its single
@@ -45,7 +45,7 @@ source "$SCRIPT_DIR/check-changelog-fragment.sh"
 source "$REPO_ROOT/skills/release/version-compare.sh"
 
 SECTION_ORDER="Added Changed Deprecated Removed Fixed Security"
-TESSL_MANIFEST=".tessl-plugin/plugin.json"
+NATIVE_MANIFEST=".native-plugin/plugin.json"
 CODEX_MANIFEST=".codex-plugin/plugin.json"
 #: Optional ACR manifest; when present its top-level `version:` line follows the release version.
 ACR_MANIFEST="agent-plugin.yaml"
@@ -171,18 +171,18 @@ main() {
   cd "$root" || { echo "error: cannot enter --root ${root}" >&2; return 2; }
 
   local f
-  for f in "$TESSL_MANIFEST" "$CODEX_MANIFEST" "$CHANGELOG"; do
+  for f in "$NATIVE_MANIFEST" "$CODEX_MANIFEST" "$CHANGELOG"; do
     [[ -f "$f" ]] || { echo "error: ${f} not found under $(pwd) — run from the plugin repo root or pass --root" >&2; return 2; }
   done
   if [[ -z "$date" ]]; then date=$(date -u +%F); fi
   [[ "$date" =~ $DATE_RE ]] || { echo "error: --date '${date}' is not YYYY-MM-DD" >&2; return 2; }
 
   local tv cv
-  tv=$(manifest_field "$TESSL_MANIFEST" .version) || return 2
+  tv=$(manifest_field "$NATIVE_MANIFEST" .version) || return 2
   cv=$(manifest_field "$CODEX_MANIFEST" .version) || return 2
   for f in "$tv" "$cv"; do
     [[ "$f" =~ $VERSION_RE ]] \
-      || { echo "error: manifest version '${f}' is not numeric MAJOR.MINOR.PATCH — fix ${TESSL_MANIFEST} / ${CODEX_MANIFEST}" >&2; return 2; }
+      || { echo "error: manifest version '${f}' is not numeric MAJOR.MINOR.PATCH — fix ${NATIVE_MANIFEST} / ${CODEX_MANIFEST}" >&2; return 2; }
   done
 
   if [[ -f "$ACR_MANIFEST" ]] && ! acr_version_ok "$ACR_MANIFEST"; then
@@ -236,8 +236,8 @@ main() {
   next=$(bump_version "$base" "$bump")
 
   trap cleanup_staged EXIT
-  local s_tessl s_codex s_cl sections
-  stage "$TESSL_MANIFEST" s_tessl || return 2
+  local s_native s_codex s_cl sections
+  stage "$NATIVE_MANIFEST" s_native || return 2
   stage "$CODEX_MANIFEST" s_codex || return 2
   stage "$CHANGELOG" s_cl || return 2
   local s_acr=""
@@ -246,8 +246,8 @@ main() {
     NEXT="$next" awk '/^version: / && !done { print "version: " ENVIRON["NEXT"]; done = 1; next } { print }' "$ACR_MANIFEST" > "$s_acr" \
       || { echo "error: writing the version into ${ACR_MANIFEST} failed" >&2; return 2; }
   fi
-  jq --arg v "$next" '.version = $v' "$TESSL_MANIFEST" > "$s_tessl" \
-    || { echo "error: writing the version into ${TESSL_MANIFEST} failed" >&2; return 2; }
+  jq --arg v "$next" '.version = $v' "$NATIVE_MANIFEST" > "$s_native" \
+    || { echo "error: writing the version into ${NATIVE_MANIFEST} failed" >&2; return 2; }
   jq --arg v "$next" '.version = $v' "$CODEX_MANIFEST" > "$s_codex" \
     || { echo "error: writing the version into ${CODEX_MANIFEST} failed" >&2; return 2; }
   sections=$(render_sections "${frags[@]}") \
@@ -260,7 +260,7 @@ main() {
   ' "$CHANGELOG" > "$s_cl" \
     || { echo "error: writing ${CHANGELOG} failed" >&2; return 2; }
 
-  if ! { mv "$s_tessl" "$TESSL_MANIFEST" && mv "$s_codex" "$CODEX_MANIFEST" && { [[ -z "$s_acr" ]] || mv "$s_acr" "$ACR_MANIFEST"; } && mv "$s_cl" "$CHANGELOG"; }; then
+  if ! { mv "$s_native" "$NATIVE_MANIFEST" && mv "$s_codex" "$CODEX_MANIFEST" && { [[ -z "$s_acr" ]] || mv "$s_acr" "$ACR_MANIFEST"; } && mv "$s_cl" "$CHANGELOG"; }; then
     echo "error: renaming staged files into place failed — inspect 'git status' and restore with 'git checkout -- .'" >&2
     return 2
   fi

@@ -22,7 +22,7 @@
 
 set -euo pipefail
 
-RELEASE_PATHS=(.tessl-plugin/plugin.json .codex-plugin/plugin.json CHANGELOG.md changelog.d)
+RELEASE_PATHS=(.native-plugin/plugin.json .codex-plugin/plugin.json CHANGELOG.md changelog.d)
 #: Added to RELEASE_PATHS when present; scripts/assemble-release.sh sets its version.
 ACR_MANIFEST="agent-plugin.yaml"
 BOT_NAME="github-actions[bot]"

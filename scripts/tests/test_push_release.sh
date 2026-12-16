@@ -43,8 +43,8 @@ cleanup() { [[ -n "${TMP:-}" ]] && ! rm -rf "$TMP" && echo "warn: could not remo
 # setup <dir>: bare origin with one commit; clone at <dir>/work.
 setup() {
   local d="$1"
-  mkdir -p "$d/seed/.tessl-plugin" "$d/seed/.codex-plugin" "$d/seed/changelog.d" || { echo "fatal: mkdir" >&2; exit 2; }
-  printf '{\n  "version": "0.8.5"\n}\n' > "$d/seed/.tessl-plugin/plugin.json"
+  mkdir -p "$d/seed/.native-plugin" "$d/seed/.codex-plugin" "$d/seed/changelog.d" || { echo "fatal: mkdir" >&2; exit 2; }
+  printf '{\n  "version": "0.8.5"\n}\n' > "$d/seed/.native-plugin/plugin.json"
   printf '{\n  "version": "0.8.5"\n}\n' > "$d/seed/.codex-plugin/plugin.json"
   printf '# Changelog\n\n## 0.8.5 — 2026-10-14\n' > "$d/seed/CHANGELOG.md"
   printf -- '---\nbump: patch\n---\n### Fixed\n\n- a\n' > "$d/seed/changelog.d/a.md"
@@ -56,7 +56,7 @@ setup() {
 
 # assemble <work>: the file changes an assembly makes, plus a stray edit.
 assemble() {
-  printf '{\n  "version": "0.8.6"\n}\n' > "$1/.tessl-plugin/plugin.json"
+  printf '{\n  "version": "0.8.6"\n}\n' > "$1/.native-plugin/plugin.json"
   printf '{\n  "version": "0.8.6"\n}\n' > "$1/.codex-plugin/plugin.json"
   printf '# Changelog\n\n## 0.8.6 — 2026-10-15\n\n### Fixed\n\n- a\n\n## 0.8.5 — 2026-10-14\n' > "$1/CHANGELOG.md"
   rm "$1/changelog.d/a.md"
@@ -90,7 +90,7 @@ main() {
   files="$(g -C "$TMP/1/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')" || exit 2
   local subj1 main1; subj1="$(g -C "$TMP/1/origin.git" log -1 --format='%s|%an' main)" || exit 2; main1="$(g -C "$TMP/1/origin.git" rev-parse main)" || exit 2
   if [[ $RC -eq 0 && "$subj1" == "chore(release): 0.8.6|github-actions[bot]" \
-    && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " ]] \
+    && "$files" == ".codex-plugin/plugin.json .native-plugin/plugin.json CHANGELOG.md changelog.d/a.md " ]] \
     && jq -e --arg c "$main1" '.pushed and .landed_on_new_tip == false and .commit == $c' <<<"$OUT" >/dev/null 2>&1; then pass
   else fail "clean push: RC=$RC OUT=$OUT ERR=$ERR files=$files"; fi
 
@@ -102,7 +102,7 @@ main() {
   assemble "$TMP/1a/work"; printf 'schemaVersion: 2\nversion: 0.8.6\n' > "$TMP/1a/work/agent-plugin.yaml"
   run "$TMP/1a" 0.8.6
   files="$(g -C "$TMP/1a/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')" || exit 2
-  if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md agent-plugin.yaml changelog.d/a.md " \
+  if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .native-plugin/plugin.json CHANGELOG.md agent-plugin.yaml changelog.d/a.md " \
     && "$(g -C "$TMP/1a/origin.git" show main:agent-plugin.yaml)" == $'schemaVersion: 2\nversion: 0.8.6' ]]; then pass
   else fail "acr manifest in the release commit: RC=$RC ERR=$ERR files=$files"; fi
 
@@ -111,7 +111,7 @@ main() {
   printf 'staged stray\n' > "$TMP/1b/work/STRAY.md"; git -C "$TMP/1b/work" add STRAY.md || { echo "fatal: stage stray" >&2; exit 2; }
   run "$TMP/1b" 0.8.6
   files="$(g -C "$TMP/1b/origin.git" show --name-only --format= main | LC_ALL=C sort | tr '\n' ' ')" || exit 2
-  if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .tessl-plugin/plugin.json CHANGELOG.md changelog.d/a.md " && -f "$TMP/1b/work/STRAY.md" ]]; then pass
+  if [[ $RC -eq 0 && "$files" == ".codex-plugin/plugin.json .native-plugin/plugin.json CHANGELOG.md changelog.d/a.md " && -f "$TMP/1b/work/STRAY.md" ]]; then pass
   else fail "pre-staged stray: RC=$RC files=$files ERR=$ERR"; fi
 
   # 2. non-fast-forward -> the release commit lands on the new tip; the checkout is never moved

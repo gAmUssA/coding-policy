@@ -9,7 +9,7 @@
 #   3. skill without SKILL.md                    -> exit 1, names the skill
 #   4. skill front matter without description    -> exit 1
 #   5. skill name differs from its directory     -> exit 1
-#   6. malformed tessl manifest                  -> exit 1, no crash
+#   6. malformed native manifest                  -> exit 1, no crash
 #   6b. manifest valid JSON but not an object    -> exit 2, actionable stderr
 #   7. bad version and bad name                  -> exit 1, both reported
 #   8. codex version differs                     -> exit 1
@@ -20,7 +20,7 @@
 #   9e. front matter never closed                -> exit 1
 #   9f. description block scalar with no text    -> exit 1
 #   9g. ACR manifest unreadable                  -> exit 1 (skipped as root)
-#  10. no tessl manifest                         -> exit 2, empty stdout
+#  10. no native manifest                         -> exit 2, empty stdout
 #  11. this repository                           -> exit 0
 #
 # Run: bash scripts/tests/test_check_plugin_structure.sh
@@ -46,18 +46,18 @@ fatal() { echo "fatal: $1 — check that \$TMPDIR is writable, then rerun" >&2; 
 # tree <dir>: a well-formed plugin tree.
 tree() {
   local d="$1"
-  mkdir -p "$d/.tessl-plugin" "$d/.codex-plugin" "$d/rules" "$d/skills/demo" || fatal "cannot create $d"
+  mkdir -p "$d/.native-plugin" "$d/.codex-plugin" "$d/rules" "$d/skills/demo" || fatal "cannot create $d"
   printf '# Rule\n' > "$d/rules/a.md" || fatal "write rule"
   printf -- '---\nname: demo\ndescription: >\n  A demo skill.\n---\n\n# Demo\n' > "$d/skills/demo/SKILL.md" || fatal "write skill"
-  printf '{"name":"acme/demo","version":"1.2.3","description":"A demo.","rules":["rules/a.md"],"skills":["skills/demo"]}\n' > "$d/.tessl-plugin/plugin.json" || fatal "write manifest"
+  printf '{"name":"acme/demo","version":"1.2.3","description":"A demo.","rules":["rules/a.md"],"skills":["skills/demo"]}\n' > "$d/.native-plugin/plugin.json" || fatal "write manifest"
   printf '{"name":"acme-demo","version":"1.2.3"}\n' > "$d/.codex-plugin/plugin.json" || fatal "write codex manifest"
   printf 'schemaVersion: 2\nname: acme/demo\nversion: 1.2.3\nartifacts:\n  rules:\n    - id: a\n      path: rules/a.md\n      activation:\n        mode: always\n  skills:\n    - id: demo\n      path: skills/demo\n' > "$d/agent-plugin.yaml" || fatal "write acr manifest"
 }
 
-# retype <dir> <jq filter>: rewrite the tessl manifest through the filter.
+# retype <dir> <jq filter>: rewrite the native manifest through the filter.
 retype() {
-  if ! jq "$2" "$1/.tessl-plugin/plugin.json" > "$1/m.json"; then fatal "cannot edit the manifest in $1"; fi
-  if ! mv "$1/m.json" "$1/.tessl-plugin/plugin.json"; then fatal "cannot replace the manifest in $1"; fi
+  if ! jq "$2" "$1/.native-plugin/plugin.json" > "$1/m.json"; then fatal "cannot edit the manifest in $1"; fi
+  if ! mv "$1/m.json" "$1/.native-plugin/plugin.json"; then fatal "cannot replace the manifest in $1"; fi
 }
 
 # run <dir|""> -> OUT, ERR, RC
@@ -85,13 +85,13 @@ main() {
   tree "$TMP/5"; printf -- '---\nname: other\ndescription: x\n---\n' > "$TMP/5/skills/demo/SKILL.md"; run "$TMP/5"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("must equal the directory name")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "name mismatch: RC=$RC OUT=$OUT"; fi
 
-  tree "$TMP/6"; printf '{not json' > "$TMP/6/.tessl-plugin/plugin.json"; run "$TMP/6"
+  tree "$TMP/6"; printf '{not json' > "$TMP/6/.native-plugin/plugin.json"; run "$TMP/6"
   if [[ $RC -eq 1 ]] && jq -e '.errors | map(test("not valid JSON")) | any' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "bad json: RC=$RC OUT=$OUT"; fi
 
-  tree "$TMP/6b"; printf '[1]' > "$TMP/6b/.tessl-plugin/plugin.json"; run "$TMP/6b"
+  tree "$TMP/6b"; printf '[1]' > "$TMP/6b/.native-plugin/plugin.json"; run "$TMP/6b"
   if [[ $RC -eq 2 && -z "$OUT" ]] && grep -q 'jq could not read' <<<"$ERR"; then pass; else fail "array manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
-  tree "$TMP/7"; printf '{"name":"Bad Name","version":"1.2","description":"d"}\n' > "$TMP/7/.tessl-plugin/plugin.json"; run "$TMP/7"
+  tree "$TMP/7"; printf '{"name":"Bad Name","version":"1.2","description":"d"}\n' > "$TMP/7/.native-plugin/plugin.json"; run "$TMP/7"
   if [[ $RC -eq 1 ]] && jq -e '(.errors | map(test("is not <workspace>/<plugin>")) | any) and (.errors | map(test("not MAJOR.MINOR.PATCH")) | any)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "bad name/version: RC=$RC OUT=$OUT"; fi
 
   tree "$TMP/8"; printf '{"name":"acme-demo","version":"1.2.4"}\n' > "$TMP/8/.codex-plugin/plugin.json"; run "$TMP/8"

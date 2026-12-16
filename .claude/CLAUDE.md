@@ -1,6 +1,6 @@
 # Project Instructions — coding-policy maintainer context
 
-This repo IS `gamussa/coding-policy`. The rule files below are the source-of-truth plugin content, imported directly so the maintainer always reads and edits the live versions, never a vendored `.tessl/plugins/` copy.
+This repo IS `gamussa/coding-policy`. The rule files below are the source-of-truth plugin content, imported directly so the maintainer always reads and edits the live versions, never a generated copy.
 
 @../rules/commit-conventions.md
 @../rules/sync-before-work.md

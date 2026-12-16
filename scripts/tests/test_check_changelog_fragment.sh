@@ -12,7 +12,7 @@
 #   3. invalid bump value                    -> exit 1
 #   4. fragment missing front matter         -> exit 1
 #   5. fragment section with no bullet       -> exit 1
-#   6. tessl manifest version edited         -> exit 1, stderr says revert
+#   6. native manifest version edited         -> exit 1, stderr says revert
 #   7. codex manifest version edited         -> exit 1
 #   8. CHANGELOG `## x.y.z` heading added    -> exit 1
 #   9. docs/ + scripts/ only, no fragment    -> exit 0, shipped_changed false
@@ -55,9 +55,9 @@ VALID_FRAGMENT=$'---\nbump: patch\n---\n### Fixed\n\n- **A fix**. Details.\n'
 # repo <dir>: base commit on main, then check out a `pr` branch.
 repo() {
   local d="$1"
-  mkdir -p "$d/.tessl-plugin" "$d/.codex-plugin" "$d/rules" "$d/docs" "$d/scripts" "$d/changelog.d" \
+  mkdir -p "$d/.native-plugin" "$d/.codex-plugin" "$d/rules" "$d/docs" "$d/scripts" "$d/changelog.d" \
     || { echo "fatal: mkdir $d" >&2; exit 2; }
-  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "0.8.5"\n}\n' > "$d/.tessl-plugin/plugin.json"
+  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "0.8.5"\n}\n' > "$d/.native-plugin/plugin.json"
   printf '{\n  "name": "gamussa-coding-policy",\n  "version": "0.8.5"\n}\n' > "$d/.codex-plugin/plugin.json"
   printf '# Changelog\n\n## 0.8.5 — 2026-10-14\n\n### Changed\n\n- old entry\n' > "$d/CHANGELOG.md"
   printf '# Rule\n\n- one\n' > "$d/rules/a.md"
@@ -124,12 +124,12 @@ main() {
   if [[ $RC -eq 1 ]] && grep -q "section 'Fixed' has no '- ' bullet" <<<"$ERR"; then pass
   else fail "no bullet: RC=$RC ERR=$ERR"; fi
 
-  # 6. tessl manifest version edited -> fail (even with a valid fragment)
+  # 6. native manifest version edited -> fail (even with a valid fragment)
   repo "$TMP/6"; printf '%s' "$VALID_FRAGMENT" > "$TMP/6/changelog.d/x.md"
-  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "0.8.6"\n}\n' > "$TMP/6/.tessl-plugin/plugin.json"; commit "$TMP/6"
+  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "0.8.6"\n}\n' > "$TMP/6/.native-plugin/plugin.json"; commit "$TMP/6"
   run "$TMP/6"
-  if [[ $RC -eq 1 ]] && grep -q '.tessl-plugin/plugin.json: version changed 0.8.5 -> 0.8.6 — restore it' <<<"$ERR"; then pass
-  else fail "tessl version edit: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 1 ]] && grep -q '.native-plugin/plugin.json: version changed 0.8.5 -> 0.8.6 — restore it' <<<"$ERR"; then pass
+  else fail "native version edit: RC=$RC ERR=$ERR"; fi
 
   # 7. codex manifest version edited -> fail
   repo "$TMP/7"; printf '%s' "$VALID_FRAGMENT" > "$TMP/7/changelog.d/x.md"
@@ -182,10 +182,10 @@ main() {
 
   # 7b. manifest version removed or nulled -> fail, not deferred to the assembler
   repo "$TMP/7b"; printf '%s' "$VALID_FRAGMENT" > "$TMP/7b/changelog.d/x.md"
-  printf '{\n  "name": "gamussa/coding-policy"\n}\n' > "$TMP/7b/.tessl-plugin/plugin.json"
+  printf '{\n  "name": "gamussa/coding-policy"\n}\n' > "$TMP/7b/.native-plugin/plugin.json"
   printf '{\n  "name": "gamussa-coding-policy",\n  "version": null\n}\n' > "$TMP/7b/.codex-plugin/plugin.json"; commit "$TMP/7b"
   run "$TMP/7b"
-  if [[ $RC -eq 1 ]] && grep -q '.tessl-plugin/plugin.json: version changed 0.8.5 -> <removed>' <<<"$ERR" \
+  if [[ $RC -eq 1 ]] && grep -q '.native-plugin/plugin.json: version changed 0.8.5 -> <removed>' <<<"$ERR" \
      && grep -q '.codex-plugin/plugin.json: version changed .* -> <removed>' <<<"$ERR"; then pass
   else fail "version removed: RC=$RC ERR=$ERR"; fi
 
@@ -196,11 +196,11 @@ main() {
   if [[ $RC -eq 1 ]] && grep -q "adds version heading '## 0.8.6 — 2026-10-15'" <<<"$ERR"; then pass
   else fail "changelog heading: RC=$RC ERR=$ERR"; fi
 
-  # 8b. .tesslignore-only change -> fail without a fragment: it changes the artifact
-  repo "$TMP/8b"; printf 'docs/\n' >> "$TMP/8b/.tesslignore"; commit "$TMP/8b"
+  # 8b. .native-plugin/metadata.json-only change -> fail without a fragment: it changes the artifact
+  repo "$TMP/8b"; printf 'docs/\n' >> "$TMP/8b/.native-plugin/metadata.json"; commit "$TMP/8b"
   run "$TMP/8b"
-  if [[ $RC -eq 1 ]] && grep -q 'shipped content changed (.tesslignore)' <<<"$ERR"; then pass
-  else fail "tesslignore change: RC=$RC ERR=$ERR"; fi
+  if [[ $RC -eq 1 ]] && grep -q 'shipped content changed (.native-plugin/metadata.json)' <<<"$ERR"; then pass
+  else fail "native metadata change: RC=$RC ERR=$ERR"; fi
 
   # 8c. deleting CHANGELOG.md or changelog.d/README.md -> fail: assembly needs both
   repo "$TMP/8c"; git -C "$TMP/8c" rm -q CHANGELOG.md changelog.d/README.md || { echo "fatal: git rm in $TMP/8c" >&2; exit 2; }
@@ -232,7 +232,7 @@ main() {
   #     PR is judged on its own diff from the merge base only
   repo "$TMP/12"; printf 'more\n' >> "$TMP/12/docs/a.md"; commit "$TMP/12"
   git -C "$TMP/12" checkout -q main || { echo "fatal: checkout main in $TMP/12" >&2; exit 2; }
-  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "0.9.0"\n}\n' > "$TMP/12/.tessl-plugin/plugin.json"
+  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "0.9.0"\n}\n' > "$TMP/12/.native-plugin/plugin.json"
   printf '# Changelog\n\n## 0.9.0 — 2026-10-15\n\n- x\n' > "$TMP/12/CHANGELOG.md"; commit "$TMP/12"
   git -C "$TMP/12" checkout -q pr || { echo "fatal: checkout pr in $TMP/12" >&2; exit 2; }
   run "$TMP/12"

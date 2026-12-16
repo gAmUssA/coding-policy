@@ -1,18 +1,12 @@
 #!/usr/bin/env bash
 # Run every SessionStart hook and deliver all of their statuses in one payload.
 #
-# The plugin declares this script as its only SessionStart hook: native for
-# Claude Code (`nativeHooks.claude-code`) and portable (`hooks`, run through
-# `tessl hook run`) for every other agent Tessl configures. `tessl hook run`
-# keeps only the LAST hook's output in a SessionStart group and hands a hook a
-# stripped environment. The aggregator preserves every status and marks
-# portable sessions so children do not rely on absent worker markers.
-#
-# Modes, from TESSL_AGENT (set by `tessl hook run`, absent in a native entry):
+# Native clients use the Claude SessionStart envelope. Portable callers set
+# POLICY_PORTABLE_AGENT and translate additionalContext for their client.
 #   - unset           : native. Emit Claude Code's hookSpecificOutput payload.
 #   - claude-code     : the native entry already ran this session. Exit silent.
 #   - any other agent : portable. Emit the consensus {"additionalContext"} that
-#                       tessl translates, and export SESSION_START_MODE=portable
+#                       the caller translates, and export SESSION_START_MODE=portable
 #                       so a child that would write reports instead.
 #
 # Contract:
@@ -91,9 +85,9 @@ main() {
   local -a runner=()
   local -a hooks=() names=() codes=() outputs=() statuses=() contexts=()
 
-  if [[ -n "${TESSL_AGENT:-}" ]]; then
+  if [[ -n "${POLICY_PORTABLE_AGENT:-}" ]]; then
     for agent in "${NATIVE_AGENTS[@]}"; do
-      [[ "$TESSL_AGENT" != "$agent" ]] || return 0
+      [[ "$POLICY_PORTABLE_AGENT" != "$agent" ]] || return 0
     done
     mode=portable
   fi

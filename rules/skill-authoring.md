@@ -1,6 +1,6 @@
 ---
 alwaysApply: false
-applyTo: "skills/**/SKILL.md, skills/**/*.md, .tessl-plugin/plugin.json — when authoring or modifying skills"
+applyTo: "skills/**/SKILL.md, skills/**/*.md, .native-plugin/plugin.json — when authoring or modifying skills"
 ---
 
 # Skill Authoring

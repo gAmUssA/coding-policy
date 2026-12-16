@@ -7,7 +7,7 @@
 - Instrument tree: code whose OUTPUT is the deliverable, read by a human (live-upstream probes, reverse-engineering scratch, one-off measurement scripts)
 - An instrument tree falls outside this rule in full — every section below, not Coverage alone
 - Preconditions (all required):
-  1. The project's publish-exclude manifest lists the tree (`.tesslignore`, `.npmignore`, `MANIFEST.in`) — readable from the repo under review, never asserted in prose
+  1. The project's publish-exclude manifest lists the tree (`.npmignore`, `MANIFEST.in`) — readable from the repo under review, never asserted in prose
   2. No shipped module imports from the tree
   3. Deterministic logic the tree's findings rest on carries tests, wherever those tests live
 - A module the published artifact reaches does NOT qualify, whatever directory holds it

@@ -1,6 +1,6 @@
 # Codex installation
 
-The native Codex plugin is `gamussa-coding-policy`. Daily use needs no Tessl install.
+The native Codex plugin is `gamussa-coding-policy`.
 
 ## Install
 
@@ -14,18 +14,18 @@ Requirements: macOS, Linux, or WSL with Bash and `jq`. The existing hook scripts
 
 ## Runtime contract
 
-- `.codex-plugin/plugin.json` discovers the same `skills/` tree used by Tessl.
-- `hooks/hooks.json` registers the Codex handlers without changing Tessl's registrations.
-- `hooks/codex-session-start.sh` reads the rule list and version from `.tessl-plugin/plugin.json`. It names each packaged rule and its scope and directs the agent to read always-on rules before repository work.
-- The adapter's context keeps git and gh in the consumer checkout and maps bare `skills/` links and co-shipped `.tessl/plugins/gamussa/coding-policy` files to the installed Codex root. Explicit Tessl installation and dependency operations retain their original meaning.
-- The adapter runs each SessionStart hook listed in `hooks/session-start-hooks.txt` and translates its `additionalContext` output. Codex runs them as separate handlers; Tessl-configured agents run the same list through `hooks/session-start.sh`. The original Stop scripts already emit native Codex output and run directly.
+- `.codex-plugin/plugin.json` discovers the same `skills/` tree declared by ACR.
+- `hooks/hooks.json` registers the Codex handlers.
+- `hooks/codex-session-start.sh` reads the rule list and version from `.native-plugin/plugin.json`. It names each packaged rule and its scope and directs the agent to read always-on rules before repository work.
+- Resolve co-shipped scripts at the installed Codex root. Keep git and gh in the consumer checkout.
+- The adapter runs each SessionStart hook listed in `hooks/session-start-hooks.txt` and translates its `additionalContext` output. Codex runs them as separate handlers; native Claude Code sessions run the same list through `hooks/session-start.sh`. The original Stop scripts already emit native Codex output and run directly.
 - Installing the plugin does not grant hook trust. Until the hooks are trusted, skills are available but automatic rule discovery and lifecycle checks do not run.
 
 See the [adapter header](../hooks/codex-session-start.sh) for its input, output, exit, timeout, and side-effect contracts. See [OpenAI's hook documentation](https://learn.chatgpt.com/docs/hooks) for the host's trust-review flow.
 
 ## Updates
 
-Update the source directory, validate it, and reinstall from the same marketplace. Keep the release versions in both manifests equal. For local iteration, the plugin-creator skill's cachebuster flow may add build metadata to the Codex version; leave the Tessl version numeric.
+Update the source directory, validate it, and reinstall from the same marketplace. Keep the release versions in both manifests equal. For local iteration, the plugin-creator skill's cachebuster flow may add build metadata to the Codex version; leave the native index version numeric.
 
 Start a new thread after reinstalling. Review changed hook definitions with `/hooks` before relying on them.
 

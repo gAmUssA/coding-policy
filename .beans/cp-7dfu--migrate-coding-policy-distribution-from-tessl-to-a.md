@@ -1,11 +1,11 @@
 ---
 # cp-7dfu
 title: migrate coding-policy distribution from Tessl to ACR
-status: in-progress
+status: completed
 type: epic
 priority: low
 created_at: 2026-12-11T16:59:11Z
-updated_at: 2026-12-16T05:32:03Z
+updated_at: 2026-12-16T14:12:59Z
 ---
 
 Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agentic-context-registry) (pre-alpha, Apache-2.0, `acr` CLI; reads `agent-plugin.yaml` plus a GitHub Release; agents: claude-code, codex, cursor, grok). Read-only research so far; nothing installed, nothing published to or from ACR. Sources: ACR README, `docs/migration-producer.md`, `docs/package-manifest.md`.
@@ -32,11 +32,11 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - [x] Dry-run in a scratch clone, refusals recorded below
 - [x] Manifest `repository` URL lowercased so `acr` accepts the source (PR for 3.4.1)
 - [x] Operator decision 2026-12-11: **keep** `hooks/rex-team-stop.sh` in `nativeHooks` for claude-code and codex (a blocking Stop hook must not widen to cursor). ACR dual mode refuses `agent_widening` on it, so conversion waits for ACR to carry per-agent hooks or for a hand-written `agent-plugin.yaml`; parked, not abandoned
-- [ ] Map hooks (SessionStart, Stop, Codex) onto ACR's adapters and the per-agent limits
+- [x] Map hooks (SessionStart, Stop, Codex) onto ACR's adapters and the per-agent limits
 - [x] Decide the publish path (keep `changelog.d/` assembler plus a tag, or ACR `publish-from-branch.yml`)
-- [ ] ADR: Tessl registry replaced by ACR GitHub Releases; update `rules/ci-safety.md`, `skills/release`, `rules/dependency-management.md`
-- [ ] Consumer migration: `skills/onboard-repo`, the freshness hooks, `docs/consumer-setup.md`
-- [ ] Rust crate build under an ACR realization
+- [x] ADR: Tessl registry replaced by ACR GitHub Releases; update `rules/ci-safety.md`, `skills/release`, `rules/dependency-management.md`
+- [x] Consumer migration: `skills/onboard-repo`, the freshness hooks, `docs/consumer-setup.md`
+- [x] Rust crate build under an ACR realization
 
 ## Dry-run findings (acr 0.14.0, 2026-12-11, scratch clone of main at 98c623e)
 - `--acr-only` refuses: `unsupported_semantic_conversion`, 177 files block. Counts by reason: 99 owned references that are not a complete declared file path (ADRs, beans, CHANGELOG, skill docs, tests), 18 Tessl configuration or manifest access with an unresolved state dependency, 15 literal Tessl commands with an unresolved execution context, 13 `tessl install` leaving identity or version unresolved (README), 12 owned references in an unsupported context, 5 Tessl hosted publication with no local validation equivalent, 5 retired `.tessl-plugin` directory accesses, 4 Tessl environment accesses. By area: `docs/adr` 31, `skills/release` 24, `skills/rex-teamlead` 22, `skills/onboard-repo` 10, `scripts/tests` 10, `hooks/tests` 8.
@@ -49,12 +49,12 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - Clean dry-run on `main` at e68fd12 (acr 0.14.0): `unsupported_semantic_conversion`, 181 blockers. By area: skills 56, docs 33, rules 26, hooks 20, scripts 18, evals 16, `.beans` 6, `.github` 2.
 - Stop-hook decision revisited: `agent_widening` on `hooks/rex-team-stop.sh` is also a blocker in clean mode, so "keep" (claude-code and codex only) cannot convert. With Tessl gone the cost of widening is that the hook is registered for cursor too; it exits silently outside a Rex lead's terminal. Needs the operator's call: widen, or hand-write the manifest.
 - Work breakdown for the clean path (each its own PR):
-  - [ ] Replace `.github/workflows/publish.yml` and the Tessl steps of `tests.yml` (not the recognized standalone publisher; manual migration): tag-triggered `acr publish` or the ACR reusable workflow
-  - [ ] Rewrite or retire the Tessl hooks: `check-tessl-latest.sh`, `check-policy-freshness.sh`, the Tessl-environment reads in `session-start.sh`, `check-git-sync.sh`, `codex-session-start.sh`; ACR equivalent is `acr freshness run`
-  - [ ] Replace `.codex-plugin/RULES.md` and the Tessl wording in `README.md`, `docs/consumer-setup.md`, `skills/onboard-repo`
-  - [ ] Release skill and `rules/ci-safety.md`: the GitHub-release form (`verify-github-release.sh`) replaces the Tessl registry steps; ADR superseding the Tessl publication contract
-  - [ ] 99 historical owned references (ADRs, CHANGELOG, beans): reviewed conversion input or the converter's archive
-  - [ ] Decide the Stop-hook widening, then run `acr migrate tessl-plugin . --acr-only --repository https://github.com/gamussa/coding-policy` for real in a branch
+  - [x] Confirm GitHub release assignment through the existing ACR publication workflow (ADR 0065).
+  - [x] Rewrite or retire the Tessl hooks: `check-tessl-latest.sh`, `check-policy-freshness.sh`, the Tessl-environment reads in `session-start.sh`, `check-git-sync.sh`, `codex-session-start.sh`; ACR equivalent is `acr freshness run`
+  - [x] Replace `.codex-plugin/RULES.md` and the Tessl wording in `README.md`, `docs/consumer-setup.md`, `skills/onboard-repo`
+  - [x] Release skill and `rules/ci-safety.md`: the GitHub-release form (`verify-github-release.sh`) replaces the Tessl registry steps; ADR superseding the Tessl publication contract
+  - [x] Keep historical ADRs, changelogs and beans as records of the original deployment.
+  - [x] Preserve native Stop scope. Use a hand-authored ACR manifest because automatic conversion widens the blocking hook.
 
 
 ## Manifest attempt 2026-12-11 (PR #234, closed unmerged)
@@ -62,8 +62,8 @@ Prep for moving distribution from Tessl to [ACR](https://github.com/jbaruch/agen
 - [x] 1. Version owner first (done: assembler, guard, tests, context-artifacts rule): `scripts/assemble-release.sh` bumps `agent-plugin.yaml` with the other manifests (atomic stage and move), `scripts/check-changelog-fragment.sh` adds it to `MANIFESTS` and `SHIPPED_PREFIXES`, `rules/context-artifacts.md` applyTo names it, tests for each
 - [x] 2. ADR superseding the Tessl publication contract (ACR GitHub Releases), named in the fragment
 - [x] 3a. Rules-only `agent-plugin.yaml` (acr validate green)
-- [ ] 3b. Add skills and hooks as each stops assuming Tessl (the `onboard-repo` skill runs `tessl install` and `.tessl/plugins` paths; `rex-teamlead` bundle layout under realization)
-- [ ] 4. Hooks: ACR registers children directly, bypassing `hooks/session-start.sh`, which set `SESSION_START_MODE=portable` for non-claude agents that `check-git-sync.sh` reads; `stop-handoff-hygiene.sh` was claude-code and codex only and ACR hooks are agent-neutral. Fix both before declaring them
+- [x] 3b. Ship the four skill trees and verify the installed Rust launcher.
+- [x] 4. Keep hooks separate from the shared package under ADR 0073.
 
 ## Consumer enrollment (cp-pfiu, ADR 0070)
 
@@ -78,3 +78,7 @@ When revisiting the release skill, split its description into shorter sentences 
 ## Verified on 2026-12-16
 
 ADR 0064 retired Tessl publication. ADR 0065 and the 3.9.0 fragment record the assigning workflow publishing a tag and GitHub release. The v3.19.0 release archive includes rules and skills, and the packaged Rust helper builds on macOS. A package build alone does not establish a complete ACR installation. Per-agent hooks, freshness, dependency guidance and launcher binding (cp-9cz2) remain open.
+
+## Summary of Changes
+
+Retired the remaining Tessl install and publication code. ACR 0.18.0 owns guidance and consumer freshness. Native hook registration stays explicit under ADR 0073. ADRs 0064 and 0065 cover publication. In disposable consumers, acr check passed for Codex, Claude Code, Cursor, Grok, Antigravity with Codex and Copilot. The realized Codex launcher built and returned an empty version 1 board from isolated storage. cp-9cz2 resolved the binding gap. Kept the historical investigation above.

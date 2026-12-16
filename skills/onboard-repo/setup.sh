@@ -53,7 +53,7 @@ authorize_reviewer() {
 check_acr() {
   local version install
   # renovate: datasource=github-releases depName=jbaruch/agentic-context-registry
-  version=v0.14.0
+  version=v0.18.0
   install="go install github.com/jbaruch/agentic-context-registry/cmd/acr@$version"
   command -v acr >/dev/null || fail "Missing acr. Run '$install' and put the Go bin directory on PATH."
   acr version --json | jq -e --arg version "$version" '

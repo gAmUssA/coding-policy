@@ -57,7 +57,7 @@ main() {
     return 1
   fi
   if [[ ! -f "${skill_dir}/build-rexlead.sh" ]]; then
-    setup_error "rex-team: build-rexlead.sh is missing from ${skill_dir} — reinstall the plugin with \`tessl install gamussa/coding-policy\`"
+    setup_error "rex-team: build-rexlead.sh is missing from ${skill_dir} — reinstall the plugin with \`acr realize\`"
     return 1
   fi
 
