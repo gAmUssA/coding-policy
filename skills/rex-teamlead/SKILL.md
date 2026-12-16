@@ -524,6 +524,9 @@ On a repeated invalid report, stop for the operator.
 On `candidate_mismatch`, save Step 22 and restart at Step 9 with fresh roles.
 
 Apply `skills/rex-teamlead/references/convergence.md` to all reports on this candidate.
+When using optional comparisons, report the provider result and lead disposition with
+`evidence` per `skills/rex-teamlead/references/board.md`. Report pending Jev approval
+only when awaiting an operator decision and update it when the request ends.
 
 - Require the reviewer, every applicable adviser and the tester to return a valid verdict on this commit
 - Treat an approval or pass with a blocking finding as a rejection
@@ -625,7 +628,9 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" ledger --task <task>
 ```
 
 Ship `team/<task>-dev` from the developer's worktree through the release
-skill, whose cleanup removes that worktree and branch:
+skill, whose cleanup removes that worktree and branch. Record the PR number and
+observed release transitions with `evidence` per `skills/rex-teamlead/references/board.md`.
+Report publication only once verified. A missing observation never changes the release process.
 
 ```text
 Skill(skill: "release")

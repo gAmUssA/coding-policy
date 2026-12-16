@@ -266,6 +266,16 @@ pub const COMMANDS: &[Command] = &[
         options: &[req("--task")],
     },
     Command {
+        name: "evidence",
+        options: &[
+            req("--task"),
+            req("--candidate"),
+            req("--kind"),
+            req("--result"),
+            text("--pr", None),
+        ],
+    },
+    Command {
         name: "package",
         options: &[req("--task"), req("--candidate")],
     },

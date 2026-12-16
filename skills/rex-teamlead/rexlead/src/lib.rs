@@ -34,6 +34,7 @@ pub mod process;
 pub mod pytext;
 pub mod records;
 pub mod regular;
+pub mod round_view;
 pub mod schema;
 pub mod session_status;
 pub mod store;
