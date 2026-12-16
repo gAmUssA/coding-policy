@@ -5,11 +5,11 @@ status: completed
 type: feature
 priority: normal
 created_at: 2026-12-16T06:28:53Z
-updated_at: 2026-12-16T06:34:44Z
+updated_at: 2026-12-16T06:44:46Z
 ---
 
 - [x] Verify System One protocols for all three providers.
-- [ ] Implement bounded opt-in advice, with hosted use separate.
+- [x] Implement bounded opt-in advice, with hosted use separate.
 - [x] Test abstention, provider contracts and skill integration.
 
 ## Summary of Changes

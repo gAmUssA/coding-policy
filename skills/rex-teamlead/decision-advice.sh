@@ -33,12 +33,14 @@ main() {
       fi
       url="http://127.0.0.1:$port/v1/systemone"
       model=Cloudflare/clef-flash
+      # Quarterly, check the Perplexity model card and verify the local System One contract before updating.
       if [[ "$provider" == decider ]]; then model=perplexity-ai/pplx-decider-flash-v1.2; fi
       model="${REX_DECISION_MODEL:-$model}"
       key="${REX_DECISION_LOCAL_KEY:-}" ;;
     jev)
       [[ $# -eq 1 ]] || decision_error 2 consent 'Get approval for this redacted pair before using --allow-hosted.'
       url=https://api.typesafe.ai/v1/systemone
+      # Quarterly, check TypeSafe model availability and verify the Choice contract before updating.
       model=jev-1.14.0
       key="${TYPESAFE_API_KEY:-}"
       [[ -n "$key" ]] || decision_error 2 key 'Supply TYPESAFE_API_KEY through the secret store.' ;;
