@@ -728,12 +728,38 @@ fn derive(record: &Object) -> Derived {
             && says(Some(check), "pass")
             && says(Some(review), "approve")
             && says(Some(test), "pass")
+            && utc(last.get("sent_at")).compare(&utc(check.get("checked_at")))
+                != Ok(std::cmp::Ordering::Greater)
         {
-            let evidence = [
+            let mut evidence = vec![
                 utc(check.get("checked_at")),
                 utc(review.get("at")),
                 utc(test.get("at")),
             ];
+            let candidate = check.get("candidate").unwrap_or(&Value::Null);
+            for family in ["architect", "design"] {
+                let verdict = latest_verdict(ledger, family, candidate);
+                if let Some(entry) = verdict {
+                    let at = utc(entry.get("at"));
+                    if !says(verdict, "approve") {
+                        let adviser = text_of(entry.get("role")).to_lossy();
+                        return Derived {
+                            stage: "review",
+                            stage_at: Some(iso(at)),
+                            reason: format!("{adviser} requested changes on the checked candidate"),
+                            signals,
+                        };
+                    }
+                    evidence.push(at);
+                } else if workers.keys().any(|r| role_matches(&r.to_lossy(), family)) {
+                    return Derived {
+                        stage: "review",
+                        stage_at: Some(iso(utc(check.get("checked_at")))),
+                        reason: format!("waiting for {family} approval on the checked candidate"),
+                        signals,
+                    };
+                }
+            }
             let earliest = evidence.iter().copied().reduce(|a, b| {
                 if b.compare(&a) == Ok(std::cmp::Ordering::Less) {
                     b

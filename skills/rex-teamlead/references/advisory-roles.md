@@ -27,7 +27,7 @@ Runs at Step 5, after the developer is spawned, with the checkout at the base fr
 2. `<cmd> spawn --task <task> --role <design|architect> --agent <pick> --ref <base> --read-only` (an architect adds `--model <id> --effort <level>`)
 3. Fill `skills/rex-teamlead/templates/brief-designer.md` or `brief-architect.md` with mode `spec`, then `<cmd> assign --task <task> --role <role> --brief <file>`
 4. `<cmd> wait --task <task> --role <role>`; on `delivered: true`, read its report in full, otherwise route it as Step 8 routes the developer's, with the correction brief going to the adviser through `<cmd> assign --task <task> --role <role> --brief <file>` and never to the developer
-5. Cite the report's path in the Step 6 developer brief, and restate each requirement the developer must meet
+5. Cite the report's path in the Step 6 developer brief, and map each requirement to Step 1 or a binding rule. Keep other suggestions separate
 
 The spec adviser stays seated until Step 23 closes the round; `down --role` before then needs a saved retrospective (Step 22).
 
@@ -35,15 +35,13 @@ A spec report carries no verdict and no `reviewed:` line; the lead reads it and 
 
 ## Review
 
-Runs beside Steps 11 to 15, on the same candidate and the same checks.
+Runs beside Steps 16 to 18, on the same candidate and the same checks.
 
 1. Run `suggest`, then spawn `design-<n>` or `architect-<n>` as above with `--ref <candidate>`; handle `not_ready`, `agent_failed` and `not_independent` as Step 11 does
 2. Fill the brief with mode `review`, the candidate and the base from Step 2, then `<cmd> assign --task <task> --role <role> --brief <file>`; a failed `assign` is routed as Step 7 routes it, minus `--fix` and `fix_exhausted`
 3. `<cmd> wait --task <task> --role <role>`; `blocked`, `timeout`, `error` and an undelivered report are routed as Step 8 routes the developer's, with the correction brief going to the adviser through `assign --role <role>`
-4. `<cmd> verdict --task <task> --role <role> --candidate <candidate>`; `review_mismatch` or `no_verdict` sends the adviser one correction brief through step 2, and `candidate_mismatch` means the developer's branch moved: seat the next role number on the new tip
-5. Step 15 decides only once every seated adviser and the reviewer have a recorded verdict
+4. `<cmd> verdict --task <task> --role <role> --candidate <candidate>`; `review_mismatch` or `no_verdict` sends the adviser one correction brief through step 2, and `candidate_mismatch` means the developer's branch moved: use the Step 18 restart for every role
+5. Return each approval or change request to Step 18. Wait for the tester before combining findings in Step 20.
 
-The verdict is `approve` or `changes-requested`, and Step 15 gates it. Every adviser's
-`changes-requested` with a blocking finding sends the developer the findings verbatim, with the reviewer's, through
-Step 7 with `--fix`. The next candidate is reviewed by every seated adviser under its next role number.
-Advisory findings go into the release. The adviser's classification binds under `rules/review-severity.md` Two Tiers.
+Keep the classification from each adviser under `rules/review-severity.md` Two Tiers.
+On repairs, give each new adviser the previous finding IDs, developer responses and delta.

@@ -193,18 +193,22 @@ pub fn press_until_reacted(
 pub fn assign(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     let task = task(invocation);
     let role = role(invocation);
-    let fix = flag(invocation, "--fix");
+    let marked = flag(invocation, "--fix");
     let team = Team::new(ctx);
     let lock = ctx.store.lock(&task, true)?;
     let mut record = ctx.store.load(&task, true)?;
     let worker = records::worker(&record, &role)?.clone();
-    let rounds = records::fix_rounds(&worker);
-    if fix && !records::is_writer(&worker) {
+    let writer = records::is_writer(&worker);
+    let spent = records::task_fixes(&record);
+    let rounds = spent.unwrap_or(0);
+    let fix = writer && (marked || spent.is_some());
+    let progress = super::option_text(invocation, "--progress");
+    if marked && !writer {
         return Err(Failure::Usage(format!(
             "{role} is a read-only worker; only a writer has fix rounds"
         )));
     }
-    if fix {
+    if writer {
         verify_diagnoses(&record)?;
         let stopped = records::list(&record, "diagnoses")
             .last()
@@ -220,7 +224,7 @@ pub fn assign(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         }
     }
     let allowance = records::allowance(&record);
-    if fix && rounds as i64 >= allowance {
+    if fix && rounds >= allowance {
         records::attend_saved(
             &ctx.store,
             &task,
@@ -232,8 +236,24 @@ pub fn assign(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         return Err(Failure::team(
             "fix_exhausted",
             format!(
-                "{role} has had {rounds} fix rounds of {allowance} allowed — run `team diagnose` through the judge, or stop the round and bring the remaining findings to the operator"
+                "{role} has had {rounds} fix rounds of {allowance} allowed — stop and bring the remaining findings to the operator"
             ),
+        ));
+    }
+    if fix && rounds == 1 {
+        if !progress
+            .as_ref()
+            .and_then(Text::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Err(Failure::team(
+                "progress_missing",
+                "the last automatic repair needs --progress naming what passed and the remaining reproducible failure",
+            ));
+        }
+    } else if progress.is_some() {
+        return Err(Failure::Usage(
+            "--progress applies only to the second repair".to_string(),
         ));
     }
     let nonce = ctx.nonce();
@@ -318,6 +338,9 @@ pub fn assign(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
     };
     if fix {
         extend(&mut dispatch, [("fix", Value::from(true))]);
+    }
+    if let Some(evidence) = progress {
+        extend(&mut dispatch, [("progress", Value::Str(evidence))]);
     }
     push_dispatch(&mut record, &role, dispatch)?;
     ctx.store.save(&record, &lock)?;

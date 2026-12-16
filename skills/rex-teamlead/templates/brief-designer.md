@@ -23,6 +23,13 @@ no commits, and dispatch no subagents.
 - iOS and other Apple platforms: the Human Interface Guidelines for the platform and OS version the project targets, system components before custom ones, Dynamic Type, VoiceOver labels and traits, 44 pt minimum touch targets, safe areas, SF Symbols, light and dark appearance, system navigation patterns.
 - The project's own design system and existing screens outrank a general preference: match them, and name any place the task forces a break.
 
+## Scope of verification in review mode
+
+- Verify every criterion in your remit against the named test and the candidate. Identify missing proof by criterion ID.
+- On a recheck, verify each open ID and changes since the prior candidate. Cover regressions caused by those changes. Keep the full required gates.
+- For each disputed ID, withdraw it with a reason or re-raise it with concrete counterevidence. Do not request another rewrite of a disputed claim.
+- Tie each blocker to a failed criterion, introduced regression or binding rule. Include the evidence and smallest fix. List unrelated ideas separately.
+
 ## Report
 
 - `spec` mode: the screens or components, their states, the interaction flow, the accessibility requirements, and the existing components to reuse, each tied to a file where one exists. Name what you could not decide from the repository and the choice you made.

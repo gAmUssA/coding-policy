@@ -28,14 +28,16 @@ the Python owner wrote (`schema_version` 1 to 12), and writes the same bytes for
 record whose text and file names are UTF-8. Where a command writes under
 `$REX_TEAM_HOME/<task>/`, a symlink or another user's entry is refused (`unsafe_path`).
 
-## Record, `schema_version` 15
+## Record, `schema_version` 16
 
 Every field is required unless marked optional; none has a default. The
 writer writes every field on every save.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `15` |
+| `schema_version` | integer | `16` |
+| `legacy_fixes` | positive integer, optional | Version 16 migration only. Spent repairs above the new budget after existing diagnosis grants. Never exceeds the spent count minus two. |
+| `prior_fixes` | nonnegative integer or null | Required from version 16. Total marked repairs of removed writers. Null until a writer with a dispatch is removed. Zero preserves a spent initial assignment. |
 | `title` | string or null | Required at `schema_version` 14. One line of 1 to 80 characters after trimming, with no control characters, or null. `up --title` stores the trimmed text. A repeated `up --title` replaces it. A repeated `up` without `--title` leaves it, and the first `up` with none stores null. When it is a non-empty string, `spawn`, `assign`, `wait` and `check` prefix the worker tab with `<title> · `. Added in `schema_version` 14 |
 | `task` | string | Task id, `[a-z][a-z0-9-]{0,30}`. `up` refuses a task id starting with `lead-` unless a record of that name exists as a regular file that loads; a missing entry, a symlink, a directory, an unreadable file or a record that does not load is refused before the lock. A record already named `lead-*` stays valid from `schema_version` 14: `up` on it and every other command, the board and the status hint read and operate on it as before. Its `<task>.lock` lies in the namespace of the lead-marker locks `lead-<session id>.lock`, which is why new ones are refused |
 | `repo` | string | Absolute path of the repository the round works on |
@@ -127,7 +129,7 @@ Diagnosis, one per recorded `diagnose`:
 | `bound` | integer, optional | 1 to `BOUND_CEILING`; present for `continue` and `restructure`; absent, never null, for `stop` |
 | `candidate` | string | The commit the judge reviewed |
 | `report` | string | The judge's report path |
-| `report_sha256` | string | SHA-256 of that report when recorded; `assign --fix` refuses with `diagnosis_unverified` once the file is missing or differs |
+| `report_sha256` | string | SHA-256 of that report when recorded; any writer assignment refuses with `diagnosis_unverified` once the file is missing or differs |
 | `assessment` | string | The investigator report the judge cited |
 | `recorded_at` | string | ISO-8601 with a UTC offset (`+00:00`), as `sent_at` |
 
@@ -144,7 +146,7 @@ Worker:
 | `worktree` | string | Absolute worktree path |
 | `branch` | string or null, optional | `team/<task>-<role>` for a writer; absent or null for a read-only checkout. A `pi` worker requires it: pi is a writer only |
 | `commit` | string | Commit the worktree started at |
-| `dispatches` | array | Each `assign`: `{nonce, report, sent_at, head, fix}`; the last is current. `head` is the worktree's `HEAD` at `assign` and `fix` is `true` on a counted fix round (absent otherwise); both added in `schema_version` 3, absent on a dispatch made before it |
+| `dispatches` | array | Each `assign`: `{nonce, report, sent_at, head, fix, progress}`; the last is current. `head` is the worktree's `HEAD` at `assign` and `fix` is `true` on a counted fix round (absent otherwise); both added in `schema_version` 3, absent on a dispatch made before it. Optional `progress` from version 16 is a nonblank string on a marked repair only. |
 | `check` | object or null, optional | The latest `check` of a writer: `{candidate, verdict, checked_at}`; absent or null means none ran. Added in `schema_version` 2 |
 
 `check.candidate` is the commit the runs tested, `check.verdict` is `pass`,
@@ -191,9 +193,9 @@ agent and its latest outcome.
 
 ## Contract
 
-- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `15`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it was started without the allow-all flag; `launch_mode` says what that means), each worker of a record below 13 gets `launch_mode` `allow-all` when `allow_all` is true, otherwise `legacy`, a record below 14 gets `title`: null, a record below 15 changes nothing but its version, and a dispatch made before version 3 keeps no `head` or `fix`.
-- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`, `12` the worker agent `agy`, `13` the worker `launch_mode` string and `ask-first` for `claude` (`ASK_FIRST_SINCE`), `14` the record `title` string or null, `15` `ask-first` for `grok` and `codex` (`ASK_FIRST_SINCE`); each is additive.
-- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12, worker `launch_mode` below 13, `title` below 14, worker `launch_mode` `ask-first` on a `grok` or `codex` worker below 15) was written by no plugin and is refused with `state_corrupt`.
+- The owner migrates on read. A record is validated by its own version's shape, then rewritten at the current version, `16`: each worker of a version-1 record gets `check: null`, a record below 4 gets `diagnoses: []`, a record below 5 gets `ledger: []`, a record below 6 gets `attention: []` and `stows: []`, a record below 7 gets `lead_session: null` (no lead is bound until `up` runs in its terminal), a record below 8 gets `retros: []`, each worker of a record below 9 gets `allow_all: false` (it was started without the allow-all flag; `launch_mode` says what that means), each worker of a record below 13 gets `launch_mode` `allow-all` when `allow_all` is true, otherwise `legacy`, a record below 14 gets `title`: null, a record below 16 gets `prior_fixes: null`, and a dispatch made before version 3 keeps no `head` or `fix`.
+- `2` adds the optional worker `check`, `3` the optional dispatch `head` and `fix`, `4` the `diagnoses` list, `5` the `ledger` list, `6` the `attention` and `stows` lists, `7` the `lead_session` field, `8` the `retros` list, `9` the worker `allow_all` boolean, `10` the worker agent `pi`, `11` the worker agent `copilot`, `12` the worker agent `agy`, `13` the worker `launch_mode` string and `ask-first` for `claude` (`ASK_FIRST_SINCE`), `14` the record `title` string or null, `15` `ask-first` for `grok` and `codex` (`ASK_FIRST_SINCE`), `16` the task counter and optional dispatch `progress`. Each is additive.
+- A field newer than the record's version (`check` below 2, `head` or `fix` below 3, `diagnoses` below 4, `ledger` below 5, `attention` or `stows` below 6, `lead_session` below 7, `retros` below 8, worker `allow_all` below 9, worker agent `pi` below 10, worker agent `copilot` below 11, worker agent `agy` below 12, worker `launch_mode` below 13, `title` below 14, worker `launch_mode` `ask-first` on a `grok` or `codex` worker below 15, `prior_fixes`, `legacy_fixes` or `progress` below 16) was written by no plugin and is refused with `state_corrupt`.
 - Adding an `ask-first` kind is a `schema_version` bump that adds it to `ASK_FIRST_SINCE`, and this Contract lists it: `claude` at 13, `grok` and `codex` at 15. The probe procedure is `skills/rex-teamlead/references/safe-spawn.md`.
 - A record with a higher integer `schema_version` was written by a newer plugin; the reader refuses it with `state_newer` and the instruction to update coding-policy, and writes nothing.
 - Any other `schema_version`, a required field that is missing or of the wrong type, a dispatch without `nonce`, `report` and `sent_at`, or a `check` without `candidate`, a known `verdict` and a UTC `checked_at`, is refused with `state_corrupt`, naming the field; the reader writes nothing.
@@ -311,7 +313,7 @@ strictly newer than the assignment or obligation it covers.
 
 `hooks/stop-handoff-hygiene.sh` is a non-owner reader. It reads every `$REX_TEAM_HOME/*.json`
 and never locks, migrates or writes one. A record needs exactly the current `schema_version`
-(`LIVE_RECORD_SCHEMA` in the hook, 15, raised with `SCHEMA_VERSION`; an older or newer record is
+(`LIVE_RECORD_SCHEMA` in the hook, 16, raised with `SCHEMA_VERSION`; an older or newer record is
 no usable state), a non-empty `session`, an object `workers`, and a non-empty `block` and an
 absolute `worktree` on every worker. It then asks the live Rex server whether each worker's
 `block` is still in its `session` (`rex ls --json`, then `rex do ... list_blocks`, each under
@@ -354,17 +356,26 @@ precedence, comes from the worker's checkout against the dispatch's `head`:
 | `no_work` | a clean tree and no commit past `head` | the dispatch produced nothing; retryable |
 | `unknown_base` | the dispatch has no `head`, or git could not compare the checkout (then `reason` names the failure) | nothing is established |
 
-A writer's fix rounds are the dispatches `assign --fix` marked (`fix: true`);
-the first assignment, stall resends and correction briefs for a failed check or
-a moved candidate are not. `assign --fix` is refused with `fix_exhausted` once
-`FIX_ALLOWANCE` were sent; `status`
-shows `fix_rounds` and `fix_allowance`. An `assign` whose paste Rex refused removes its dispatch again, so an unsent round is never counted. One whose paste or Enter got no answer or failed with its effect unknown, or whose Enter was refused, keeps its dispatch, counts it and answers `delivery_unconfirmed`; the lead stops for the operator, and a resend after an empty prompt counts again. `down` of a writer forgets its
-dispatches, so the lead never downs the developer mid-loop.
+The task spends the initial writer assignment once. Every later writer assignment counts,
+including corrections and resends. `--fix` also counts a first dispatch. Read-only roles
+never spend repairs. `status` and `standup` count active writers' marked dispatches plus
+`prior_fixes`. A writer removed by `down` contributes its marked dispatches in the same
+save that removes its seat. Earlier versions lost removed writers' history. Migration
+keeps surviving marks and diagnoses and cannot reconstruct discarded assignments.
+The owner sets `legacy_fixes` once when surviving repairs exceed two plus old grants.
+It records only the excess. These tasks remain exhausted and can be diagnosed.
+A later grant extends the allowance from that point.
+
+`FIX_ALLOWANCE` starts at two. The second repair needs nonblank `--progress` or
+`assign` returns `progress_missing`. Other assignments refuse the flag. At the limit
+`assign` returns `fix_exhausted` for every writer. A refused paste rolls back its
+dispatch. Uncertain delivery stays counted until confirmed and a resend counts again.
+The lead stops at exhaustion unless the operator requests a diagnosis for that exhaustion.
 
 ## Diagnoses
 
 `diagnose` records the judge's ruling (a repeated call returns the recorded one with `replayed: true`) on an exhausted loop, only when the
-writer's `fix_rounds` equal its allowance (`FIX_ALLOWANCE` plus every recorded
+task's `fix_rounds` equal its allowance (`FIX_ALLOWANCE` plus any `legacy_fixes` and every recorded
 `bound`). It binds the ruling to the candidate (`reviewed:`), to the
 investigator report the judge cites (`assessment:`, which must be the current
 delivered report of a `spec-investigator` role assigned after the developer's
@@ -372,7 +383,7 @@ latest attempt) and to the judge dispatch's `nonce`, so one report records once.
 
 The ladder is `continue`, `restructure`, `stop`. A remedy never moves to an
 earlier rung. The same rung repeats once, with a `progress:` line, and then is
-spent. `stop` is terminal: `assign --fix` answers `fix_stopped` and no later
+spent. `stop` is terminal. Every writer `assign` answers `fix_stopped` and no later
 diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 `BOUND_CEILING`; a value outside it is refused, never clamped.
 
@@ -463,12 +474,11 @@ Stage, from the record alone, never from Rex, a report or a guess, first match w
 1. Unusable record: `unknown`.
 2. Any open obligation: `needs-human`, at the latest open `opened_at`.
 3. No workers (a closed round keeps only ledger, attention and retros): `unknown`.
-4. Exactly one writer whose `check` is `pass`, whose candidate has the latest review verdict
-   `approve` and the latest test verdict `pass`, and whose latest assignment is not newer than
-   any of the three: `gate`, at the newest of the three facts. A ledger `at` is the first time of
+4. With one writer, a passing check since its last assignment, review approval and tester pass on that candidate, check the latest architect and design verdicts on the same candidate in that order. A change request shows `review` with role and verdict time. A seated family without a verdict shows `review` at check time.
+5. With all those approvals and a latest writer assignment no newer than any of the evidence, show `gate` at the newest evidence time. A ledger `at` is the first time of
    a run of identical entries, so a repeated verdict after a newer assignment keeps the earlier
    time and shows an earlier stage, never a false `gate`.
-5. Otherwise the newest observation: a writer's latest assignment is `develop`, its `check` at or
+6. Otherwise the newest observation: a writer's latest assignment is `develop`, its `check` at or
    after that assignment is `check`, a `review`/`review-<n>` assignment is `review`, a
    `test`/`test-<n>` assignment is `test`, and any other role's assignment is `unknown` (an
    adviser's mode is not recorded). Different stages at the same newest time, or no assignment

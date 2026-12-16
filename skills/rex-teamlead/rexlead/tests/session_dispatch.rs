@@ -524,9 +524,14 @@ fn test_a_timeout_is_not_a_stall() {
 /// `count` assignments to a ready developer; the first refusal's envelope.
 fn fix_rounds(f: &Fixture, fake: &Rc<FakeRex>, count: usize, fix: bool) -> Option<Value> {
     let block = s(&f.spawned(fake, "dev", &[]).out, &["block"]).to_string();
-    for _ in 0..count {
+    for index in 0..count {
         fake.set_status(&block, status("done", BEFORE));
-        let ran = assign(f, fake, if fix { &["--fix"] } else { &[] });
+        let args: &[&str] = match (fix, index) {
+            (true, 1) => &["--fix", "--progress", "F1 passes, F2 still fails"],
+            (true, _) => &["--fix"],
+            (false, _) => &[],
+        };
+        let ran = assign(f, fake, args);
         if ran.code != 0 {
             return Some(ran.err);
         }
@@ -535,40 +540,80 @@ fn fix_rounds(f: &Fixture, fake: &Rc<FakeRex>, count: usize, fix: bool) -> Optio
 }
 
 #[test]
-fn test_five_fix_rounds_are_sent() {
-    let f = Fixture::new("fx-five");
+fn test_second_repair_records_progress() {
+    let f = Fixture::new("fx-two");
     let fake = FakeRex::new();
-    assert_eq!(fix_rounds(&f, &fake, 5, true), None);
+    assert_eq!(fix_rounds(&f, &fake, 2, true), None);
+    assert_eq!(
+        s(&dispatches(&f)[1], &["progress"]),
+        "F1 passes, F2 still fails"
+    );
     let dev = f.cli(&fake, &["status", "--task", "t1"]).out;
     assert_eq!(
         (
             at(&dev, &["workers", "dev", "fix_rounds"]),
             at(&dev, &["workers", "dev", "fix_allowance"])
         ),
-        (&Value::int(5), &Value::int(5))
+        (&Value::int(2), &Value::int(2))
+    );
+}
+
+#[test]
+fn progress_only_belongs_to_a_repair_and_cannot_be_blank() {
+    let f = Fixture::new("fx-proof");
+    let fake = FakeRex::new();
+    assert_eq!(fix_rounds(&f, &fake, 1, false), None);
+    assert_eq!(
+        assign(&f, &fake, &["--progress", "too soon"]).code(),
+        "usage_error"
+    );
+    let mut entries = dispatches(&f);
+    set(&mut entries[0], &["progress"], Value::str("wrong dispatch"));
+    f.edit_state(|r| {
+        set(
+            r,
+            &["workers", "dev", "dispatches"],
+            Value::Array(entries.clone()),
+        )
+    });
+    assert_eq!(
+        f.cli(&fake, &["status", "--task", "t1"]).code(),
+        "state_corrupt"
+    );
+    set(&mut entries[0], &["fix"], Value::Bool(true));
+    set(&mut entries[0], &["progress"], Value::str("   "));
+    f.edit_state(|r| set(r, &["workers", "dev", "dispatches"], Value::Array(entries)));
+    assert_eq!(
+        f.cli(&fake, &["status", "--task", "t1"]).code(),
+        "state_corrupt"
     );
 }
 
 #[test]
 fn test_a_fix_round_past_the_allowance_is_refused() {
     let f = Fixture::new("fx-past");
-    let err = fix_rounds(&f, &FakeRex::new(), 6, true).expect("refused");
+    let err = fix_rounds(&f, &FakeRex::new(), 3, true).expect("refused");
     assert_eq!(support::code(&err), "fix_exhausted");
-    assert!(support::message(&err).starts_with("dev has had 5 fix rounds of 5 allowed"));
+    assert!(support::message(&err).starts_with("dev has had 2 fix rounds of 2 allowed"));
 }
 
 #[test]
-fn test_assignments_that_are_not_fix_rounds_never_spend_the_allowance() {
-    let f = Fixture::new("fx-not-fix");
+fn ordinary_writer_assignments_share_the_limit_and_require_progress() {
+    let f = Fixture::new("fx-plain");
     let fake = FakeRex::new();
-    assert_eq!(fix_rounds(&f, &fake, 7, false), None);
+    let err = fix_rounds(&f, &fake, 3, false).expect("no progress evidence");
+    assert_eq!(support::code(&err), "progress_missing");
     assert_eq!(
-        at(
-            &f.cli(&fake, &["status", "--task", "t1"]).out,
-            &["workers", "dev", "fix_rounds"]
-        ),
-        &Value::int(0)
+        assign(&f, &fake, &["--progress", "  "]).code(),
+        "progress_missing"
     );
+    assert_eq!(dispatches(&f).len(), 2);
+    assert_eq!(
+        assign(&f, &fake, &["--progress", "F1 fixed, F2 fails"]).code,
+        0
+    );
+    assert_eq!(assign(&f, &fake, &[]).code(), "fix_exhausted");
+    assert_eq!(dispatches(&f).len(), 3);
 }
 
 fn failed_delivery(
@@ -719,7 +764,7 @@ fn a_fix_round_on_a_changed_judge_report_or_after_a_stop_is_refused() {
     f.edit_state(|r| set(r, &["diagnoses"], entry("stop", &"0".repeat(64))));
     let ran = assign(&f, &fake, &["--fix"]);
     assert_eq!((ran.code, ran.code()), (1, "diagnosis_unverified"));
-    assert_eq!(assign(&f, &fake, &[]).code, 0);
+    assert_eq!(assign(&f, &fake, &[]).code(), "diagnosis_unverified");
 }
 
 // ---- TabLabelTest
@@ -918,9 +963,12 @@ fn test_an_exhausted_allowance_opens_an_obligation() {
     let f = Fixture::new("at-exhausted");
     let fake = FakeRex::new();
     let block = s(&f.spawned(&fake, "dev", &[]).out, &["block"]).to_string();
-    for _ in 0..5 {
+    for args in [
+        &["--fix"][..],
+        &["--fix", "--progress", "F1 closed, F2 fails"],
+    ] {
         fake.set_status(&block, status("done", BEFORE));
-        assign(&f, &fake, &["--fix"]);
+        assert_eq!(assign(&f, &fake, args).code, 0);
     }
     fake.set_status(&block, status("done", BEFORE));
     assert_eq!(assign(&f, &fake, &["--fix"]).code(), "fix_exhausted");

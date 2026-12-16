@@ -15,7 +15,9 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" board [--project <path>] [--width <cell
 
 A stage is the last activity the record shows, never live state: `board` does not ask Rex,
 read reports or claim an agent is running. `gate` means the recorded check, review and test
-all passed on the writer's candidate; it is not a release decision.
+all passed on the writer's candidate with current approvals from the seated adviser families.
+A pending adviser or recorded adviser rejection holds an otherwise passing row at `review`.
+The board never authorizes release.
 
 The usage section is the one live reading: one line per agent kind from a single bounded,
 read-only `openusage` run (`skills/rex-teamlead/state-schema.md` Agent Usage). A missing or

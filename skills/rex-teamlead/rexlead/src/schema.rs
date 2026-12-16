@@ -6,9 +6,9 @@ use crate::isotime::Stamp;
 use crate::json::{Object, Text, Value};
 use crate::pytext;
 
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 /// Fix rounds after the first developer dispatch before `assign` refuses another.
-pub const FIX_ALLOWANCE: i64 = 5;
+pub const FIX_ALLOWANCE: i64 = 2;
 pub const CHECK_VERDICTS: [&str; 3] = ["pass", "fail", "invalid"];
 /// The judge's remedy ladder, in the order a task may descend it.
 pub const LADDER: [&str; 3] = ["continue", "restructure", "stop"];
@@ -246,6 +246,24 @@ pub fn invalid(record: &Object, version: i64) -> Option<String> {
     }
     if !matches!(record.get("workers"), Some(Value::Object(_))) {
         return Some("field workers is missing or not a dict".to_string());
+    }
+    if version < 16 && record.contains_key("prior_fixes") {
+        return Some("field prior_fixes predates schema_version 16".to_string());
+    }
+    if version >= 16
+        && !record.get("prior_fixes").is_some_and(|v| {
+            v.is_null() || v.as_int().and_then(|i| i.as_i64()).is_some_and(|n| n >= 0)
+        })
+    {
+        return Some("field prior_fixes must be null or a nonnegative integer".to_string());
+    }
+    if let Some(legacy) = record.get("legacy_fixes")
+        && (version < 16
+            || !legacy.as_int().and_then(|n| n.as_i64()).is_some_and(|n| {
+                n > 0 && n <= crate::records::task_fixes(record).unwrap_or(0) - FIX_ALLOWANCE
+            }))
+    {
+        return Some("legacy_fixes must cover only spent repairs from a pre-16 record".to_string());
     }
     for (field, minimum) in [("attention", 6), ("stows", 6)] {
         if record.contains_key(field) && version < minimum {
@@ -645,6 +663,13 @@ fn worker_problem(role: &str, worker: &Value, version: i64) -> Option<String> {
             return Some(format!(
                 "worker {role} has a dispatch whose fix is not true"
             ));
+        }
+        if let Some(progress) = d.get("progress")
+            && (version < 16
+                || !d.contains_key("fix")
+                || !progress.as_str().is_some_and(|s| !s.trim().is_empty()))
+        {
+            return Some(format!("worker {role} has invalid repair progress"));
         }
         if d.get("head").is_some_and(|h| !is_str(Some(h))) {
             return Some(format!(

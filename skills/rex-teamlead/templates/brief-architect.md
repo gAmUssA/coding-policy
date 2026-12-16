@@ -24,6 +24,13 @@ no commits, and dispatch no subagents. Read the repository's `AGENTS.md` or
 - Security: trust boundaries, authentication and authorization, input validation, secrets and logging, data exposure, injection, dependency and supply-chain risk, and how each fails. Name each concrete exposure; skip generic advice.
 - Compatibility: whether a contract change breaks a consumer and how the change stages it (`rules/stateful-artifacts.md` for state files).
 
+## Scope of verification in review mode
+
+- Verify every criterion in your remit against the named test and the candidate. Identify missing proof by criterion ID.
+- On a recheck, verify each open ID and changes since the prior candidate. Cover regressions caused by those changes. Keep the full required gates.
+- For each disputed ID, withdraw it with a reason or re-raise it with concrete counterevidence. Do not request another rewrite of a disputed claim.
+- Tie each blocker to a failed criterion, introduced regression or binding rule. Include the evidence and smallest fix. List unrelated ideas separately.
+
 ## Report
 
 - `spec` mode: the structure you advise, the contracts to fix first, the ADR to write or supersede, and the security constraints the developer must meet. Say what you could not verify.

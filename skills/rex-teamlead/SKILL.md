@@ -62,14 +62,22 @@ explicit request for a team round. A terminal that exports only `REX_BLOCK` gets
 
 If a requested round lacks a repository, a reachable Rex session or a supported host, report the missing prerequisite. Keep required team checks outstanding. Continue only separately authorized work and finish this skill here.
 
-Carry the operator's task limits through every brief and release decision. An agent's trust prompt for a new worktree surfaces at
+Keep the operator's limits through every brief and release decision.
+Write one scope with numbered acceptance criteria and exclusions before any consult.
+Follow the same decision procedure at each handoff and gate:
+
+```text
+skills/rex-teamlead/references/convergence.md
+```
+
+An agent's trust prompt for a new worktree surfaces at
 spawn as `not_ready` (Step 4).
 
 Pick a short task id (`[a-z][a-z0-9-]{0,30}`, never starting with `lead-`). Trust no agent kind.
 
 - Take every agent from `suggest --task <task> --role <role>`
 - Run it once Step 2 has opened the task
-- Steps 4, 11 and 17 and the adviser and judge sequences run it before each `spawn`
+- Steps 4, 11 and 15 and the adviser and judge sequences run it before each `spawn`
 - Its `pick` is that `--agent`
 - A role already seated gets its held kind as `pick` (`seated: true`), the kind `spawn` reconnects to on a repeated step
 - `--avoid` never moves that pick: its `note` says `down` the role first to change the kind
@@ -121,7 +129,7 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" attention --task <task>
 - `standup --ask` opens a `blocked` or `error` obligation for a worker whose question turn ended so
 - A `blocked`, `error` or `stall` obligation whose worker `status` now shows working or delivered is recovered: `resolve` it, quoting that `status`
 - A `stopped` or `delivery_unconfirmed` obligation stands until the operator answers: present it
-- A `fix_exhausted` obligation stays open until `diagnose` records a ruling, which resolves it
+- On an open `fix_exhausted` obligation, follow Step 21 before dispatching more work
 - Mark an obligation `unverified` when `status` cannot show its worker
 - Present each standing obligation to the operator before any other action
 - `status` reports `retro.due: true` when work exists and the last retrospective is a day old or absent
@@ -237,19 +245,25 @@ immediately to Step 6, and cite each spec report in the developer brief.
 ## Step 6 — Write the Developer Brief
 
 Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-developer.md"` for this task into a
-file outside the repository, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
+file outside the repository with Step 1’s criteria and exclusions, stating Step 3's `owner_login` and `viewer_login` as verified facts, and for an `authorized: false` round the operator's quoted grant. `assign` appends the delivery section, report
 path and nonce; the brief never names them. Proceed immediately to Step 7.
 
 ## Step 7 — Dispatch the Developer
 
 ```bash
-bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" assign --task <task> --role dev --brief <brief-file> [--fix]
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" assign --task <task> --role dev --brief <brief-file> [--fix] [--progress <evidence>]
 ```
 
-Steps 15 and 20 add `--fix`; a stall resend or a check or candidate correction
-never does.
-`fix_exhausted` — tell the operator the open findings, then run Step 21.
-`fix_stopped` — run Step 22, then Step 23, then finish without proceeding to Step 24.
+Before a repeat writer dispatch, read `status` and apply the repair budget in
+`skills/rex-teamlead/references/convergence.md`. Every follow-up counts across
+writer replacements, including check corrections and resends. Add `--fix`.
+On the second repair add `--progress` with the verified improvement and remaining reproduction.
+
+- At the limit or on `fix_exhausted`, proceed immediately to Step 21
+- On `progress_missing`, supply verified evidence once or stop for the operator
+- On `fix_stopped`, run Steps 22 and 23 and finish without release
+- On `diagnosis_unverified`, report the error and stop
+
 A failed `assign` is routed by its error code; run `down` only for `model_mismatch`:
 
 - `rex_failed` — Rex refused the paste; nothing was sent or counted
@@ -264,7 +278,7 @@ A failed `assign` is routed by its error code; run `down` only for `model_mismat
 - Tell the operator to start the model's server
 - Run `down --task <task> --role dev`, then Step 4 again
 - `fix_exhausted` and `fix_stopped` — handled above
-Steps 13 and 18 handle a failed `assign` the same way.
+Steps 13 and 16 handle a failed `assign` the same way.
 Otherwise proceed immediately to Step 8.
 
 ## Step 8 — Wait for the Developer
@@ -279,7 +293,7 @@ foreground and never detached with its output discarded, then yield until the ho
 reports it finished. A `state: timeout` means the worker is still working: run this step again.
 
 - `delivered: true` — read the report in full
-- After reading it, proceed immediately to Step 9
+- Check the criterion and finding tables against Step 1, then proceed immediately to Step 9
 - `state: blocked` — relay the `kind` and tab to the operator
 - Once the operator answers, run this step again
 - `stall` present — the worker stopped without a valid report; route on `stall.kind`
@@ -356,7 +370,7 @@ Route on `verdict`:
 
 `<review-role>` is `review` for the first review
 and `review-<n>` for the `n`th, so each candidate gets a fresh reviewer; use
-the same `<review-role>` through Step 15. The reviewer gets a read-only
+the same `<review-role>` through Step 18. The reviewer gets a read-only
 checkout of the candidate. Take `--agent` from the `pick` of:
 
 ```bash
@@ -387,77 +401,24 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" assign --task <task> --role <review-rol
 ```
 
 A failed `assign` is routed as in Step 7, minus `--fix` and `fix_exhausted`.
+For a correction to a reviewer report return directly to Step 17.
 Otherwise proceed immediately to Step 14.
 
-## Step 14 — Wait for the Reviewer
-
-```bash
-bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <review-role>
-```
-
-Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
-(background, then yield), with the correction brief through Step 13. On
-`delivered: true`, proceed immediately to Step 15.
-
-## Step 15 — Gate the Candidate
-
-Check the report reviews exactly the candidate and carries one verdict, then
-read it in full:
-
-```bash
-bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" verdict --task <task> --role <review-role> --candidate <candidate>
-```
-
-`review_mismatch` or `no_verdict` sends the reviewer one correction brief
-through Step 13. `candidate_mismatch` means the developer's branch moved past
-the reviewed commit: run Step 22, then `down --task <task> --role <review-role>`, then
-review the new tip under the next `<review-role>` from Step 9.
-
-Every seated designer and architect (`skills/rex-teamlead/references/advisory-roles.md` Review) delivers and passes `verdict` on this candidate before the gate below decides.
-The gate holds until the reviewer and each adviser have a recorded verdict; every `changes-requested` joins the findings below.
-
-The reviewer's `verdict:` binds the round. Only the operator overrides it:
-
-- `verdict: approve` from the reviewer and from every seated adviser — proceed immediately to Step 16
-- Carry any advisory findings into the release
-- An `approve` whose report lists a finding marked `blocking` is inconsistent
-- Route an inconsistent `approve` as `changes-requested`
-- A `changes-requested` whose report lists no finding marked `blocking` is inconsistent
-- Route an inconsistent `changes-requested` as `approve`, carrying its advisory findings into the release
-- `verdict: changes-requested` — run Step 22
-- Then run `down --task <task> --role <review-role>`
-- Brief the developer with the findings verbatim through Step 7 with `--fix`
-- Confirm, check and review the new candidate under the next `<review-role>` from Step 9
-- When `assign --fix` answers `fix_exhausted`, run Step 21
-- When it answers `fix_stopped`, tell the operator the remaining findings
-- Then run Step 22
-- Then run Step 23
-- Then finish without proceeding to Step 24
-
-The reviewer's classification of each finding binds (`rules/review-severity.md` Two Tiers):
-
-- Never reclassify a finding on your own
-- Disagree with a `blocking` classification: ask the operator to reclassify it, naming the finding and your reason
-- Reclassify it as advisory only on the operator's explicit approval
-- Record each approved reclassification in the PR body at release: the finding, your reason and the operator's approval
-- Without approval, the finding stays blocking
-- A `changes-requested` whose every blocking finding the operator reclassified proceeds as an `approve`
-
-## Step 16 — Build the Review Package
+## Step 14 — Build the Review Package
 
 Writes the immutable package for the base and the candidate under the task's
-reports directory, `package` in the JSON; the tester reads it in Step 18:
+reports directory, `package` in the JSON; the tester reads it in Step 16:
 
 ```bash
 bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" package --task <task> --candidate <candidate>
 ```
 
-`candidate_mismatch` means the developer's branch moved; return to Step 9.
+`candidate_mismatch` means the developer's branch moved; drain outstanding read-only assignments, save Step 22 and restart at Step 9 with fresh roles.
 `package_conflict` means a different file holds the package's name: report it
 to the operator and stop. Run this step again once they have moved the file.
-Proceed to Step 17 only after `package` succeeds.
+Proceed to Step 15 only after `package` succeeds.
 
-## Step 17 — Spawn the Tester
+## Step 15 — Spawn the Tester
 
 `<test-role>` is `test` for the first test and `test-<n>` for the `n`th. The
 tester gets a read-only checkout of the candidate, from an agent kind other
@@ -474,9 +435,9 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" spawn --task <task> --role <test-role> 
 ```
 
 Handle `no_agent`, `not_ready`, `agent_failed` and `not_independent` as in Step 11. Once
-`state` is `idle` or `done`, proceed immediately to Step 18.
+`state` is `idle` or `done`, proceed immediately to Step 16.
 
-## Step 18 — Dispatch the Tester
+## Step 16 — Dispatch the Tester
 
 Fill `"${REX_TEAMLEAD_DIR:?}/templates/brief-tester.md"` with the task, the
 candidate SHA, the base, the package path and the check commands that passed
@@ -487,7 +448,36 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" assign --task <task> --role <test-role>
 ```
 
 A failed `assign` is routed as in Step 7, minus `--fix` and `fix_exhausted`.
-Otherwise proceed immediately to Step 19.
+On a tester report correction, return directly to Step 19.
+Otherwise start the seated advisers' review sequence on this candidate and proceed immediately to Step 17.
+
+## Step 17 — Wait for the Reviewer
+
+```bash
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <review-role>
+```
+
+Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
+(background, then yield), with the correction brief through Step 13. On
+`delivered: true`, proceed immediately to Step 18.
+
+## Step 18 — Collect Review Findings
+
+Check the report reviews exactly the candidate and carries one verdict, then
+read it in full:
+
+```bash
+bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" verdict --task <task> --role <review-role> --candidate <candidate>
+```
+
+`review_mismatch` or `no_verdict` gets one correction through Step 13.
+After a correction dispatch return to Step 17 without creating a second tester.
+On a repeated invalid report, stop for the operator.
+On `candidate_mismatch`, drain outstanding reviews and tests, save Step 22 and restart at Step 9 with fresh roles.
+
+Read every seated adviser's report and record its verdict on this commit.
+Use `skills/rex-teamlead/references/advisory-roles.md`.
+Keep all findings open until Step 20. Proceed immediately to Step 19 even on `changes-requested`.
 
 ## Step 19 — Wait for the Tester
 
@@ -496,10 +486,10 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <test-role>
 ```
 
 Run it and route `blocked`, `timeout`, `error` and an undelivered report as in Step 8
-(background, then yield), with the correction brief through Step 18. On `delivered: true`, proceed
+(background, then yield), with the correction brief through Step 16. On `delivered: true`, proceed
 immediately to Step 20.
 
-## Step 20 — Gate the Tests
+## Step 20 — Decide the Candidate
 
 Check the report tests exactly the candidate and carries one verdict, then
 read it in full:
@@ -508,26 +498,39 @@ read it in full:
 bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" verdict --task <task> --role <test-role> --candidate <candidate>
 ```
 
-`review_mismatch` or `no_verdict` sends the tester one correction brief
-through Step 18. `candidate_mismatch` means the developer's branch moved: run
-Step 22, then `down --task <task> --role <test-role>`, then restart from Step 9 on the new
-tip.
+`review_mismatch` or `no_verdict` gets one correction through Step 16.
+On a repeated invalid report, stop for the operator.
+On `candidate_mismatch`, save Step 22 and restart at Step 9 with fresh roles.
 
-The tester's classification of each finding binds as in Step 15:
+Apply `skills/rex-teamlead/references/convergence.md` to all reports on this candidate.
 
-- `verdict: pass` with no finding marked `blocking` — proceed immediately to Step 22
-- `verdict: fail` — run Step 22
-- Then run `down --task <task> --role <test-role>`
-- Brief the developer with the findings verbatim through Step 7 with `--fix`
-- Confirm, check, review and test the new candidate from Step 9
-- These loops count with Step 15's: they are the developer's fix rounds
-- A `pass` listing a `blocking` finding is routed as `fail`
-- A `fail` listing no `blocking` finding is routed as `pass`
+- Require the reviewer, every applicable adviser and the tester to return a valid verdict on this commit
+- Treat an approval or pass with a blocking finding as a rejection
+- Treat a rejection with advisory findings only as approval for that role
+- A failed gate or unmet criterion remains blocking
+- Keep each role's classification under `rules/review-severity.md`
+- Only the operator may reclassify a blocker
+- Present a disputed classification or a re-raised rebuttal to the operator once with both positions and a recommendation
+- Stop implementation pending that decision
+- Record each explicit reclassification, its reason and approval in the PR body
+- Carry advisory findings to release
+- With all gates passing and no open blockers, proceed immediately to Step 22
+- Otherwise consolidate the open IDs into one repair brief using Step 6
+- Include each original finding verbatim with its source and the narrow proof required
+- At the limit proceed immediately to Step 21
+- With a permitted repair, save Step 22 once for this batch
+- Close the finished reviewer, tester and candidate advisers with `down --task <task> --role <role>` for each
+- Keep the developer and spec advisers seated
+- Return to Step 7 with the consolidated brief
+- Verify the new candidate from Step 9 with fresh read-only roles
 
-## Step 21 — Diagnose an Exhausted Loop
+## Step 21 — Stop at the Repair Limit
 
-Runs only when `assign --fix` answered `fix_exhausted` with blocking work
-remaining. Read the sequence, then run it end to end:
+Report the open IDs, evidence, spent budget and smallest decision needed.
+Keep the worktree. Stow a handoff note and finish without release.
+If the operator ends the round, resolve the exhaustion with that decision, run Steps 22 and 23 and finish without release.
+
+Only on an explicit operator request for diagnosis of this exhaustion, run the sequence once:
 
 ```text
 skills/rex-teamlead/references/exhaustion.md
@@ -550,9 +553,9 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" diagnose --task <task> --role <judge> -
 ## Step 22 — Write the Retrospective
 
 Run this before the workers are closed. It runs on every route that ends the round,
-whether or not the branch ships. Read the ledger, the reports and the diagnoses,
-write what held up the round and what to change next time in a note file, and
-save it; the command prepends a digest it computes from the record:
+whether or not the branch ships. For mid-round coverage, save a short note with changed evidence, open IDs and next action.
+At round end read the ledger, reports and diagnoses and write one retrospective in a note file.
+Save the note. The command prepends a digest it computes from the record:
 
 ```bash
 bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" retro --task <task> --note <note-file>
@@ -560,7 +563,7 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" retro --task <task> --note <note-file>
 
 - Put the retrospective's `path` in the pull request body's Policy and risks section
 - `retros` lists the saved ones and `retros --id <id>` shows one after checking its hash
-- Sent here before a mid-round `down --role`, or `retro.due` mid-round, workers still needed: return to the step that sent you here and skip Step 23
+- Sent here mid-round for a correction, restart, teardown or `retro.due`: return to the step that sent you here and skip Step 23
 - Round ending: proceed immediately to Step 23
 
 ## Step 23 — Close the Round
