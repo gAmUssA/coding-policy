@@ -57,3 +57,13 @@ Keep the checkout at the same path. Avoid duplicate registrations and
 remove retired bindings when migrating. Do not register these blocking
 hooks for other clients. Use the direct sync, tracking and handoff checks
 from the rules when native hooks are unavailable.
+
+## First project onboarding
+
+Run `bash "$ONBOARD_DIR/setup.sh" project` from a Git root when adopting
+Beans and decision records. Install Beans first. The command initializes
+missing tracking and proposes an initial build record when it recognizes
+a build descriptor. It preserves an existing ADR directory. Check local
+conventions first and follow the onboarding skill for custom layouts or
+decisions that require project knowledge. Repeat installs of guidance alone
+do not change project tracking.

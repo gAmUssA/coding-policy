@@ -115,6 +115,32 @@ STUB
   fake_version=0.0.1 run_setup 1 "" guidance codex
   [[ ! -e agents.yaml ]] || fail "no writes on version mismatch"
 
+  consumer tracking
+  cat > "$tmp/bin/beans" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ $* == 'init --json' && ! -e .beans.yml ]] || exit 1
+echo 'beans: {}' > .beans.yml
+echo '{"success":true}'
+STUB
+  chmod +x "$tmp/bin/beans"
+  touch Cargo.toml
+  run_setup 0 '.files == [".beans.yml","docs/adr/0001-project-build.md"]' project
+  grep -qx proposed docs/adr/0001-project-build.md || fail "proposed record"
+  grep -qx -- '- Cargo.toml' docs/adr/0001-project-build.md || fail "descriptor evidence"
+  echo "local notes" > docs/adr/0001-project-build.md
+  run_setup 0 '.files == []' project
+  grep -qx 'local notes' docs/adr/0001-project-build.md || fail "preserve existing ADRs"
+  consumer empty
+  run_setup 0 '.files == [".beans.yml"]' project
+  [[ ! -e docs ]] || fail "no invented decision"
+  consumer partial
+  mkdir .beans
+  run_setup 1 "" project
+  [[ ! -e .beans.yml ]] || fail "no unrequested repair"
+  run_setup 2 "" project extra
+  rm "$tmp/bin/beans"
+
   consumer guidance
   git remote remove origin
   for _ in 1 2; do
