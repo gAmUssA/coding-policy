@@ -15,7 +15,7 @@
 use super::paths::field_path;
 use super::review::{self, required};
 use crate::cli::{Invocation, Value as Opt};
-use crate::commands::records::task;
+use crate::commands::records::{flag, task};
 use crate::context::Ctx;
 use crate::error::{Failure, strerror};
 use crate::git::{self, args, first_two, git};
@@ -434,7 +434,15 @@ pub fn command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         ));
     }
     let timeout = u64::try_from(timeout).unwrap_or(u64::MAX);
-    let outcome = checked(ctx, &task, &role, &sha, &commands, timeout);
+    let outcome = checked(
+        ctx,
+        &task,
+        &role,
+        &sha,
+        &commands,
+        timeout,
+        flag(invocation, "--fail-fast"),
+    );
     if Interrupts::fired() {
         // team.py: an interrupt anywhere in `check` answers check_interrupted.
         return Err(interrupted());
@@ -449,6 +457,7 @@ fn checked(
     sha: &OsStr,
     commands: &[OsString],
     timeout: u64,
+    fail_fast: bool,
 ) -> Result<Value, Failure> {
     let record = ctx.store.load(task, true)?;
     let worker = records::worker(&record, role)?;
@@ -536,7 +545,11 @@ fn checked(
             run.verdict = "invalid";
             stopped = Some("not run: an earlier run changed the worktree");
         }
+        let stop = fail_fast && run.verdict != "pass";
         runs.push(run);
+        if stop {
+            break;
+        }
     }
     let verdict = ["invalid", "fail", "pass"]
         .into_iter()
@@ -644,13 +657,9 @@ mod tests {
     #[test]
     fn test_bash_that_cannot_start_is_invalid() {
         let cwd = std::env::temp_dir();
-        let run = run_check(
-            OsStr::new("/nonexistent/rexlead-no-bash"),
-            OsStr::new("true"),
-            &cwd,
-            5,
-        )
-        .expect("classified");
+        // An embedded NUL makes spawn reject the shell before a child can
+        // be interrupted between fork and exec. A real Bash run follows.
+        let run = run_check(OsStr::new("bash\0"), OsStr::new("true"), &cwd, 5).expect("classified");
         assert_eq!((run.exit, run.verdict), (None, "invalid"));
         assert!(
             run.reason.starts_with("bash could not start"),

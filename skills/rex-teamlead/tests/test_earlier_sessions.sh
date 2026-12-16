@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Outcome-based tests for skills/rex-teamlead/earlier-sessions.sh, through its CLI.
 #
-# The script is copied alone into a temp skills-only layout, as the release packages it: no hooks/
-# and no other shipped script. A fake `rex` (REX_TEAM_REX_BIN) and a stub `rex-team.sh` stand in for the Rex server and the team record
+# The selector and its resolver are copied into a skills-only layout without hooks/. A fake `rex` (REX_TEAM_REX_BIN) and a stub `rex-team.sh` stand in for the Rex server and the team record
 # store: each logs its argv and answers from a fixture file, fails when the file is absent and
 # hangs when it holds HANG. The harness drops `set -e` to aggregate results, so every
 # fixture-setup command is checked (rules/error-handling.md aggregate-reporting carve-out).
@@ -97,6 +96,7 @@ main() {
   local skill="$TMP/plugin/skills/rex-teamlead"
   mkdir -p "$skill" "$TOOLS" || die "cannot create the plugin copy"
   ln -s "$jq_bin" "$TOOLS/jq" || die "cannot link jq"
+  cp "$repo/skills/rex-teamlead/rex-session.sh" "$skill/" || die "cannot copy the session resolver"
   SCRIPT="$skill/earlier-sessions.sh"
   if [[ -f "$repo/skills/rex-teamlead/earlier-sessions.sh" ]]; then
     cp "$repo/skills/rex-teamlead/earlier-sessions.sh" "$SCRIPT" || die "cannot copy earlier-sessions.sh"
@@ -290,6 +290,11 @@ FAKE
   check --id old
   if [[ $RC -eq 2 && -z "$OUT" && "$(jq -r '.error.code' <<<"$ERR")" == usage_error ]]; then
     pass; else fail "--id that is no full id: want exit 2 usage_error (rc=$RC out=$OUT err=$ERR)"; fi
+
+  rm "$skill/rex-session.sh" || die "cannot remove fixture resolver"
+  check
+  if [[ $RC -eq 1 && -z "$OUT" && "$(jq -er '.error.code' <<<"$ERR")" == no_dir ]]; then
+    pass; else fail "missing resolver: want one JSON diagnostic (rc=$RC out=$OUT err=$ERR)"; fi
 
   if [[ -s "$TMP/all-calls" ]] && ! grep -Evq '^(rex (whoami --json|ls --json|block ls --session [^ ]+ --json --short=false|block call --session [^ ]+ --block [^ ]+ (process|program_status))|team (board --project [^ ]+|status --task [^ ]+))$' "$TMP/all-calls"; then
     pass; else fail "a call outside the read-only set: $(cat "$TMP/all-calls")"; fi

@@ -170,9 +170,8 @@ main() {
   # 11. A resumed Rex terminal with no REX_SESSION: the launcher resolves it for the binary.
   local repo lay="$TMP/lay"
   repo="$(cd "$(dirname "$script")/../.." && pwd)"
-  mkdir -p "$lay/skills/rex-teamlead" "$lay/hooks" || die "could not create the plugin layout"
+  mkdir -p "$lay/skills/rex-teamlead" || die "could not create the plugin layout"
   cp "$script" "$repo/skills/rex-teamlead/rex-session.sh" "$lay/skills/rex-teamlead/" || die "could not copy the launcher scripts"
-  cp "$repo/hooks/bounded-run.sh" "$lay/hooks/" || die "could not copy bounded-run.sh"
   mk_fake_boot "$lay/skills/rex-teamlead/build-rexlead.sh" "$binary"
   cat > "$TMP/rex-whoami" <<'FAKE' || die "could not write the fake rex"
 #!/usr/bin/env bash

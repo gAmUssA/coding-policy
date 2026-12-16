@@ -250,6 +250,40 @@ fn test_exit_1_is_a_fail_and_every_command_runs() {
     assert_eq!(c.recorded_verdict(), "fail");
 }
 
+#[test]
+fn fail_fast_stops_at_the_first_non_pass_and_records_the_verdict() {
+    let c = Checked::new("fail-fast");
+    let touch = format!("touch {}", quote(&c.marker().display().to_string()));
+    for (first, expected) in [
+        ("false", "fail"),
+        ("kill -TERM $$", "invalid"),
+        ("true", "pass"),
+    ] {
+        let (exit, out, err, _) = c.round.cli(&[
+            "check",
+            "--task",
+            "t1",
+            "--role",
+            "dev",
+            "--candidate",
+            &c.tip,
+            "--fail-fast",
+            "--run",
+            first,
+            "--run",
+            &touch,
+        ]);
+        assert_eq!(exit, 0, "{err:?}");
+        assert_eq!(s(&out, &["verdict"]), expected);
+        assert_eq!(c.recorded_verdict(), expected);
+        assert_eq!(c.marker().exists(), expected == "pass");
+        let Value::Array(runs) = at(&out, &["runs"]) else {
+            panic!("missing runs")
+        };
+        assert_eq!(runs.len(), if expected == "pass" { 2 } else { 1 });
+    }
+}
+
 /// test_team.py CheckTest.test_exit_2_is_a_fail
 #[test]
 fn test_exit_2_is_a_fail() {
@@ -659,7 +693,11 @@ fn test_an_fsmonitor_that_reports_nothing_changed_is_not_trusted() {
         ],
     );
     git(&c.worktree, &["update-index", "--fsmonitor"]);
-    git(&c.worktree, &["status", "--porcelain"]);
+    // A status refresh can skip its optional index write under contention.
+    git(
+        &c.worktree,
+        &["update-index", "--fsmonitor-valid", "lib.py"],
+    );
     fs::write(c.worktree.join("lib.py"), "x = 9\n").expect("rewrite");
     assert_eq!(
         c.old_status(),

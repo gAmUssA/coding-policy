@@ -10,11 +10,23 @@ On a repair append the previous candidate, open finding IDs, original reports an
 
 - Read every report in full, including advisory feedback. Keep each source and its classification.
 - Require a blocker to name a failed criterion, a regression introduced by the change or a binding rule, with a reproducer or concrete evidence. Ask the originating reviewer once for missing evidence. Never downgrade an existing blocker yourself.
+- If the operator enabled decision advice and two reports on this candidate remain ambiguous after matching IDs and evidence, consult this procedure once before grouping them.
+
+  ```text
+  skills/rex-teamlead/references/decision-advice.md
+  ```
+
 - Assign stable IDs (F1, F2). Group duplicate symptoms only when the same failing behavior, conditions and smallest fix cover them. Keep each source's text verbatim under that ID. A group closes only when every blocking source clears it.
 - Keep unrelated improvements outside this change. Record them in a follow-up bean where enabled. Carry advisories to release. A disputed blocker stays open under `rules/review-severity.md`.
 - For a rejected finding, give the originating review role the rebuttal and evidence once. Require withdrawal or a specific counterexample. If the reviewer maintains the objection, present both claims and a recommendation to the operator. Pause implementation. Never send the dispute back for another rewrite.
 - On a changed candidate each required role verifies its open findings and the delta from the previous candidate, including affected callers and regressions. Keep all required checks and fresh verdicts on this tip. A new idea about unchanged code cannot expand the task.
 - Report a single update when the decision changes. Include criteria met, repair count and limit, open IDs, deferred scope, next action and any decision needed. A worker transition alone needs no extra update.
+
+## Review wait limit
+
+For each reviewer and tester assignment, announce a budget of two default `wait` calls before the first wait. The worker can keep running after the lead stops waiting. Run each wait in the background and yield. A timeout consumes one call, never a repair or an approval.
+
+On the first timeout report the role, candidate and remaining wait. Wait once more for that same assignment. On a second timeout, check `status` for a just-delivered report. If present, verify its verdict as usual. Otherwise report the pending role and candidate, stow a handoff with the exhausted wait count and next verification step, and stop without release. Keep the worker and worktree. On resume check for delivery first. Only an explicit operator request can extend an exhausted wait.
 
 ## Repair budget
 

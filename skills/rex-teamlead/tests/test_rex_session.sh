@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Outcome-based tests for skills/rex-teamlead/rex-session.sh.
 #
-# The script is copied into a temp plugin beside the real hooks/bounded-run.sh; a fake `rex`
+# The script is copied into a temp plugin without the hooks directory; a fake `rex`
 # named by REX_TEAM_REX_BIN stands in for the Rex server, the process boundary the script asks
 # (`rex whoami --json`). The harness drops `set -e` to aggregate results, so every fixture-setup
 # command is checked explicitly and aborts with a fatal diagnostic on failure
@@ -50,9 +50,8 @@ main() {
   TMP="$(mktemp -d -t rex-session-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
   PASS=0; FAIL=0
-  mkdir -p "$TMP/plugin/skills/rex-teamlead" "$TMP/plugin/hooks" || die "cannot create the plugin copy"
+  mkdir -p "$TMP/plugin/skills/rex-teamlead" || die "cannot create the plugin copy"
   cp "$repo/skills/rex-teamlead/rex-session.sh" "$TMP/plugin/skills/rex-teamlead/" || die "cannot copy rex-session.sh"
-  cp "$repo/hooks/bounded-run.sh" "$TMP/plugin/hooks/" || die "cannot copy bounded-run.sh"
   SESSION="$TMP/plugin/skills/rex-teamlead/rex-session.sh"
   REX="$TMP/rex"
   mk_rex "$REX" 'case "$*" in "whoami --json") printf "{\"session_count\": 3, \"session_id\": \"session:01abc-def\", \"block_id\": \"block:b1\"}\n" ;; *) exit 2 ;; esac'
@@ -100,9 +99,9 @@ main() {
   if [[ $RC -eq 1 && "$(jq -r '.error.code' <<<"$ERR")" == no_session ]]; then
     pass; else fail "5 no session_id: expected no_session (rc=$RC err=$ERR)"; fi
 
-  mk_rex "$TMP/rex-hang" 'sleep 30'
+  mk_rex "$TMP/rex-hang" 'sleep 30; echo done'
   REX="$TMP/rex-hang"; run_session REX_BLOCK=block:b1 REX_SESSION_BUDGET_SEC=1
-  if [[ $RC -eq 1 && "$(jq -r '.error.code' <<<"$ERR")" == whoami_failed ]]; then
+  if [[ $RC -eq 1 && "$(jq -r '.error.code' <<<"$ERR")" == whoami_failed && "$ERR" == *"exit 124"* ]]; then
     pass; else fail "5 hanging rex: expected whoami_failed after the deadline (rc=$RC err=$ERR)"; fi
 
   REX="$TMP/rex"; run_session REX_SESSION='session:a b'

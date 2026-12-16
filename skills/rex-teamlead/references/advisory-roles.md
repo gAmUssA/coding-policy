@@ -1,6 +1,6 @@
 # Designer and Architect
 
-The sequence behind `skills/rex-teamlead/SKILL.md` Steps 5 and 15. Both roles are
+The sequence behind `skills/rex-teamlead/SKILL.md` Step 5 and Steps 16–18. Both roles are
 read-only advisers: each spawns with `--read-only` and `--ref <sha>` from an agent kind other than the developer's,
 and never edits a file. `<cmd>` below is
 `bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh"`.
