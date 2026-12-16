@@ -147,8 +147,9 @@ earlier team sessions for ones that look idle or empty:
 skills/rex-teamlead/references/earlier-sessions.md
 ```
 
-- None found, or their state unknown: proceed silently
+- None found and the check complete: proceed silently
 - Some found: report them once with their full session ids, without waiting for an answer
+- Check incomplete or failed: say so in one line and proceed
 - Close one only as that reference's Close one section allows
 - Never close one automatically
 
