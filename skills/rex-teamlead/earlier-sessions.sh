@@ -18,7 +18,7 @@
 #           `state` is `idle` or `empty`. A session whose evidence is unavailable is left out of
 #           `sessions` and named in `incomplete`. A protected or busy session is in neither.
 #   stderr: `{"error":{"code","message"}}` on exit 1 or 2.
-#   exit  : 0 an answer, partial or whole; 1 jq is missing; 2 usage error.
+#   exit  : 0 an answer, partial or whole; 1 jq is missing or the script directory cannot be resolved; 2 usage error.
 #   effect: none. Runs only `board`, `status`, `rex whoami`, `rex ls`, `rex block ls` and the
 #           `process` and `program_status` block reads.
 set -euo pipefail
@@ -170,7 +170,7 @@ main() {
   if [[ -z "$repo" || -z "$task" || -z "$current" || ! "$CALL_SEC" =~ ^[1-9][0-9]*$ ]]; then usage; return 2; fi
   if [[ -n "$only" && ! "$only" =~ ^session:[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then usage; return 2; fi
   if ! command -v jq >/dev/null 2>&1; then
-    fail no_jq "jq not found — install jq to check for earlier team sessions, and go on with the round"
+    fail no_jq "jq not found — continue the round. To enable the session check on macOS, run brew install jq"
     return 1
   fi
   if ! HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; then

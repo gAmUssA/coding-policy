@@ -18,9 +18,13 @@ cleanup() { [[ -n "${TMP:-}" ]] && ! rm -rf "$TMP" && echo "warn: could not remo
 pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 
-# A call that outlived its deadline leaves its sleeping child alive.
+# An expired call must neither finish the sleep nor leave the sleeper running.
 expect_stopped() { # <name>
   local pid rc=0
+  if [[ -e "$TMP/hang.finished" ]]; then
+    fail "$1: the simulated hang finished before the deadline handler intervened"
+    rm "$TMP/hang.finished" || die "cannot clear the completion marker"
+  fi
   if [[ ! -f "$TMP/hang.pid" ]]; then fail "$1: the hanging call was never made"; return 0; fi
   pid="$(cat "$TMP/hang.pid")" || die "cannot read the hang pid"
   ps -p "$pid" >/dev/null || rc=$?
@@ -98,6 +102,14 @@ main() {
     cp "$repo/skills/rex-teamlead/earlier-sessions.sh" "$SCRIPT" || die "cannot copy earlier-sessions.sh"
   fi
 
+  OUT="$(env -i PATH="$skill" /bin/bash "$SCRIPT" --repo "$TMP" --task now --session session:now 2>"$TMP/err")"; RC=$?
+  if [[ $RC -eq 1 && -z "$OUT" ]] &&
+    jq -e '.error.code == "no_jq" and (.error.message | contains("brew install jq"))' "$TMP/err" >/dev/null; then
+    pass
+  else
+    fail "missing jq: expected exit 1, empty stdout and no_jq with an install command (rc=$RC out=$OUT)"
+  fi
+
   cat > "$TMP/answer" <<FAKE || die "could not write the fixture reader"
 answer() {
   local file="$FX/\$1"
@@ -106,6 +118,7 @@ answer() {
     sleep 30 &
     echo "\$!" > "$TMP/hang.pid"
     wait
+    : > "$TMP/hang.finished"
   fi
   cat "\$file"
 }
