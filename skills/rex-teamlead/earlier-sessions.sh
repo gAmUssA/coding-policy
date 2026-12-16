@@ -3,13 +3,16 @@
 #
 # A session is selected only when its full id is live in Rex, every usable task record naming it
 # has no open obligation and no workers and is not the current task, it is neither the current
-# session nor the lead's (rex-session.sh), and every block in it runs a plain shell in the
+# session nor the lead's, and every block in it runs a plain shell in the
 # foreground with no reported program status. Background jobs are not visible to this check.
+# Records of projects the board could not resolve (`repo` null) are not read.
+# Self-contained beside rex-team.sh: the released package ships skills/ without hooks/.
 #
 # Contract:
 #   argv  : --repo <path> --task <current task> --session <session id `up` returned>
 #           [--id <session:...>] to recheck that one session and no other.
-#   env   : REX_SESSION or REX_BLOCK (the lead's session, via rex-session.sh), REX_TEAM_REX_BIN
+#   env   : REX_SESSION, or REX_BLOCK to ask `rex whoami --json` for the lead's session; a worker
+#           (REX_TEAM_ROLE or REX_TEAM_TASK) has no lead session. REX_TEAM_REX_BIN
 #           (default `rex`), EARLIER_SESSIONS_CALL_SEC (deadline per external command, default 10).
 #   stdout: one JSON object, `{"sessions":[{"task","session","state"}],"incomplete":[<reason>]}`;
 #           `state` is `idle` or `empty`. A session whose evidence is unavailable is left out of
@@ -21,9 +24,13 @@
 set -euo pipefail
 
 CALL_SEC="${EARLIER_SESSIONS_CALL_SEC:-10}"
+POLL_SEC=0.1
+# Polls between SIGTERM and SIGKILL once a call is past its deadline.
+TERM_GRACE_POLLS=10
 SHELLS='["zsh","bash","fish","sh"]'
 REX="${REX_TEAM_REX_BIN:-rex}"
 HERE=""
+LEAD=""
 INCOMPLETE=()
 OUT=""
 
@@ -35,9 +42,54 @@ usage() {
   fail usage_error "usage: earlier-sessions.sh --repo <path> --task <task> --session <session> [--id session:<id>]"
 }
 
+# A zombie has exited and holds no pipe; an unreadable process table counts as running.
+group_running() { # <pgid>
+  local table rc=0
+  if ! table="$(ps -A -o pgid= -o stat=)"; then return 0; fi
+  awk -v g="$1" '$1 == g && $2 !~ /^Z/ { found = 1 } END { exit !found }' <<<"$table" || rc=$?
+  [[ $rc -ne 1 ]]
+}
+
+# Runs a command in its own process group, so the deadline also stops what it spawned.
+bounded() { # <command> [args...]
+  local pid rc=0 start=$SECONDS i
+  set -m
+  "$@" </dev/null &
+  pid=$!
+  set +m
+  while group_running "$pid"; do
+    if (( SECONDS - start > CALL_SEC )); then
+      if kill -TERM -- "-$pid"; then
+        for (( i = 0; i < TERM_GRACE_POLLS; i++ )); do
+          group_running "$pid" || return 124
+          sleep "$POLL_SEC"
+        done
+      fi
+      if group_running "$pid" && ! kill -KILL -- "-$pid"; then return 125; fi
+      return 124
+    fi
+    sleep "$POLL_SEC"
+  done
+  wait "$pid" || rc=$?
+  return "$rc"
+}
+
 # Runs a read under the deadline into OUT; non-zero when it failed or ran late.
 ask() { # <command> [args...]
-  OUT="$(bash "${HERE}/../../hooks/bounded-run.sh" "$CALL_SEC" "$@" </dev/null 2>/dev/null)"
+  OUT="$(bounded "$@" 2>/dev/null)"
+}
+
+resolve_lead() {
+  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK+x}" ]]; then return 1; fi
+  local session="${REX_SESSION:-}"
+  if [[ -n "$session" ]]; then
+    [[ "$session" =~ ^(session:)?[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+    LEAD="session:${session#session:}"
+    return 0
+  fi
+  [[ -n "${REX_BLOCK:-}" ]] || return 1
+  ask "$REX" whoami --json || return 1
+  LEAD="$(jq -er '.session_id | select(type == "string" and test("^session:[A-Za-z0-9][A-Za-z0-9._-]*$"))' <<<"$OUT" 2>/dev/null)"
 }
 
 # Prints idle, empty, protected or unknown for one live session.
@@ -76,14 +128,14 @@ classify() { # <session> <rows json> <task>
   fi
   if [[ -z "$blocks" ]]; then echo empty; return 0; fi
   while IFS= read -r block; do
-    if ! ask "$REX" block call --block "$block" process; then echo unknown; return 0; fi
+    if ! ask "$REX" block call --session "$session" --block "$block" process; then echo unknown; return 0; fi
     if ! verdict="$(jq -r --argjson shells "$SHELLS" '.foreground.name as $n
         | if ($n | type) != "string" then "unknown"
           elif any($shells[]; . == $n) then "clear" else "protected" end' <<<"$OUT" 2>/dev/null)"; then
       echo unknown; return 0
     fi
     if [[ "$verdict" != clear ]]; then echo "${verdict:-unknown}"; return 0; fi
-    if ! ask "$REX" block call --block "$block" program_status; then echo unknown; return 0; fi
+    if ! ask "$REX" block call --session "$session" --block "$block" program_status; then echo unknown; return 0; fi
     if ! verdict="$(jq -r 'if (.records | type) != "array" then "unknown"
         elif .records == [] then "clear" else "protected" end' <<<"$OUT" 2>/dev/null)"; then
       echo unknown; return 0
@@ -126,13 +178,14 @@ main() {
     return 1
   fi
 
-  local resolved lead rows live unreadable
-  if ! resolved="$(bash "${HERE}/rex-session.sh" 2>/dev/null)" || ! lead="$(jq -r '.session' <<<"$resolved")"; then
+  local rows live unreadable
+  if ! resolve_lead; then
     INCOMPLETE+=("the lead's own session is unknown")
     answer '[]'; return 0
   fi
   if ! ask bash "${HERE}/rex-team.sh" board --project "$repo" ||
-    ! rows="$(jq -c '[.projects[] | if (.tasks | type) == "array" then .tasks[] else error("shape") end]' <<<"$OUT" 2>/dev/null)"; then
+    ! rows="$(jq -c '[.projects[] | select(.repo != null)
+      | if (.repo | type) == "string" and (.tasks | type) == "array" then .tasks[] else error("shape") end]' <<<"$OUT" 2>/dev/null)"; then
     INCOMPLETE+=("the project's task records could not be read")
     answer '[]'; return 0
   fi
@@ -149,7 +202,7 @@ main() {
   fi
 
   local candidates session state selected='[]'
-  candidates="$(jq -r --argjson live "$live" --arg current "$current" --arg lead "$lead" --arg only "$only" '
+  candidates="$(jq -r --argjson live "$live" --arg current "$current" --arg lead "$LEAD" --arg only "$only" '
     [.[].session] | unique | .[]
     | select(. as $s | any($live[]; . == $s))
     | select(. != $current and . != ("session:" + ($current | ltrimstr("session:"))) and . != $lead)

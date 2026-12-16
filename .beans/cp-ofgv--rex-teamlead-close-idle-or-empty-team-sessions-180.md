@@ -7,7 +7,7 @@ priority: normal
 tags:
     - gh-180
 created_at: 2026-12-08T23:52:25Z
-updated_at: 2026-12-16T04:37:01Z
+updated_at: 2026-12-16T05:01:07Z
 ---
 
 Tracked in https://github.com/gAmUssA/coding-policy/issues/180 — the issue holds the detail and discussion.
@@ -23,3 +23,5 @@ Tracked in https://github.com/gAmUssA/coding-policy/issues/180 — the issue hol
 - Decision: no automatic closing. An idle-looking session can hold background jobs or work the operator wants to come back to, the check cannot see either, and `rex session kill` ends every program irreversibly. Closing needs an explicit yes for a particular session id, a fresh eligibility check and the warning. The Step 2 and Step 23 offers are separate.
 
 - [x] Move earlier-session selection into a tested read-only script
+
+- [x] Fix packaged layout, session-scoped block reads and unresolved-project rows
