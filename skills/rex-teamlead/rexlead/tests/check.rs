@@ -693,7 +693,11 @@ fn test_an_fsmonitor_that_reports_nothing_changed_is_not_trusted() {
         ],
     );
     git(&c.worktree, &["update-index", "--fsmonitor"]);
-    git(&c.worktree, &["status", "--porcelain"]);
+    // A status refresh can skip its optional index write under contention.
+    git(
+        &c.worktree,
+        &["update-index", "--fsmonitor-valid", "lib.py"],
+    );
     fs::write(c.worktree.join("lib.py"), "x = 9\n").expect("rewrite");
     assert_eq!(
         c.old_status(),
