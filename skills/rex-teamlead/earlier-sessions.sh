@@ -18,15 +18,12 @@
 #           `state` is `idle` or `empty`. A session whose evidence is unavailable is left out of
 #           `sessions` and named in `incomplete`. A protected or busy session is in neither.
 #   stderr: `{"error":{"code","message"}}` on exit 1 or 2.
-#   exit  : 0 an answer, partial or whole; 1 jq is missing or the script directory cannot be resolved; 2 usage error.
+#   exit  : 0 an answer, partial or whole; 1 jq is missing or the script directory or rex-session.sh is unavailable; 2 usage error.
 #   effect: none. Runs only `board`, `status`, `rex whoami`, `rex ls`, `rex block ls` and the
 #           `process` and `program_status` block reads.
 set -euo pipefail
 
 CALL_SEC="${EARLIER_SESSIONS_CALL_SEC:-10}"
-POLL_SEC=0.1
-# Polls between SIGTERM and SIGKILL once a call is past its deadline.
-TERM_GRACE_POLLS=10
 SHELLS='["zsh","bash","fish","sh"]'
 REX="${REX_TEAM_REX_BIN:-rex}"
 HERE=""
@@ -42,54 +39,9 @@ usage() {
   fail usage_error "usage: earlier-sessions.sh --repo <path> --task <task> --session <session> [--id session:<id>]"
 }
 
-# A zombie has exited and holds no pipe; an unreadable process table counts as running.
-group_running() { # <pgid>
-  local table rc=0
-  if ! table="$(ps -A -o pgid= -o stat=)"; then return 0; fi
-  awk -v g="$1" '$1 == g && $2 !~ /^Z/ { found = 1 } END { exit !found }' <<<"$table" || rc=$?
-  [[ $rc -ne 1 ]]
-}
-
-# Runs a command in its own process group, so the deadline also stops what it spawned.
-bounded() { # <command> [args...]
-  local pid rc=0 start=$SECONDS i
-  set -m
-  "$@" </dev/null &
-  pid=$!
-  set +m
-  while group_running "$pid"; do
-    if (( SECONDS - start > CALL_SEC )); then
-      if kill -TERM -- "-$pid"; then
-        for (( i = 0; i < TERM_GRACE_POLLS; i++ )); do
-          group_running "$pid" || return 124
-          sleep "$POLL_SEC"
-        done
-      fi
-      if group_running "$pid" && ! kill -KILL -- "-$pid"; then return 125; fi
-      return 124
-    fi
-    sleep "$POLL_SEC"
-  done
-  wait "$pid" || rc=$?
-  return "$rc"
-}
-
 # Runs a read under the deadline into OUT; non-zero when it failed or ran late.
 ask() { # <command> [args...]
-  OUT="$(bounded "$@" 2>/dev/null)"
-}
-
-resolve_lead() {
-  if [[ -n "${REX_TEAM_ROLE:-}" || -n "${REX_TEAM_TASK+x}" ]]; then return 1; fi
-  local session="${REX_SESSION:-}"
-  if [[ -n "$session" ]]; then
-    [[ "$session" =~ ^(session:)?[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
-    LEAD="session:${session#session:}"
-    return 0
-  fi
-  [[ -n "${REX_BLOCK:-}" ]] || return 1
-  ask "$REX" whoami --json || return 1
-  LEAD="$(jq -er '.session_id | select(type == "string" and test("^session:[A-Za-z0-9][A-Za-z0-9._-]*$"))' <<<"$OUT" 2>/dev/null)"
+  OUT="$(rex_bounded_read "$CALL_SEC" "$@" 2>/dev/null)"
 }
 
 # Prints idle, empty, protected or unknown for one live session.
@@ -179,7 +131,14 @@ main() {
   fi
 
   local rows live unreadable
-  if ! resolve_lead; then
+  # shellcheck source=skills/rex-teamlead/rex-session.sh
+  if ! source "$HERE/rex-session.sh"; then
+    fail no_dir "cannot load rex-session.sh — restore the complete Rex skill"
+    return 1
+  fi
+  local resolved
+  if ! resolved="$(REX_SESSION_BUDGET_SEC="$CALL_SEC" rex_resolve_session 2>/dev/null)" ||
+    ! LEAD="$(jq -er '.session' <<<"$resolved")"; then
     INCOMPLETE+=("the lead's own session is unknown")
     answer '[]'; return 0
   fi
