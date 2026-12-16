@@ -5,7 +5,7 @@ status: completed
 type: task
 priority: normal
 created_at: 2026-12-16T05:02:29Z
-updated_at: 2026-12-16T06:20:50Z
+updated_at: 2026-12-16T06:34:44Z
 ---
 
 The cp-ofgv convergence pilot spent 487 and 479 seconds running the local suite on the first two candidates, including one with a missing diagnostic tool. A single independent review took nearly ten minutes. A cap on writer repairs does not bound time spent waiting or repeating verification. The reviewer found two reproducible defects. Preserve independent verification.
@@ -20,3 +20,5 @@ Authority to final tester verdict took 54m41s, from 04:18:24 to 05:13:05 UTC. Th
 ## Summary of Changes
 
 Added opt-in fail-fast execution, quick checks first, and a visible limit of two default waits per review or test assignment. A timeout never counts as approval. The new CLI test failed on the old parser, then all 65 check integration tests passed. The ordinary command still runs every check.
+
+Clarified that Steps 17 and 19 only borrow non-timeout recovery from the developer wait, so its repeat instruction cannot override the review limit.

@@ -477,8 +477,8 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <review-role>
 ```
 
 Apply the review wait limit in `skills/rex-teamlead/references/convergence.md`.
-Run it and route `blocked`, `error` and an undelivered report as in Step 8
-(background, then yield), with the correction brief through Step 13. On
+Run in the background and yield. For outcomes other than timeout or delivery,
+follow Step 8, with the correction brief through Step 13. On
 `delivered: true`, proceed immediately to Step 18.
 
 ## Step 18 — Collect Review Findings
@@ -506,8 +506,8 @@ bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" wait --task <task> --role <test-role>
 ```
 
 Apply the review wait limit in `skills/rex-teamlead/references/convergence.md`.
-Run it and route `blocked`, `error` and an undelivered report as in Step 8
-(background, then yield), with the correction brief through Step 16. On `delivered: true`, proceed
+Run in the background and yield. For outcomes other than timeout or delivery,
+follow Step 8, with the correction brief through Step 16. On `delivered: true`, proceed
 immediately to Step 20.
 
 ## Step 20 — Decide the Candidate
