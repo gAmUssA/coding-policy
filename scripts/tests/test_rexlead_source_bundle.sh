@@ -206,7 +206,7 @@ main() {
         { printf 'rexlead-source 999\n' && tail -n "+2" "$good"; } > "$plugin/rexlead-source.txt" || die "could not write the format bundle" ;;
     esac
     run "$plugin" "$TMP/h-$case_name" "$fake:$base_path"
-    if [[ $RC -eq 1 && -z "$OUT" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] && error_names setup_error "is damaged" && error_names setup_error "tessl install gamussa/coding-policy" \
+    if [[ $RC -eq 1 && -z "$OUT" && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 1 ]] && error_names setup_error "is damaged" && error_names setup_error "acr realize" \
       && ! published "$TMP/h-$case_name" && [[ ! -e "$TMP/escaped" ]]; then
       pass; else fail "$case_name bundle: expected a damaged-bundle setup_error and nothing published, got rc=$RC out=$OUT err=$ERR"; fi
   done
@@ -226,7 +226,7 @@ main() {
   plugin="$TMP/p9"; mkdir -p "$plugin" || die "could not create $plugin"
   cp "$SKILL/build-rexlead.sh" "$plugin/" || die "could not copy the script"
   run "$plugin" "$TMP/h9" "$fake:$base_path"
-  if [[ $RC -eq 1 && -z "$OUT" ]] && error_names setup_error "rexlead-source.txt" && error_names setup_error "tessl install gamussa/coding-policy"; then
+  if [[ $RC -eq 1 && -z "$OUT" ]] && error_names setup_error "rexlead-source.txt" && error_names setup_error "acr realize"; then
     pass; else fail "neither: expected setup_error naming the bundle and the reinstall, got rc=$RC out=$OUT err=$ERR"; fi
 
   # 12. An unreadable bundle is one JSON error (skipped for root, which reads anything).
