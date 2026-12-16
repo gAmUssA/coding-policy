@@ -5,6 +5,17 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 3.22.0 — 2026-12-16
+
+### Added
+
+- Offer opt-in duplicate checks in both report orders using local Liquid or Decider. Require scoped approval for hosted screenshot comparisons (ADR 0075).
+- Show per-command checks, verdicts, repair counts and optional decision and release observations on the read-only Rex board for Trellis (ADR 0076).
+
+### Fixed
+
+- Resolve relative Rex state directories even when their parent name is a find operator.
+
 ## 3.21.0 — 2026-12-16
 
 ### Added
