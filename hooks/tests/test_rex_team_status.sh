@@ -178,6 +178,12 @@ printf '#!/bin/sh\necho listed\n' > "$TMP/fakefind/find" || die "cannot write th
 chmod +x "$TMP/fakefind/find" || die "cannot chmod the find stub"
 check_run "cold, a parent whose listing names the missing directory (find stub)" "$COLD" run "$TMP/listed-parent/records" PATH="$TMP/fakefind:$PATH"
 check_run "cold, a parent whose listing does not name it (real find)" "" run "$TMP/listed-parent/records"
+mkdir "$TMP/!" || die "cannot create the operator-named parent"
+relative_parent() (
+  cd "$TMP" || exit 1
+  run "!/records"
+)
+check_run "cold, missing directory under a relative parent named !" "" relative_parent
 # A directory the parent lists but nobody may stat (macOS deny-readattr ACL) is not absent.
 OS="$(uname -s)" || die "cannot read the host OS with uname -s"
 if [[ "$OS" == Darwin ]]; then
