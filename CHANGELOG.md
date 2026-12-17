@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.1.0 — 2026-12-17
+
+### Added
+
+- Enroll owned repositories in a local Rex policy review with Claude or Grok. The release watcher checks the verdict against the current PR base and head ([ADR 0077](docs/adr/0077-local-policy-review.md)).
+
 ## 4.0.0 — 2026-12-17
 
 ### Added
