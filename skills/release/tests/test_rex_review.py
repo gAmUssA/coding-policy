@@ -150,7 +150,7 @@ echo '{response}'""")
         self.assertIn("committed rule", (self.cwd / "evidence").read_text())
         self.assertNotIn("uncommitted policy", (self.cwd / "evidence").read_text())
 
-    def test_installed_references(self) -> None:
+    def install_fixture(self) -> None:
         prefix = "acr__gamussa__coding-policy__"
         root = self.cwd / "installed" / "skills"
         installed = root / (prefix + "release")
@@ -162,6 +162,25 @@ echo '{response}'""")
                      "references/ci-safety-details.md", "references/rex-review.md"):
             (installed / name).write_bytes((WATCH.parent / name).read_bytes())
         self.watcher = installed / WATCH.name
+
+    def test_untracked_installed_rule_block(self) -> None:
+        self.install_fixture()
+        (self.cwd / "AGENTS.md").write_text(
+            "private preamble\n<!-- acr:begin id=abc source=github:gamussa/coding-policy adapter=codex -->\n"
+            "## ACR package: github:gamussa/coding-policy\ninstalled rules\n<!-- acr:end id=abc -->\nprivate footer")
+        self.assertEqual("ready", self.watch())
+        evidence = (self.cwd / "evidence").read_text()
+        self.assertIn("installed rules", evidence)
+        self.assertNotIn("private preamble", evidence)
+        self.assertNotIn("private footer", evidence)
+
+    def test_missing_policy_block(self) -> None:
+        self.install_fixture()
+        self.watch(rc=2)
+        self.assertFalse((self.cwd / "calls").exists())
+
+    def test_installed_references(self) -> None:
+        self.install_fixture()
         (self.cwd / "AGENTS.md").write_text("## ACR package: github:gamussa/coding-policy")
         self.git("add", "AGENTS.md")
         self.commit("review me again")

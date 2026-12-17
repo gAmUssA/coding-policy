@@ -64,7 +64,7 @@ Otherwise proceed immediately to Step 3.
 
 For guidance alone proceed immediately to Step 4.
 
-For explicit local review enrollment, verify repository ownership and permission to send the change and policy to the chosen provider. Install the marker from the trusted skill. Preserve an existing file and verify its contents.
+For explicit local review enrollment, verify repository ownership and permission to send the change and policy to the chosen provider. Use a trusted policy checkout or an ACR installation with the policy realized for Codex or Claude. Verify any existing marker against the template and preserve it. Only for a missing marker, run these commands.
 
 ```bash
 mkdir -p .github/workflows

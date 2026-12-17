@@ -3,7 +3,7 @@
 
 Usage: rex-review.py claude|grok OWNER REPO PR BASE_SHA HEAD_SHA
 Exit 0: one JSON verdict, including BLOCK. Exit 2: no usable verdict.
-The caller supplies verified PR identity. Only committed text enters the packet.
+The caller supplies verified PR identity. Use committed changes and trusted policy text.
 """
 import json
 import os
@@ -30,6 +30,22 @@ def git(*args: str) -> str:
         ["git", "--no-replace-objects", *args], check=True, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, timeout=30,
     ).stdout.decode()
+
+
+def installed_policy() -> str:
+    # ACR can realize rules outside Git. Read only this package in the trusted installation.
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        source = HERE.parents[2] / name
+        if not HERE.name.startswith("acr__") or source.is_symlink() or not source.is_file():
+            continue
+        match = re.search(
+            r"^<!-- acr:begin id=([0-9a-f]+) source=github:gamussa/coding-policy [^\n]* -->\n"
+            r"(## ACR package: github:gamussa/coding-policy\n.+?)^<!-- acr:end id=\1 -->",
+            source.read_text(), re.MULTILINE | re.DOTALL,
+        )
+        if match:
+            return match[2]
+    raise ReviewError("Run acr realize for Codex or Claude in the trusted install, or use a coding-policy checkout.")
 
 
 def packet(owner: str, repo: str, pr: str, base: str, head: str) -> str:
@@ -65,7 +81,7 @@ def packet(owner: str, repo: str, pr: str, base: str, head: str) -> str:
         if (root / "rules/ci-safety.md").is_file():
             parts.extend(p.read_text() for p in sorted((root / "rules").glob("*.md")))
         elif "## ACR package: github:gamussa/coding-policy" not in "\n".join(parts[2:]):
-            raise ReviewError("Realize the policy in AGENTS.md or use a trusted coding-policy checkout.")
+            parts.append(installed_policy())
         for name in ("ci-safety-details.md", "rex-review.md"):
             parts.append((HERE / "references" / name).read_text())
         for name in ("release", "onboard-repo", "rex-teamlead"):

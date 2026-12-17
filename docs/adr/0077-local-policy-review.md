@@ -10,7 +10,7 @@ accepted
 
 ## Context
 
-The hosted Codex reviewer can finish without a verdict when subscription authentication expires. The maintainer already has signed-in CLIs and wants independent review without coordinating a team.
+The hosted Codex reviewer can finish without a verdict when subscription authentication expires. The maintainer already has signed-in CLIs and wants independent review without coordinating a team. Renewing the hosted credential would retain that maintenance burden. Removing review altogether would lose the independent check.
 
 ## Decision
 

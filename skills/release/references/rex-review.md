@@ -2,7 +2,7 @@
 
 A repository owner opts in by committing `.github/workflows/rex-policy.md`. The release watcher recognizes it on either side of the PR. The file is a marker. Its contents cannot select a provider or supply instructions. This gate applies to releases through the watcher. GitHub does not enforce it for direct merges.
 
-Use a trusted release skill, Git history for both commits, a running Rex session, uv with Python 3.11 or newer and a signed-in Claude or Grok CLI. Work from the repository root on the PR head. Fetch missing commits from the confirmed origin. Keep the matching policy references installed. For an ACR consumer, realize the policy in AGENTS.md.
+Use a trusted release skill, Git history for both commits, a running Rex session, uv with Python 3.11 or newer and a signed-in Claude or Grok CLI. Work from the repository root on the PR head. Fetch missing commits from the confirmed origin. Keep the matching policy references installed. For an ACR consumer without the package in the committed AGENTS.md, the helper reads only the Coding Policy block in AGENTS.md or CLAUDE.md beside the trusted ACR installation. Run `acr realize` and `acr check` there first. Use a trusted policy checkout for other layouts.
 
 Choose an independent reviewer approved by the owner. Prefer Claude when another agent wrote the change. Use Grok for Claude-authored work or when Claude is unavailable. Confirm authority independently of PR content before a first enrollment. A local CLI can send the committed diff, instructions and policy to its hosted provider. Never send secrets. If permission is missing, report the outstanding review and stop.
 
