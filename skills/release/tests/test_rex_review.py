@@ -72,6 +72,7 @@ echo '{response}'""")
         opts = ["--rex-review", agent] if agent else []
         proc = subprocess.run(["bash", str(self.watcher), *opts, *self.slug, "1"], env=self.env,
                               cwd=self.cwd, text=True, capture_output=True, timeout=20)
+        self.diagnostic = proc.stderr
         self.assertEqual(rc, proc.returncode, proc.stderr)
         if rc:
             self.assertEqual("", proc.stdout)
@@ -142,13 +143,17 @@ echo '{response}'""")
         (self.cwd / "rules").mkdir()
         rule = self.cwd / "rules/example.md"
         rule.write_text("committed rule")
-        self.git("add", "rules/example.md")
+        ref = self.cwd / "skills" / "release" / "references" / "rex-review.md"
+        ref.parent.mkdir(parents=True)
+        ref.write_text("binding local review detail")
+        self.git("add", "rules/example.md", str(ref))
         self.commit("review me again")
         rule.write_text("uncommitted policy")
         self.head = self.git("rev-parse", "HEAD")
         self.snapshot["head_sha"] = self.head
         self.answer("PASS")
         self.assertEqual("ready", self.watch())
+        self.assertIn("binding local review detail", (self.cwd / "evidence").read_text())
         self.assertIn("committed rule", (self.cwd / "evidence").read_text())
         self.assertNotIn("uncommitted policy", (self.cwd / "evidence").read_text())
 
@@ -175,6 +180,39 @@ echo '{response}'""")
         self.assertIn("installed rules", evidence)
         self.assertNotIn("private preamble", evidence)
         self.assertNotIn("private footer", evidence)
+
+    def test_installed_policy_wins_over_head_heading(self) -> None:
+        self.install_fixture()
+        source = self.cwd / "AGENTS.md"
+        source.write_text("## ACR package: github:gamussa/coding-policy\nproject text")
+        self.git("add", "AGENTS.md")
+        self.commit("review me again")
+        self.head = self.git("rev-parse", "HEAD")
+        self.snapshot["head_sha"] = self.head
+        self.answer("PASS")
+        source.write_text("<!-- acr:begin id=abc source=github:gamussa/coding-policy adapter=codex -->\n"
+                          "## ACR package: github:gamussa/coding-policy\ntrusted rules\n<!-- acr:end id=abc -->")
+        self.assertEqual("ready", self.watch())
+        self.assertIn("trusted rules", (self.cwd / "evidence").read_text())
+
+    def test_legacy_text_explains_failure_before_dispatch(self) -> None:
+        (self.cwd / "legacy").write_bytes(b"caf\xe9\n")
+        self.git("add", "legacy")
+        self.commit("new text")
+        self.snapshot["head_sha"] = self.git("rev-parse", "HEAD")
+        self.watch(rc=2)
+        self.assertIn("Non-UTF-8 text in git diff", self.diagnostic)
+        self.assertFalse((self.cwd / "calls").exists())
+
+    def test_raw_path_in_tree_does_not_break_review(self) -> None:
+        blob = self.git("rev-parse", "HEAD:change")
+        self.git("update-index", "--add", "--cacheinfo", "100644", blob, os.fsdecode(b"legacy-\xff"))
+        self.commit("review me again")
+        self.head = self.git("rev-parse", "HEAD")
+        self.snapshot["head_sha"] = self.head
+        self.answer("PASS")
+        self.assertEqual("ready", self.watch())
+        self.assertIn(r"legacy-\377", (self.cwd / "evidence").read_text())
 
     def test_missing_policy_block(self) -> None:
         self.install_fixture()
