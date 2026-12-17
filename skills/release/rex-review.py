@@ -116,7 +116,7 @@ def command(agent: str, head: str, evidence: str) -> tuple[list[str], str]:
         path = Path(f"part-{len(names):03}.txt")
         path.write_text(evidence[i:i + PART])
         names.append(path.name)
-    return ["grok", "--permission-mode", "plan", "--disable-web-search", "--no-memory", "--no-subagents",
+    return ["grok", "--sandbox", "enabled", "--permission-mode", "plan", "--disable-web-search", "--no-memory", "--no-subagents",
             "--tools", "Read", "--max-turns", str(len(names) + 4),
             "-p", prompt + " Use only Read on every file in this list: " + ", ".join(names)], ""
 

@@ -58,7 +58,9 @@ exit 1""")
 
     def answer(self, verdict: str, agent: str = "claude", summary: str = "Checked rules") -> None:
         response = json.dumps(dict(head=self.head, verdict=verdict, summary=summary))
-        check = 'grep -q "review me"' if agent == "claude" else 'grep -q "review me" part-*.txt'
+        check = 'grep -q "review me"' if agent == "claude" else (
+            '[[ " $* " == *" --sandbox enabled "* && " $* " == *" --tools Read "* ]]\n'
+            'grep -q "review me" part-*.txt')
         self.script(agent, f"""test -z "$GH_TOKEN"
 test ! -e .git
 {check}
