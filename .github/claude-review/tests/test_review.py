@@ -120,6 +120,18 @@ class ReviewTest(unittest.TestCase):
     def review(self):
         return reviewer.review_pr("o", "r", "1", "main")
 
+    def test_large_diff_is_bounded_and_disclosed(self):
+        with patch.object(reviewer, "run", side_effect=["🔥" * 100000, "M\ta.py\n" * 8000]) as git:
+            prompt, partial = reviewer.review_prompt("Title", HERE, "base...head")
+        self.assertTrue(partial)
+        self.assertIn("--irreversible-delete", git.call_args_list[0].args[0])
+        self.assertIn("a.py", prompt)
+        self.assertIn("🔥", prompt)
+        self.assertLessEqual(len(prompt.encode()), reviewer.PROMPT_BYTES)
+        with patch.object(reviewer, "review_prompt", return_value=(prompt, True)):
+            self.review()
+        self.assertIn("Coverage note", self.posts[0]["body"])
+
     def test_subscription_review_has_no_customizations_or_execution_tools(self):
         result = self.review()
         args, env, prompt = self.claude_calls[0]
@@ -234,6 +246,7 @@ class FailureDiagnosticsTest(unittest.TestCase):
             ("model_not_found: private-source", "model unavailable"),
             ("unknown option '--private-source'", "CLI argument rejected"),
             ("ECONNRESET private-source", "network or TLS failure"),
+            ("Prompt is too long: private-source", "exceeds the input limit"),
             ("unexpected private-source secret-token", "unclassified CLI failure"),
         )
         for output, expected in cases:
