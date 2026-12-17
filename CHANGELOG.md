@@ -5,6 +5,16 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.0.0 — 2026-12-17
+
+### Added
+
+- Initialize Beans and propose an evidenced build record during first project onboarding. Keep guidance refreshes independent (ADR 0074).
+
+### Changed
+
+- Complete the ACR migration, retire Tessl hooks and registry helpers, and keep blocking hooks specific to native Claude Code and Codex installs (ADR 0073).
+
 ## 3.22.0 — 2026-12-16
 
 ### Added
