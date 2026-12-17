@@ -24,7 +24,7 @@
 # inline comments is a complete review) and does NOT key off any hand-picked
 # run/comment/check id.
 #
-# Usage: watch-pr-reviews.sh [--local-checks-head <sha>] <owner> <repo> <pr-number>
+# Usage: watch-pr-reviews.sh [--rex-review claude|grok] [--local-checks-head <sha>] <owner> <repo> <pr-number>
 #   --local-checks-head  passed through to poll-pr-reviews.sh: the SHA on which
 #                        the caller ran the repository's relevant checks green
 #                        from a clean checkout (see skills/release/SKILL.md)
@@ -70,6 +70,7 @@
 #                                      An advisory lane never produces this
 #                                      result. Address and re-push.
 #   rc 0, result "ci_failure"        — a check failed. Fix and re-push.
+#   rc 0, result "local_review_required" — enrolled, needs --rex-review.
 #   rc 0, result "dirty"             — branch conflicts with the base; GitHub
 #                                      skipped the pull_request: workflows.
 #                                      Rebase, resolve, force-push, re-run.
@@ -142,18 +143,21 @@ OWED_ABSENT_JQ='
   | length > 0'
 
 main() {
-  local local_checks_head=""
+  local local_checks_head="" rex_agent="" rex_result="" base head
   local -a positional=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --rex-review)
+        [[ "${2:-}" =~ ^(claude|grok)$ ]] || { echo "error: use --rex-review claude or --rex-review grok" >&2; exit 2; }
+        rex_agent="$2"; shift 2 ;;
       --local-checks-head)
-        [[ $# -ge 2 ]] || { echo "usage: $0 [--local-checks-head <sha>] <owner> <repo> <pr-number>" >&2; exit 2; }
+        [[ $# -ge 2 ]] || { echo "usage: $0 [--rex-review claude|grok] [--local-checks-head <sha>] <owner> <repo> <pr-number>" >&2; exit 2; }
         local_checks_head="$2"; shift 2 ;;
       *) positional+=("$1"); shift ;;
     esac
   done
   if [[ ${#positional[@]} -ne 3 ]]; then
-    echo "usage: $0 [--local-checks-head <sha>] <owner> <repo> <pr-number>" >&2
+    echo "usage: $0 [--rex-review claude|grok] [--local-checks-head <sha>] <owner> <repo> <pr-number>" >&2
     exit 2
   fi
   if [[ -n "$local_checks_head" && ! "$local_checks_head" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
@@ -245,6 +249,40 @@ main() {
     if [[ "$stale_dismissable" == "true" && "$blocks_known" == "true" \
           && "$mergeable" == "MERGEABLE" && "$owed_absent" == "false" ]]; then
       emit_and_exit "stale_review_block" "$attempts" "$elapsed" "$snapshot" 0
+    fi
+
+    # Review once per watch. Re-read GitHub before trusting the result on either path.
+    if [[ -n "$rex_result" ]]; then
+      snapshot=$(jq -e --argjson review "$rex_result" '
+        select(.enrollment["rex-policy"].eligible == true and .head_sha == $review.head and .base_sha == $review.base)
+        | .local_review = $review' <<<"$snapshot") || {
+        echo "error: review target changed. Check the PR and restart the watch." >&2
+        exit 2
+      }
+    elif jq -e '.enrollment["rex-policy"].enrolled == true' <<<"$snapshot" >/dev/null; then
+      if ! jq -e '.enrollment["rex-policy"].eligible == true' <<<"$snapshot" >/dev/null; then
+        echo "error: Rex review requires an owned same-repository PR. Verify owner and head." >&2
+        exit 2
+      fi
+      if [[ -z "$rex_agent" ]]; then
+        emit_and_exit "local_review_required" "$attempts" "$elapsed" "$snapshot" 0
+      fi
+      base=$(jq -r '.base_sha' <<<"$snapshot")
+      head=$(jq -r '.head_sha' <<<"$snapshot")
+      rex_result=$(uv run --no-project --no-python-downloads --python '>=3.11' python -I \
+        "$SCRIPT_DIR/rex-review.py" "$rex_agent" "$owner" "$repo" "$pr" "$base" "$head") || exit 2
+      if ! jq -e --arg head "$head" --arg base "$base" --arg agent "$rex_agent" \
+          --arg slug "$owner/$repo" --arg pr "$pr" '
+          .head == $head and .base == $base and .agent == $agent and .repo == $slug and .pr == $pr
+          and (.verdict | IN("PASS","BLOCK")) and (.summary | strings | length > 0)' <<<"$rex_result" >/dev/null; then
+        echo "error: unverified Rex verdict. Check the installed release skill." >&2
+        exit 2
+      fi
+      if [[ $(jq -r '.verdict' <<<"$rex_result") == BLOCK ]]; then
+        snapshot=$(jq --argjson review "$rex_result" '.local_review = $review' <<<"$snapshot")
+        emit_and_exit "changes_requested" "$attempts" "$elapsed" "$snapshot" 0
+      fi
+      continue
     fi
 
     # Hosted ready: mergeable, CI green, every owed lane has posted a verdict

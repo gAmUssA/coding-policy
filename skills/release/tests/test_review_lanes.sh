@@ -64,19 +64,16 @@ t_config_shape() {
   assert_eq "claude workflow path" "null" "$(jq -r '.["claude-quality"].workflow_path' <<<"$cfg")"
 }
 
-# The Codex lane is enrolled by its workflow file and observed by its check
-# name; a renamed or moved workflow would silently stop the watcher waiting
-# for it. The consumer template must carry the same name.
-t_codex_workflow_matches_the_shipped_workflow() {
-  local root cfg path name tname
+# This repository uses Rex. Hosted consumers still need a matching workflow.
+t_policy_enrollment() {
+  local root cfg path name
   root="$(cd "$(dirname "$SCRIPT")/../.." && pwd)"
   cfg=$(bash "$SCRIPT") || return 1
   path=$(jq -r '.["codex-policy"].workflow_path' <<<"$cfg")
-  [[ -f "${root}/${path}" ]] || { echo "    FAIL: no workflow at ${root}/${path}" >&2; return 1; }
-  name=$(sed -n 's/^name: //p' "${root}/${path}") || return 1
-  tname=$(sed -n 's/^name: //p' "${root}/skills/onboard-repo/templates/review-codex.yml.md") || return 1
-  assert_eq "workflow name" "$name" "$(jq -r '.["codex-policy"].workflow' <<<"$cfg")" || return 1
-  assert_eq "template workflow name" "$name" "$tname"
+  [[ ! -e "$root/$path" ]] || { echo "Unexpected hosted Codex enrollment at $path" >&2; return 1; }
+  cmp "$root/.github/workflows/rex-policy.md" "$root/skills/onboard-repo/templates/rex-policy.md" || return 1
+  name=$(sed -n 's/^name: //p' "$root/skills/onboard-repo/templates/$(basename "$path").md") || return 1
+  assert_eq "template workflow name" "$name" "$(jq -r '.["codex-policy"].workflow' <<<"$cfg")"
 }
 
 # The Claude lane is expected by its workflow's check name; a renamed
@@ -121,7 +118,7 @@ t_untrusted_login_has_no_lane() {
 echo "== review-lanes.sh tests =="
 run "the executable emits the lane config"            t_config_shape
 run "the Claude workflow name matches review-claude.yml" t_claude_workflow_matches_the_shipped_workflow
-run "the Codex workflow path and name match review-codex.yml" t_codex_workflow_matches_the_shipped_workflow
+run "local enrollment and hosted consumer workflow match their templates" t_policy_enrollment
 run "a Claude marker under the shared login is Claude" t_claude_marker_under_shared_login
 run "a Codex marker is Codex"                          t_codex_marker
 run "an unmarked legacy review is Codex by login"      t_unmarked_legacy_is_codex

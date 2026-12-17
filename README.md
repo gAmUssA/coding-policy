@@ -4,7 +4,7 @@
 
 Coding policy plugin for Viktor Gamov's AI agents. Language-agnostic code quality rules, autonomous shipping discipline, stack defaults for JVM, Swift, TypeScript, and Python, plus the hooks, reviewer, and release workflow that enforce them.
 
-A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-policy), with code rules, ship-on-green, session hooks and a Codex policy reviewer. Work runs solo by default. Risky changes may prompt one [Rex](skills/rex-teamlead/SKILL.md) suggestion. Only an explicit request starts workers. Versions are assigned on merge from changelog fragments. See [CHANGELOG.md](CHANGELOG.md) for the release history.
+A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-policy), with code rules, ship-on-green, session hooks and a [local Rex policy reviewer](skills/release/references/rex-review.md). Work runs solo by default. Risky changes may prompt one [Rex](skills/rex-teamlead/SKILL.md) suggestion. Only an explicit request starts workers. Versions are assigned on merge from changelog fragments. See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ## Installation
 
@@ -67,8 +67,8 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one
 
 | Skill | Description |
 |-------|-------------|
-| [release](skills/release/SKILL.md) | Ship a branch: readiness checks, PR, Codex policy review plus the advisory Claude quality lane, watch to a verdict, address feedback, merge on green, cleanup, and publish confirmation for plugin repos. |
-| [onboard-repo](skills/onboard-repo/SKILL.md) | Install or update guidance with ACR. Opt into Codex PR review or a web launch check separately. Refresh templates without rotating credentials. |
+| [release](skills/release/SKILL.md) | Ship a branch: readiness checks, PR, local or hosted policy review plus the advisory Claude quality lane, watch to a verdict, address feedback, merge on green, cleanup, and publish confirmation for plugin repos. |
+| [onboard-repo](skills/onboard-repo/SKILL.md) | Install or update guidance with ACR. Opt into local Rex or hosted Codex PR review or a web launch check separately. Refresh templates without rotating credentials. |
 | [design-dashboards](skills/design-dashboards/SKILL.md) | Design or review a dashboard around a decision. Use the [guide](skills/design-dashboards/references/dashboard-design-principles.md) for chart choices, comparison baselines and stale data. |
 | [rex-teamlead](skills/rex-teamlead/SKILL.md) | Run an explicitly requested team in isolated worktrees and Rex tabs. The lead verifies authority and runs the repository checks. Reviewers, testers and applicable advisers check the same commit against shared criteria. The team combines findings into one repair brief. A second repair needs progress evidence. Replacing the developer preserves the budget. Further diagnosis requires an operator request. The board exposes recorded progress to Trellis. Requires Apple Silicon macOS and cargo 1.100+ for the first build. Decisions: [ADR 0016](docs/adr/0016-rex-native-team-lead.md), [ADR 0017](docs/adr/0017-lead-runs-the-checks.md), [ADR 0020](docs/adr/0020-rex-tester-role-and-review-package.md), [ADR 0022](docs/adr/0022-rex-authority-check.md), [ADR 0023](docs/adr/0023-rex-judge-seat.md), [ADR 0024](docs/adr/0024-rex-task-ledger.md), [ADR 0025](docs/adr/0025-rex-attention-and-working-memory.md), [ADR 0026](docs/adr/0026-rex-round-tiers.md), [ADR 0027](docs/adr/0027-rex-supervision-stop-gate.md), [ADR 0028](docs/adr/0028-rex-retrospectives-and-standup.md), [ADR 0041](docs/adr/0041-rex-designer-and-architect-roles.md), [ADR 0043](docs/adr/0043-rex-suggests-agent-kinds.md), [ADR 0046](docs/adr/0046-rex-project-board.md), [ADR 0047](docs/adr/0047-rexlead-in-rust.md), [ADR 0049](docs/adr/0049-rexlead-cutover-to-rust.md), [ADR 0050](docs/adr/0050-rex-agent-usage-from-openusage.md), [ADR 0071](docs/adr/0071-bound-rex-repairs-per-task.md). |
 

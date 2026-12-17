@@ -1029,6 +1029,14 @@ t_ci_non_array_fails_closed() {
   poll_fails MOCK_MERGE_STATE=clean 'MOCK_CHECKS_BODY={"message":"Bad credentials"}'
 }
 
+t_rex_marker() {
+  local marker='{"__typename":"Tree","entries":[{"name":"rex-policy.md","type":"blob"}]}'
+  local fields='.enrollment["rex-policy"] | [.at_base,.at_head,.enrolled,.eligible]'
+  assert_eq "base" '[true,false,true,true]' "$(poll_json "$fields" "${NO_GATE[@]}" "MOCK_WF_DIR_RAW_BASE=$marker")" || return 1
+  assert_eq "head" '[false,true,true,true]' "$(poll_json "$fields" "${NO_GATE[@]}" "MOCK_WF_DIR_RAW_HEAD=$marker")" || return 1
+  assert_eq "fork" '[true,false,true,false]' "$(poll_json "$fields" "${NO_GATE[@]}" "MOCK_WF_DIR_RAW_BASE=$marker" MOCK_CROSS=true)"
+}
+
 t_no_gate_eligible_without_local_proof() {
   assert_eq "no_hosted_gate" '{"eligible":true,"blockers":[],"local_checks_head":null,"local_checks_match":false}' \
     "$(poll_json '.no_hosted_gate' "${NO_GATE[@]}")"
@@ -1230,6 +1238,7 @@ run "ci: the no-checks text inside a longer line fails closed"        t_ci_no_ch
 run "ci: the no-checks message with stdout fails closed"              t_ci_no_checks_with_stdout_fails_closed
 run "ci: the --required no-checks wording is not accepted"           t_ci_required_wording_fails_closed
 run "ci: a non-array response fails closed"                           t_ci_non_array_fails_closed
+run "Rex enrollment on either revision and fork exclusion" t_rex_marker
 run "no gate: eligible without local proof"                           t_no_gate_eligible_without_local_proof
 run "no gate: local proof for head matches"                           t_no_gate_local_proof_matches_head
 run "no gate: local proof for another SHA does not match"             t_no_gate_local_proof_for_another_sha

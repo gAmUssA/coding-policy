@@ -3,9 +3,7 @@ name: release
 description: >
   Structured workflow for shipping code via GitHub pull requests: version + CHANGELOG entry (a changelog fragment where the publish
   workflow assigns the version, a hand bump elsewhere) for publishing repos, readiness checks,
-  PR creation, dual-lens automated review
-  (the Codex policy reviewer for rule compliance + an advisory Claude quality lane where
-  the repo runs it), watching
+  PR creation, local Rex or hosted policy review and optional Claude quality review, watching
   the PR to a terminal verdict, addressing feedback, merging on green without asking,
   and post-merge cleanup and publish verification. Use for authorized fixes in owned repos within user limits or when the user wants to open a
   pull request, ship code, release, merge a branch, or handle post-merge cleanup.
@@ -95,7 +93,9 @@ Otherwise proceed immediately to Step 4.
 
 ## Step 4 — Reviews Fire
 
-In a repo that carries the policy reviewer (`.github/workflows/review-codex.yml`), opening the PR or pushing further commits triggers it; it reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). A repo without either owes no verdict: the watcher reads enrollment from the PR's own base and head commits (`docs/adr/0067-codex-lane-owed-where-enrolled.md`). Mechanics and the APPROVE limitation:
+For `.github/workflows/rex-policy.md` on either PR revision, read [local review](references/rex-review.md) and use the authorized reviewer in Step 5. Report outstanding local review if stopping at PR creation.
+
+In a repo that carries the hosted policy reviewer (`.github/workflows/review-codex.yml`), opening the PR or pushing further commits triggers it; it reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). A repo without either workflow owes no hosted verdict. The watcher reads enrollment from the PR's own base and head commits (`docs/adr/0067-codex-lane-owed-where-enrolled.md`). Mechanics and the APPROVE limitation:
 
 ```text
 skills/release/REVIEW_DETAILS.md
@@ -122,7 +122,7 @@ Proceed immediately to Step 5.
 Block until the PR reaches a merge-gate-relevant terminal state. The watcher polls at a script-owned interval up to a script-owned budget and watches exactly the fields Step 7 reads — each bot's latest review state resolved against the head SHA, CI status, merge state. Never hand-roll a poll loop or wrap the watch in an invented `timeout` (`rules/ci-safety.md` Always Watch CI):
 
 ```bash
-bash "${RELEASE_DIR:?}/watch-pr-reviews.sh" [--local-checks-head <sha>] <owner> <repo> <pr-number>
+bash "${RELEASE_DIR:?}/watch-pr-reviews.sh" [--rex-review claude|grok] [--local-checks-head <sha>] <owner> <repo> <pr-number>
 ```
 
 It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elapsed_seconds": N}`. Exit 2 is a validation or poll failure, failed enrollment discovery included: never a pass, re-run once the stderr cause is fixed. Branch on `.watch.result`:
@@ -132,7 +132,8 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
   - A lane with `expected: true` has posted before `ready`, gating or not; the policy lane is expected where `enrollment["codex-policy"].enrolled` is true
   - Read every non-empty `lanes.*.body` and `other_reviews[].reviews[].body` — a `COMMENTED` verdict with zero inline comments still carries a body (`rules/reviewer-feedback-reading.md`)
   - Proceed to Step 6
-- `local_checks_required` (exit 0) — no hosted check, no enrolled reviewer, and the poll proved no required gate (`no_hosted_gate.eligible`). The relevant local checks are owed on this exact head:
+- `local_review_required` (exit 0) — follow [local review](references/rex-review.md) and repeat Step 5 with the authorized independent reviewer. Include the selected option on subsequent watches.
+- `local_checks_required` (exit 0) — no hosted check, no enrolled hosted reviewer, and the poll proved no required gate (`no_hosted_gate.eligible`). The relevant local checks are owed on this exact head:
   1. Use a checkout of the PR branch where `git status --porcelain` prints nothing
   2. Confirm `git rev-parse HEAD` equals the snapshot's `.head_sha`
   3. Run the repository's relevant checks there: its documented test, lint and diagnostics commands (Step 2)
@@ -150,14 +151,14 @@ It returns the full snapshot plus `"watch": {"result": ..., "attempts": N, "elap
 
 ## Step 6 — Address Feedback
 
-- **Read every review in full first** — each `lanes.*.body`, each `other_reviews[].reviews[].body` (Copilot, humans), and every inline comment counted in `inline_comments`, before judging any item (`rules/reviewer-feedback-reading.md`)
+- **Read every review in full first** — `local_review.summary` when present, each `lanes.*.body`, each `other_reviews[].reviews[].body` (Copilot, humans), and every inline comment counted in `inline_comments`, before judging any item (`rules/reviewer-feedback-reading.md`)
 - **Then act by severity** (`rules/review-severity.md`): blocking — fix now; advisory — acknowledge, fold in only when a blocking round is already happening, else defer to a follow-up. Never burn a dedicated re-review round on a lone advisory
 - **CI failures**: fix every one
 - **Reply on EVERY thread** with these exact opening literals:
   - Accepted: `Fixed in <sha>`
   - Declined: `Declining — <reason with cited evidence>`
   - Advisory deferred: `Acknowledged — deferred to <follow-up ref>`
-- For fixes, repeat Steps 1–2 on the same branch. A push triggers any enrolled reviewers automatically.
+- For fixes, repeat Steps 1–2 on the same branch. A push triggers hosted reviewers. Repeat the watch for a fresh local review.
 - Repeat Step 5 until no gating lane carries a blocking finding and every thread has a reply
 
 ## Step 7 — Merge + Cleanup

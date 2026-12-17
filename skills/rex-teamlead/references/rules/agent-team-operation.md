@@ -7,6 +7,7 @@
 - `REX_TEAM_TASK` set marks a Rex worker
 - An agent running `skills/rex-teamlead` on the operator's request is a Rex lead
 - Every other agent is standalone
+- The release watcher may launch one read-only reviewer for an explicitly enrolled repository. Only the shipping agent runs it. Workers never dispatch reviewers.
 - `REX_SESSION` alone never marks a team round
 - Never infer the mode from how large or careful the task is
 - Use the boundary map in `rules/cross-boundary-changes.md` and the Step 5 security signal. Offer a round once when independent verification would materially help, such as an incompatible API migration or a change to authorization.

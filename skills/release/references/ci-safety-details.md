@@ -13,6 +13,7 @@ Procedures and mechanics behind `rules/ci-safety.md`. The rule keeps the directi
 - The pre-merge review watch runs ONLY through `skills/release/watch-pr-reviews.sh` — never a hand-rolled poll loop
 - The pre-merge watch belongs to the merge decision; a stage that does not merge reads a snapshot instead
 - Reading an open PR's current gate evidence without merging runs `skills/release/poll-pr-reviews.sh` once, never the blocking watch
+- A Rex policy review is a separate local gate. Require its PASS in addition to all applicable checks, including local checks where no hosted gates exist.
 - The snapshot's `requested` is exactly one fact: a review request for that login is still pending on the PR
 - It is false for a review that already posted, and false for a push-triggered reviewer, which is never requested at all
 - Resolve a reviewer's arrival by how it is triggered: a push-triggered review is owed by the push where the repository enrolls it, a request-triggered one only once requested

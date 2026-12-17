@@ -482,6 +482,8 @@ GATE_EVIDENCE_JQ='
         requires_code_owner_reviews: boolean($bp.requiresCodeOwnerReviews; "requiresCodeOwnerReviews"),
         requires_deployments: boolean($bp.requiresDeployments; "requiresDeployments")} end),
      rules: {total: $rules.totalCount, types: [$rules.nodes[].type]},
+     rex_base: any($base_entries[]; .name == "rex-policy.md"),
+     rex_head: any($head_entries[]; .name == "rex-policy.md"),
      workflow_at_base: agree(file(field($r; "baseWorkflow"; "repository"); "base"); $base_entries; "base"),
      workflow_at_head: agree(file(field($r; "headWorkflow"; "repository"); "head"); $head_entries; "head"),
      workflow_files: (yaml_files($base_entries) + yaml_files($head_entries))}'
@@ -695,7 +697,12 @@ main() {
   enrollment=$(jq -cn --argjson ev "$evidence" --argjson checks "$checks_json" \
       --arg path "$codex_path" --arg wf "$codex_workflow" '
     any($checks[]; .workflow == $wf and (.bucket | IN("pass", "fail", "pending"))) as $seen
-    | {"codex-policy": {workflow_path: $path, at_base: $ev.workflow_at_base, at_head: $ev.workflow_at_head,
+    | {"rex-policy": {at_base: $ev.rex_base, at_head: $ev.rex_head,
+                      enrolled: ($ev.rex_base or $ev.rex_head),
+                      eligible: ($ev.cross_repository == false and
+                        (($ev.owner.type == "User" and ($ev.owner.login | ascii_downcase) == ($ev.viewer | ascii_downcase))
+                         or ($ev.owner.type == "Organization" and $ev.owner.can_administer == true)))},
+       "codex-policy": {workflow_path: $path, at_base: $ev.workflow_at_base, at_head: $ev.workflow_at_head,
                         check_on_head: $seen,
                         enrolled: ($ev.workflow_at_base or $ev.workflow_at_head or $seen)}}')
   lanes=$(jq -cn --argjson codex "$codex_review" --argjson claude "$claude_review" \

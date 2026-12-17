@@ -16,6 +16,7 @@ alwaysApply: true
 
 - Watch every push to completion.
 - Gate on posted verdicts.
+- Require a fresh Rex verdict when `.github/workflows/rex-policy.md` exists on the PR base or head.
 - Require Codex review only when enrolled on the PR base or head.
 - Use the release watcher.
 - Only accept local proof on the exact head with no hosted gates.
