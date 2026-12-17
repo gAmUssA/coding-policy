@@ -14,7 +14,11 @@ Use `claude-code`, `grok` or `cursor` for those clients. For Antigravity, select
 
 This path needs no reviewer workflow, subscription credential, Beans setup or ADR backfill.
 
-## Opt into PR review
+## Opt into local PR review
+
+For an owned repository, follow Step 3 of [onboard-repo](../skills/onboard-repo/SKILL.md) to install the Rex marker. The [release watcher](../skills/release/references/rex-review.md) runs Claude or Grok locally and requires a fresh verdict before merging. The provider can receive committed changes and policy text. No Actions credential is needed.
+
+## Opt into hosted Codex PR review
 
 Export `RELEASE_DIR` as the absolute directory containing the matching release skill. Set `target` to the intended host-qualified repository, for example `github.com/alice/demo`. Run on a trusted machine on a feature branch.
 

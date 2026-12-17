@@ -6,7 +6,7 @@ name: PR Code Review (Claude, subscription)
 # its trial, so it always posts a COMMENT whose body opens with the lane
 # marker. .github/claude-review/review.py owns the posting contract.
 #
-# Security posture matches review-codex.yml: same-repo PRs require write
+# Same-repo PRs require write
 # access, forks are excluded and get no secret. The model runs with read-only
 # source tools, no GitHub credential, no settings, hooks or MCP servers, in a
 # throwaway clone. check-isolation.py proves that against the pinned CLI

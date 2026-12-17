@@ -7,6 +7,7 @@ alwaysApply: true
 ## Two Modes
 
 - Work solo unless the operator explicitly requests a Rex round.
+- Explicit local review enrollment permits one independent release reviewer without a team round.
 - A Rex terminal alone grants no authority.
 
 ## When to suggest Rex

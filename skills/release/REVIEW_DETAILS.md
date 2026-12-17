@@ -1,10 +1,14 @@
 # PR Reviewer Mechanics
 
-Reference for Step 4 of the `release` skill — how the two PR reviewers are wired.
+Reference for Step 4 of the `release` skill — local and hosted reviewers.
 
-## Policy reviewer — one deployment
+## Local policy review
 
-`.github/workflows/review-codex.yml` runs the OpenAI Codex CLI authenticated by a **ChatGPT subscription** (the `CODEX_AUTH_JSON` secret — no API key) via `codex exec` with the prompt and schema under `skills/onboard-repo/templates/` (this repo) or `.github/codex-review/` (a consumer repo scaffolded by `onboard-repo`). Consumer repos check out `gamussa/coding-policy@main` into `.coding-policy/` and review against those rules; this repo reviews against its own `rules/`.
+This repository uses [one independent reviewer through Rex](references/rex-review.md). The watcher returns the verdict and findings in `local_review`.
+
+## Optional hosted policy review
+
+`.github/workflows/review-codex.yml` runs the OpenAI Codex CLI authenticated by a **ChatGPT subscription** (the `CODEX_AUTH_JSON` secret — no API key) via `codex exec` with the prompt and schema under `.github/codex-review/` (a consumer repo scaffolded by `onboard-repo`). Consumer repos check out `gamussa/coding-policy@main` into `.coding-policy/` and review against those rules.
 
 - **Trigger:** `pull_request` `opened` / `synchronize` / `reopened` — reviews on open and re-reviews each pushed commit. Fork PRs are skipped (no secret access).
 - **Enrollment:** the lane is owed only where `.github/workflows/review-codex.yml` exists at the PR's base or head commit, or its check runs on head (`docs/adr/0067-codex-lane-owed-where-enrolled.md`). An onboarding PR is enrolled from its head; a PR deleting the workflow stays enrolled from its base. A failed discovery read stops the watch with exit 2. A Codex `CHANGES_REQUESTED` gates whether or not the lane is owed.

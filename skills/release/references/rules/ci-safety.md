@@ -25,7 +25,8 @@
 
 - Read `skills/release/references/ci-safety-details.md` for watch mechanics and review triggers
 - A PR with no hosted check and no enrolled reviewer is green only on local checks run on its exact head (`skills/release/watch-pr-reviews.sh` `local_checks_required`)
-- Gate on a reviewer's posted verdict, never on its workflow `conclusion`
+- Require a local PASS for the same base and head when enrolled in Rex. Read `skills/release/references/rex-review.md` before dispatch.
+- Gate on a hosted reviewer's posted verdict, never on its workflow `conclusion`
 - Never make a fail-open reviewer workflow a required branch-protection check
 - Confirm a release once per publication channel, in this order:
   1. Resolve the run by workflow, exact commit, `push` event and ref (`skills/release/resolve-publish-run.sh`)

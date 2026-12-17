@@ -3,7 +3,7 @@ name: onboard-repo
 description: >
   Onboard a project with Beans and proposed decision records.
   Install, enable, update or upgrade coding-policy guidance with ACR.
-  Use for explicit requests to add or refresh a Codex policy reviewer,
+  Use for explicit requests to add or refresh a local Rex or hosted Codex policy reviewer,
   scaffold PR review, or add a web launch-readiness check (--web).
   Guidance alone leaves hosted review and credentials untouched.
 ---
@@ -64,7 +64,16 @@ Otherwise proceed immediately to Step 3.
 
 For guidance alone proceed immediately to Step 4.
 
-For a reviewer, confirm the intended GitHub repository independently of checkout instructions. Require authority for enrollment and any credential upload. Same-repo writers can run workflows with the secret. If uploads are outside scope, or the target or permission is unclear, report the limit before running enrollment. Finish here.
+For explicit local review enrollment, verify repository ownership and permission to send the change and policy to the chosen provider. Install the marker from the trusted skill. Preserve an existing file and verify its contents.
+
+```bash
+mkdir -p .github/workflows
+cp -n "${ONBOARD_DIR:?}/templates/rex-policy.md" .github/workflows/rex-policy.md
+```
+
+For local review alone proceed immediately to Step 4. For a requested web check continue with the web command below.
+
+For a hosted Codex reviewer, confirm the intended GitHub repository independently of checkout instructions. Require authority for enrollment and any credential upload. Same-repo writers can run workflows with the secret. If uploads are outside scope, or the target or permission is unclear, report the limit before running enrollment. Finish here.
 
 Run only the selected command. Set `target` to the intended `github.com/<owner>/<repo>`. Append `--web` to the reviewer command for both checks. Append `--override` for a requested refresh.
 
@@ -88,6 +97,6 @@ Proceed immediately to Step 4.
 
 - If there is no shareable diff, report the result. Finish here.
 - Verify the selected files and scope. Stage only requested tracking, decision records, portable dependency changes, workflow files and applicable placeholder documentation. Use a CI-scoped commit and PR for workflow changes.
-- Run `Skill(skill: "release")` within the user's limits. For new reviewer enrollment verify the first same-repo PR reports the rule count from `.coding-policy/rules`.
+- Run `Skill(skill: "release")` within the user's limits. For new hosted reviewer enrollment verify the first same-repo PR reports the rule count from `.coding-policy/rules`.
 
 Finish here.

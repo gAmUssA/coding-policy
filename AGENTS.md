@@ -6,8 +6,8 @@ working here read and edit the live rule files directly (see `.claude/CLAUDE.md`
 
 ## Review guidelines
 
-These guide the Codex policy reviewer (`.github/workflows/review-codex.yml`, Codex CLI on a
-ChatGPT subscription). This repo is the policy, so review every pull request against its
+These guide the independent policy reviewer launched by the release watcher through
+Rex (`.github/workflows/rex-policy.md`). This repo is the policy, so review every pull request against its
 **own in-tree `rules/*.md` on the PR head branch**. Read them fully; they are the
 authoritative policy for the review.
 
