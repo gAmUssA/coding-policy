@@ -154,6 +154,9 @@ fn agent_argv(agent: &str, model: Option<&Text>, effort: Option<&Text>) -> Vec<T
     let (model_flag, effort_flag): (&[&str], &[&str]) = match agent {
         "claude" => (&["--model"], &["--effort"]),
         "codex" => (&["-m"], &["-c"]),
+        "copilot" if model.and_then(Text::as_str) == Some("fusion") => {
+            (&["--model"], &["--fusion-tier"])
+        }
         "grok" | "copilot" => (&["--model"], &["--reasoning-effort"]),
         "agy" => (&["--model"], &["--effort"]),
         _ => (&["--model"], &["--thinking"]),
@@ -282,8 +285,17 @@ pub fn worker_env(task: &str, role: &str, agent: &str, allow_all: bool) -> Vec<T
     argv
 }
 
-fn floor_usage(what: &str, floor: &str, agent: &str) -> Failure {
-    let levels = effort_levels(agent);
+const FUSION_TIERS: &[&str] = &["standard", "high", "max"];
+
+fn launch_levels(agent: &str, model: Option<&str>) -> &'static [&'static str] {
+    if agent == "copilot" && model == Some("fusion") {
+        FUSION_TIERS
+    } else {
+        effort_levels(agent)
+    }
+}
+
+fn floor_usage(what: &str, floor: &str, agent: &str, levels: &[&str]) -> Failure {
     let at = levels.iter().position(|l| *l == floor).unwrap_or(0);
     Failure::Usage(format!(
         "{what} runs at effort {floor} or above on {agent}: pass `--effort` as one of {}",
@@ -292,8 +304,7 @@ fn floor_usage(what: &str, floor: &str, agent: &str) -> Failure {
 }
 
 /// Whether `effort` is one of `agent`'s levels at or above `floor`.
-fn at_floor(agent: &str, effort: Option<&Value>, floor: &str) -> bool {
-    let levels = effort_levels(agent);
+fn at_floor(levels: &[&str], effort: Option<&Value>, floor: &str) -> bool {
     let floor_at = levels.iter().position(|l| *l == floor).unwrap_or(0);
     effort
         .and_then(Value::as_str)
@@ -350,9 +361,19 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
             READ_ONLY_AGENTS.join(", ")
         )));
     }
+    let levels = launch_levels(agent, model.as_ref().and_then(Text::as_str));
+    if levels == FUSION_TIERS
+        && effort
+            .as_ref()
+            .is_some_and(|e| !levels.contains(&e.as_str().unwrap_or_default()))
+    {
+        return Err(Failure::Usage(
+            "Copilot Fusion requires --effort standard, high or max when specified".to_string(),
+        ));
+    }
     let effort_value = effort.clone().map(Value::Str);
-    if judge_role(&role) && !at_floor(agent, effort_value.as_ref(), JUDGE_EFFORT_FLOOR) {
-        return Err(floor_usage("a judge", JUDGE_EFFORT_FLOOR, agent));
+    if judge_role(&role) && !at_floor(levels, effort_value.as_ref(), JUDGE_EFFORT_FLOOR) {
+        return Err(floor_usage("a judge", JUDGE_EFFORT_FLOOR, agent, levels));
     }
     if adviser_role(&role) && !read_only {
         return Err(Failure::Usage(format!(
@@ -363,8 +384,13 @@ pub fn spawn(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         if given(&model).is_none() {
             return Err(Failure::Usage("an architect runs on a model you name: pass `--model` (`references/advisory-roles.md` Tier names the pick)".to_string()));
         }
-        if !at_floor(agent, effort_value.as_ref(), ARCHITECT_EFFORT_FLOOR) {
-            return Err(floor_usage("an architect", ARCHITECT_EFFORT_FLOOR, agent));
+        if !at_floor(levels, effort_value.as_ref(), ARCHITECT_EFFORT_FLOOR) {
+            return Err(floor_usage(
+                "an architect",
+                ARCHITECT_EFFORT_FLOOR,
+                agent,
+                levels,
+            ));
         }
     }
     let team = Team::new(ctx);
@@ -848,7 +874,20 @@ fn reconnect(
                 ),
             ));
         }
-        if judge_role(role) && !at_floor(agent, held.get("effort"), JUDGE_EFFORT_FLOOR) {
+        let levels = launch_levels(agent, held.get("model").and_then(Value::as_str));
+        if levels == FUSION_TIERS
+            && held
+                .get("effort")
+                .is_some_and(|e| e.truthy() && !levels.contains(&e.as_str().unwrap_or_default()))
+        {
+            return Err(Failure::team(
+                "tier_mismatch",
+                format!(
+                    "{role} has an unsupported Fusion tier. Close the seat and spawn with standard, high or max"
+                ),
+            ));
+        }
+        if judge_role(role) && !at_floor(levels, held.get("effort"), JUDGE_EFFORT_FLOOR) {
             return Err(Failure::team(
                 "tier_mismatch",
                 format!(

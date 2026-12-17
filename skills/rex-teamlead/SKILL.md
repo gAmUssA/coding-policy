@@ -86,7 +86,7 @@ Pick a short task id (`[a-z][a-z0-9-]{0,30}`, never starting with `lead-`). Pref
 - Unknown usage ranks after known usage
 - A seated role at the limit keeps its kind
 - The `note` of a seated role at the limit names the window
-- Deviate from the `pick` only for a stated reason: the operator names an agent, or one is out of quota or broken, which the next `suggest` skips with `--avoid <agent>`
+- Deviate from the `pick` only for a stated reason: the operator names an agent, a Pi check requires a stronger model, or one is out of quota or broken, which the next `suggest` skips with `--avoid <agent>`
 - A candidate's or worker's usage `reason` of `not_found` means `openusage` is missing or cannot start: report it to the operator
 - Never install `openusage`
 - Without `openusage` every kind's usage is unknown
@@ -234,6 +234,8 @@ a repeated `spawn` reconnects to the same worker and reports its `state`.
 `agent_failed` means the agent itself errored at startup; relay its tab to the
 operator, and once they fix the agent, run `down --task <task> --role dev` and
 this step again.
+For Copilot `--model fusion` choose `--effort standard`, `high` or `max`. The launcher maps this to `--fusion-tier`. Judge and architect seats need `high` or `max`. Use `high` when a developer ran at medium and `max` for xhigh.
+
 Copilot's allow-all sets `COPILOT_ALLOW_ALL=true` in the tab's environment, which also trusts the worktree so its folder-trust dialog never opens. `assign` to a copilot worker presses Enter again until its status moves, bounded by `SUBMIT_RETRIES` in `skills/rex-teamlead/rexlead/src/commands/session/dispatch.rs`; a worker that never reacts, or whose status cannot be read, is `delivery_unconfirmed`.
 Agy's trust dialog is not skipped by allow-all; it surfaces as `not_ready` once per worktree and the operator answers it in the tab.
 Pi seats a developer only and needs `--model <provider>/<id>` on a local provider (`PI_LOCAL_PROVIDERS`; any other is a usage error); `--effort` is its
@@ -395,6 +397,8 @@ checkout of the candidate. Take `--agent` from the `pick` of:
 ```bash
 bash "${REX_TEAMLEAD_DIR:?}/rex-team.sh" suggest --task <task> --role <review-role>
 ```
+
+For a Pi developer, use a named frontier model at high effort or higher for both this reviewer and the Step 15 tester on every candidate. Choose the strongest available subscription model that meets the developer's effort floor. Exclude providers that cannot meet it with `--avoid`. If none qualify, follow the `no_agent` path in Step 4. Use the existing two seats and repair limit.
 
 `<level>` is at or above the developer's effort and `<id>` names a model other than the developer's:
 
