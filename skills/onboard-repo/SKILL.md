@@ -1,6 +1,7 @@
 ---
 name: onboard-repo
 description: >
+  Onboard a project with Beans and proposed decision records.
   Install, enable, update or upgrade coding-policy guidance with ACR.
   Use for explicit requests to add or refresh a Codex policy reviewer,
   scaffold PR review, or add a web launch-readiness check (--web).
@@ -16,18 +17,29 @@ Process steps in order. Do not skip ahead.
 - “Install the policy” and “upgrade coding-policy” select guidance alone.
 - Add the reviewer only for an explicit PR review request. A reviewer refresh or `--override` updates existing templates.
 - A launch check or `--web` alone selects web only. Combine scopes only when requested.
-- Neither Beans adoption nor historical ADR work is required.
+- For a first project onboarding, include guidance and project setup. Guidance installs, updates, web checks and reviewer enrollment alone never initialize tracking.
+- Before project setup, inspect the existing ADR directory, numbering and template. If a custom convention exists outside the standard locations, follow it manually and initialize only missing Beans tracking with `beans init` from the root.
 - Run from the consumer root. Set `ONBOARD_DIR` to the absolute directory containing this SKILL.md in a trusted installation or checkout. For reviewer work set `RELEASE_DIR` to the absolute directory of the matching release skill and export it.
 - Honor delivery limits. Before tracked edits, preserve local changes and branch from the synced default using `chore/onboard-coding-policy` or `chore/upgrade-coding-policy`.
 - The setup commands below return JSON with `scope`, `secret` and scaffolded `files` on exit 0. Exit 1 means setup failed, exit 2 means usage error. On failure report stderr and any partial changes. Finish here.
 
 Proceed immediately to Step 2.
 
-## Step 2 — Install Guidance
+## Step 2 — Set Up the Project and Install Guidance
+
+For project setup with the standard layout, run this command once from the consumer root.
+
+```bash
+bash "${ONBOARD_DIR:?}/setup.sh" project
+```
+
+- Expect JSON naming newly created files. The command preserves existing Beans tracking and ADR directories. A missing Beans CLI stops setup with an install command.
+- Review the proposed build record against the actual build and CI. Record only evidenced stack, storage and boundary choices, one proposed ADR per decision. Follow the existing convention. Ask for missing choices in a new project. Never infer acceptance.
+- Include requested tracking and decision files in Step 4. Skip this work for guidance refreshes.
 
 If guidance was not requested, proceed immediately to Step 3.
 
-Select the requested ACR adapter (`codex`, `claude-code`, `antigravity`, `cursor` or `grok`). Check existing `agents.yaml` selections, source, freshness, pins and holds before changing anything. Preserve them on updates. If settings conflict with the requested install, report the conflict. Finish here.
+Select the requested ACR adapter (`codex`, `claude-code`, `antigravity`, `cursor`, `copilot` or `grok`). Check existing `agents.yaml` selections, source, freshness, pins and holds before changing anything. Preserve them on updates. If settings conflict with the requested install, report the conflict. Finish here.
 
 Antigravity shares Codex's root instructions. Ensure both agents are selected and set top-level `sharedSkills: true` in `agents.yaml` before installation. For a new Antigravity project use this initial configuration.
 
@@ -75,7 +87,7 @@ Proceed immediately to Step 4.
 ## Step 4 — Deliver the Requested Changes
 
 - If there is no shareable diff, report the result. Finish here.
-- Verify the selected files and scope. Stage only requested portable dependency changes, workflow files and applicable placeholder documentation. Use a CI-scoped commit and PR for workflow changes.
+- Verify the selected files and scope. Stage only requested tracking, decision records, portable dependency changes, workflow files and applicable placeholder documentation. Use a CI-scoped commit and PR for workflow changes.
 - Run `Skill(skill: "release")` within the user's limits. For new reviewer enrollment verify the first same-repo PR reports the rule count from `.coding-policy/rules`.
 
 Finish here.

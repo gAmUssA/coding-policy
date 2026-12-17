@@ -36,8 +36,6 @@ Read the publish workflow and compare the branch with its base. If exactly one o
 
 Identify all active publication channels.
 
-- **Tessl** — a publish path calling `tessl plugin publish`, directly or through a reusable workflow that does
-- A `.tessl-plugin/plugin.json` manifest alone is NOT a channel
 - **GitHub tag/asset** — a workflow triggered on a tag push (`on: push: tags:`) that creates a release carrying the package's assets, or an assigning workflow that tags the release commit and publishes in its own run
 - **No channel** — an assign-on-merge repo still records its entry below and confirms the assigning run after merge (Step 7); an ordinary app without publication or assignment needs no entry. Proceed immediately to Step 2 for that app
 
@@ -172,17 +170,6 @@ Superseded review gates are cleared at Step 5 `stale_review_block`, before the w
 
 **Merge only the head that was proven.** `<head_sha>` below is `.head_sha` from the Step 5 snapshot that returned `ready`. `--match-head-commit` makes GitHub refuse the merge when the branch has moved since; on that refusal, repeat Steps 1–2 on the new head, then Steps 4–6. Before merging, confirm `baseRefName` still matches the intended base. A changed target requires fresh verification and review.
 
-**Tessl publication: capture the registry baseline before merging** so the post-merge check has something to compare against. A GitHub tag/asset publication, or a repo with no channel, skips this:
-
-```bash
-baseline_json=$(bash "${RELEASE_DIR:?}/capture-registry-baseline.sh" <workspace> <plugin>) \
-  || { echo "Baseline not captured — the release stops before merge" >&2; exit 1; }
-PRE=$(jq -er '.version | strings' <<<"$baseline_json") \
-  || { echo "Baseline output has no .version string — the release stops before merge" >&2; exit 1; }
-```
-
-`PRE` is a numeric version or `unpublished`. Pass it to `verify-publish-landed.sh` unchanged. Either guard firing stops the release before merge. The output contract is the `"${RELEASE_DIR:?}/capture-registry-baseline.sh"` header.
-
 **Merge from either checkout.** Keep local branches and worktrees until confirmation succeeds. Use the pinned repo to leave local cleanup separate.
 
 ```bash
@@ -231,38 +218,7 @@ bash "${RELEASE_DIR:?}/assigned-version.sh" "$merge_sha" "origin/$base"
 
 If the PR carried a fragment, require a non-null version and confirm it against the verified workflow. A missing or mismatched version leaves assignment unconfirmed. With no fragment report no assignment. Report the merged PR URL. Finish here.
 
-**After merge — publishing repos:** the confirmation is owed once per publication, each read from the channel that carried it (`rules/ci-safety.md` Always Watch CI). A green GitHub release confirms nothing about a pending Tessl moderation, and a cleared Tessl publish confirms nothing about an absent GitHub asset. Bind every run to its exact commit, never "latest on main".
-
-**Tessl publication** — the publish workflow fires on the merge commit; in an assign-on-merge repo its `chore(release): <version>` commit lands on the PR base after the merge:
-
-```bash
-tessl_run_json=$(bash "${RELEASE_DIR:?}/resolve-publish-run.sh" <owner> <repo> "$merge_sha" "Publish Plugin" "$base") \
-  || { echo "Publish run not resolved — see stderr" >&2; exit 1; }
-tessl_run_id=$(jq -er '.database_id | numbers' <<<"$tessl_run_json") \
-  || { echo "Resolver output has no numeric .database_id" >&2; exit 1; }
-gh run watch "$tessl_run_id" --repo github.com/<owner>/<repo>
-```
-
-Assign-on-merge repos: classify the run before the two checks below (contract and exit codes in the `"${RELEASE_DIR:?}/publish-outcome.sh"` header):
-
-```bash
-outcome_rc=0
-outcome_json=$(bash "${RELEASE_DIR:?}/publish-outcome.sh" <owner> <repo> "$tessl_run_id") || outcome_rc=$?
-```
-
-- Exit 2 (empty output) — the outcome is unknown; report the stderr diagnostic and resolve it before reporting anything
-- Exit 1 — `failed` or `ambiguous` in `.outcome`; report it with the run URL, never a release
-- Exit 0, `.outcome` `no_publication` — the merge published nothing; report "no publication" and skip the two checks below
-- Exit 0, `.outcome` `published` — run the two checks below
-
-```bash
-landed=$(bash "${RELEASE_DIR:?}/verify-publish-landed.sh" <workspace> <plugin> "$PRE" "$tessl_run_id" <owner> <repo>) \
-  || { echo "Publish not confirmed — $(jq -r '.reason // "see stderr"' <<<"$landed")" >&2; exit 1; }
-CURRENT=$(jq -r '.current' <<<"$landed")
-bash "${RELEASE_DIR:?}/verify-moderation-cleared.sh" <workspace> <plugin> "$CURRENT"
-```
-
-`verify-publish-landed.sh` exits 0 only when the run concluded `success` AND the registry advanced past `PRE`. From `unpublished`, advancing means the registry shows a published version. `verify-moderation-cleared.sh` exits 0 only when the published version is installable. Its exit 1 means blocked or still pending at budget: an unconfirmed release, never reported as success.
+Confirm each publication against its own run on the exact commit.
 
 **GitHub tag/asset publication, workflow-tagged** — the assigning workflow tags the release commit and publishes in its own run. Resolve that run by the merge commit, watch it to a terminal state, read the tag from the `chore(release): <version>` subject it pushed, and verify the release:
 
@@ -281,7 +237,7 @@ version=$(jq -r '.version // empty' <<<"$assigned_json") \
   || { echo "assigned-version.sh output is not JSON" >&2; exit 1; }
 ```
 
-Branch on the classifier as for a Tessl publication: exit 2, `failed` or `ambiguous` is no release; `no_publication` ends the check, reporting the version only when `assigned-version.sh` found one; `published` continues:
+Interpret the classifier result as follows. exit 2, `failed` or `ambiguous` is no release; `no_publication` ends the check, reporting the version only when `assigned-version.sh` found one; `published` continues:
 
 ```bash
 bash "${RELEASE_DIR:?}/verify-github-release.sh" <owner> <repo> "v${version:?no assigned version}" "$run_id"

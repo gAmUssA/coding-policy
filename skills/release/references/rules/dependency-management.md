@@ -63,18 +63,15 @@
   3. Each covered manifest is named explicitly in the authority-of-record rule
 - Every other manifest in the repo still pins
 
-### Authority of Record — consumer `tessl.json`
+### Agent dependencies
 
-- Covered manifest: a consumer repo's `tessl.json`
-- tessl writes its resolved state into the gitignored `.tessl/`
-- `gamussa/*`-owned dependencies use the `latest` specifier
-- Deterministic check: the plugin-shipped `hooks/check-tessl-latest.sh` `SessionStart` hook, which flags any `gamussa/*` dependency not at `latest`
-- `skills/onboard-repo` sets `latest` and gitignores `.tessl/` at onboarding
-- Third-party dependencies (`tessl-labs/*`, `tessl/npm-*`) pin normally and stay out of scope
+- ACR reads the consumer's `agents.yaml` and lockfile. Preserve source, selected agents, shared skills, freshness, pins and rollback holds.
+- Run `acr check` after realization. Reserve `acr verify` for tracked realizations. Use `acr outdated` for an explicit freshness check. Updates require authorization.
+- Keep generated agent files out of source control.
 
 ## No Vendoring
 
 - Don't copy library source code into the repo
 - Use the language's package manager to install dependencies
-- Tessl plugins count as dependencies — never vendor them. Install via `tessl install` at runtime; never commit `.tessl/plugins/**` into the consumer repo
+- Install plugins through the configured package manager.
 - Product code that copies third-party content into a user's project by documented design (a migration bridge, an offline mirror) is out of scope; reviewing that copying is a correctness question under the other rules

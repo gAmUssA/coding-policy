@@ -799,12 +799,12 @@ FAKE
   # ignores `args`, so `"command": "bash"` plus `args` runs bare bash on the
   # hook's JSON stdin and exits 127. Every claude-code native hook must be a
   # single command string; the Stop hooks must name their scripts.
-  local manifest; manifest="$(dirname "$HOOK")/../.tessl-plugin/plugin.json"
+  local manifest; manifest="$(dirname "$HOOK")/../.native-plugin/plugin.json"
   if jq -e '
       ([.nativeHooks["claude-code"][][].hooks[] | select(has("args"))] | length == 0)
       and ([.nativeHooks["claude-code"].Stop[].hooks[].command] == [
-            "bash \"${TESSL_PLUGIN_DIR}/hooks/stop-handoff-hygiene.sh\"",
-            "bash \"${TESSL_PLUGIN_DIR}/hooks/rex-team-stop.sh\""
+            "bash \"${POLICY_PLUGIN_DIR}/hooks/stop-handoff-hygiene.sh\"",
+            "bash \"${POLICY_PLUGIN_DIR}/hooks/rex-team-stop.sh\""
           ])
     ' "$manifest" >/dev/null 2>&1; then
     pass; else fail "manifest: claude-code native hooks must be single command strings (no args); Stop must run stop-handoff-hygiene.sh then rex-team-stop.sh"; fi

@@ -10,10 +10,10 @@
 # Covers:
 #   1. Native, last child silent -> every child's status arrives, joined in list
 #                                   order, as hookSpecificOutput (the shape
-#                                   `tessl hook run` reduced to nothing).
+#                                   `the portable adapter` reduced to nothing).
 #   2. Native environment        -> a child sees REX_TEAM_TASK and SESSION_START_MODE=native.
-#   3. TESSL_AGENT=claude-code   -> silent, and no child runs.
-#   4. TESSL_AGENT=cursor        -> consensus {"additionalContext"}; children see
+#   3. POLICY_PORTABLE_AGENT=claude-code   -> silent, and no child runs.
+#   4. POLICY_PORTABLE_AGENT=cursor        -> consensus {"additionalContext"}; children see
 #                                   SESSION_START_MODE=portable.
 #   5. Child exits non-zero      -> its own status line naming the rerun command.
 #   6. Child prints non-JSON     -> its own status line; other statuses kept.
@@ -25,10 +25,6 @@
 #                                   is stopped at its deadline (its descendants
 #                                   too), reported, and both other statuses arrive.
 #  12. Total budget spent       -> a later child is reported as not run.
-#  13. Real check-tessl-latest -> through the aggregator with a consumer
-#                                   tessl.json and a recording fake `tessl`:
-#                                   portable mode never runs `tessl update` and
-#                                   never claims "latest"; native mode updates.
 #  14. Child deadline env      -> each child sees its own deadline as
 #                                   SESSION_START_CHILD_DEADLINE_SEC.
 #  15. Status vs guide          -> a non-status context (the beans guide) listed
@@ -92,7 +88,7 @@ main() {
   command -v jq >/dev/null 2>&1 || die "jq required for these tests"
   TMP="$(mktemp -d -t session-start-test.XXXXXX)" || die "mktemp failed"
   trap cleanup EXIT
-  unset TESSL_AGENT REX_TEAM_TASK SESSION_START_MODE SESSION_START_HOOKS
+  unset POLICY_PORTABLE_AGENT REX_TEAM_TASK SESSION_START_MODE SESSION_START_HOOKS
 
   # 1. Native, the last child silent: both statuses arrive, in order.
   mk_case c1
@@ -112,18 +108,18 @@ main() {
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.hookSpecificOutput.additionalContext == "Session-start status — rex=1 mode=native"' >/dev/null 2>&1; then
     pass; else fail "native env: expected REX_TEAM_TASK and native mode, got RC=$RC OUT=$OUT"; fi
 
-  # 3. Under tessl for claude-code the native entry already ran: silent, no child.
+  # 3. Under the portable adapter for claude-code the native entry already ran: silent, no child.
   mk_case c3
   child mark.sh "touch '$TMP/c3-ran'"
-  run SESSION_START_HOOKS="mark.sh" TESSL_AGENT=claude-code
+  run SESSION_START_HOOKS="mark.sh" POLICY_PORTABLE_AGENT=claude-code
   if [[ $RC -eq 0 && -z "$OUT" && ! -e "$TMP/c3-ran" ]]; then
-    pass; else fail "tessl claude-code: expected silence and no child run, got RC=$RC OUT=$OUT"; fi
+    pass; else fail "portable claude-code: expected silence and no child run, got RC=$RC OUT=$OUT"; fi
 
-  # 4. Under tessl for another agent: consensus payload, portable mode.
+  # 4. Under the portable adapter for another agent: consensus payload, portable mode.
   mk_case c4
   # shellcheck disable=SC2016 # expands inside the generated child, not here
   child env.sh 'jq -n --arg c "Session-start status — mode=${SESSION_START_MODE-unset}" '"'"'{additionalContext: $c}'"'"
-  run SESSION_START_HOOKS="env.sh" TESSL_AGENT=cursor
+  run SESSION_START_HOOKS="env.sh" POLICY_PORTABLE_AGENT=cursor
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext == "Session-start status — mode=portable" and (has("hookSpecificOutput") | not)' >/dev/null 2>&1; then
     pass; else fail "portable: expected consensus payload in portable mode, got RC=$RC OUT=$OUT"; fi
 
@@ -175,7 +171,7 @@ main() {
   run SESSION_START_HOOKS="mark.sh" PATH="$bin"
   if [[ $RC -eq 0 && -e "$TMP/c9-ran" ]] && printf '%s' "$OUT" | jq -e '.hookSpecificOutput.additionalContext | test("jq is not installed")' >/dev/null 2>&1; then
     pass; else fail "no jq (native): expected the child to run and a jq status, got RC=$RC OUT=$OUT"; fi
-  run SESSION_START_HOOKS="mark.sh" PATH="$bin" TESSL_AGENT=cursor
+  run SESSION_START_HOOKS="mark.sh" PATH="$bin" POLICY_PORTABLE_AGENT=cursor
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("jq is not installed")' >/dev/null 2>&1; then
     pass; else fail "no jq (portable): expected a consensus jq status, got RC=$RC OUT=$OUT"; fi
 
@@ -203,30 +199,6 @@ main() {
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.hookSpecificOutput.additionalContext | test("hook late.sh did not run") and (test("Session-start status — late") | not)' >/dev/null 2>&1; then
     pass; else fail "budget spent: expected late.sh reported as not run, got RC=$RC OUT=$OUT"; fi
 
-  # 13. The real check-tessl-latest child, portable then native.
-  local proj="$TMP/c13-proj" fakebin="$TMP/c13-bin" log="$TMP/c13-tessl.log" mode
-  mk_case c13
-  cp "$(dirname "$SCRIPT")/check-tessl-latest.sh" "$CASE/check-tessl-latest.sh" || die "c13 copy child failed"
-  mkdir -p "$proj/.tessl/plugins/gamussa/coding-policy" "$fakebin" || die "c13 mkdir failed"
-  printf '{"dependencies":{"gamussa/coding-policy":{"version":"latest"}}}\n' > "$proj/tessl.json" || die "c13 manifest failed"
-  # shellcheck disable=SC2016 # expands inside the generated fake, not here
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nif [[ "$1" == update ]]; then printf "{\\"version\\":\\"1.1.0\\"}\\n" > .tessl/plugins/gamussa/coding-policy/tessl-package.json; fi\n' "$log" > "$fakebin/tessl" \
-    || die "c13 fake tessl failed"
-  chmod +x "$fakebin/tessl" || die "c13 chmod failed"
-  for mode in portable native; do
-    printf '{"version":"1.0.0"}\n' > "$proj/.tessl/plugins/gamussa/coding-policy/tessl-package.json" || die "c13 state reset failed"
-    rm -f "$log" || die "c13 log reset failed"
-    if [[ "$mode" == portable ]]; then
-      OUT="$(cd "$proj" && env SESSION_START_HOOKS=check-tessl-latest.sh TESSL_AGENT=cursor PATH="$fakebin:$PATH" bash "$CASE/session-start.sh" </dev/null 2>/dev/null)"; RC=$?
-      if [[ $RC -eq 0 && ! -e "$log" ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("gamussa/coding-policy 1.0.0") and test("not updated") and (test("latest\\)") | not)' >/dev/null 2>&1; then
-        pass; else fail "portable check-tessl-latest: expected no tessl call and an installed-only status, got RC=$RC log=$(cat "$log" 2>/dev/null) OUT=$OUT"; fi
-    else
-      OUT="$(cd "$proj" && env SESSION_START_HOOKS=check-tessl-latest.sh PATH="$fakebin:$PATH" bash "$CASE/session-start.sh" </dev/null 2>/dev/null)"; RC=$?
-      if [[ $RC -eq 0 ]] && grep -qx 'update --yes' "$log" && printf '%s' "$OUT" | jq -e '.hookSpecificOutput.additionalContext | test("1.0.0 → 1.1.0")' >/dev/null 2>&1; then
-        pass; else fail "native check-tessl-latest: expected tessl update and a transition, got RC=$RC log=$(cat "$log" 2>/dev/null) OUT=$OUT"; fi
-    fi
-  done
-
   # 14. The child's deadline is exported to it.
   mk_case c14
   # shellcheck disable=SC2016 # expands inside the generated child, not here
@@ -246,7 +218,7 @@ BEANS-GUIDE line two"
     if [[ "$mode15" == native ]]; then
       run SESSION_START_HOOKS="guide.sh st.sh"; path15='.hookSpecificOutput.additionalContext'
     else
-      run SESSION_START_HOOKS="guide.sh st.sh" TESSL_AGENT=cursor; path15='.additionalContext'
+      run SESSION_START_HOOKS="guide.sh st.sh" POLICY_PORTABLE_AGENT=cursor; path15='.additionalContext'
     fi
     if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e --arg h "$GUIDE_HEADER_PREFIX" "$path15"' as $c
         | ($c | index($h)) as $at
@@ -282,17 +254,17 @@ BEANS-GUIDE line two"
     if [[ "$mode17" == native ]]; then
       run -u REX_SESSION -u REX_TEAM_ROLE SESSION_START_HOOKS="rex-team-status.sh" REX_BLOCK=block:me REX_TEAM_HOME="$TMP/c17-records"; path17='.hookSpecificOutput.additionalContext'
     else
-      run -u REX_SESSION -u REX_TEAM_ROLE SESSION_START_HOOKS="rex-team-status.sh" REX_BLOCK=block:me REX_TEAM_HOME="$TMP/c17-records" TESSL_AGENT=cursor; path17='.additionalContext'
+      run -u REX_SESSION -u REX_TEAM_ROLE SESSION_START_HOOKS="rex-team-status.sh" REX_BLOCK=block:me REX_TEAM_HOME="$TMP/c17-records" POLICY_PORTABLE_AGENT=cursor; path17='.additionalContext'
     fi
     if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e --arg c "$cold17" "$path17"' == $c' >/dev/null 2>&1; then
       pass; else fail "cold rex team status ($mode17): expected the unknown status, got RC=$RC OUT=$OUT"; fi
   done
 
   # 10. Shipped wiring: one SessionStart entry per tier, and the list resolves.
-  local manifest="$ROOT/.tessl-plugin/plugin.json"
+  local manifest="$ROOT/.native-plugin/plugin.json"
   if jq -e '
-      ([.hooks.SessionStart[].hooks[]] | length == 1 and .[0].args == ["${TESSL_PLUGIN_DIR}/hooks/session-start.sh"])
-      and ([.nativeHooks["claude-code"].SessionStart[].hooks[]] | length == 1 and .[0].command == "bash \"${TESSL_PLUGIN_DIR}/hooks/session-start.sh\"")
+      ([.hooks.SessionStart[].hooks[]] | length == 1 and .[0].args == ["${POLICY_PLUGIN_DIR}/hooks/session-start.sh"])
+      and ([.nativeHooks["claude-code"].SessionStart[].hooks[]] | length == 1 and .[0].command == "bash \"${POLICY_PLUGIN_DIR}/hooks/session-start.sh\"")
     ' "$manifest" >/dev/null 2>&1; then
     pass; else fail "manifest: expected session-start.sh as the only portable and native claude-code SessionStart hook"; fi
   local missing="" name count=0

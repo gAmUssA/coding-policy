@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Apply one requested scope in the consumer root, without committing or pushing.
 # Usage: setup.sh guidance AGENT [ABSOLUTE_PACKAGE_PATH]
+#        setup.sh project (initialize tracking and propose a build ADR)
 #        setup.sh web [--override]
 #        setup.sh reviewer github.com/OWNER/REPO [--override] [--web]
 # Antigravity requires Codex plus sharedSkills in agents.yaml.
@@ -14,7 +15,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: setup.sh guidance AGENT [ABSOLUTE_PACKAGE_PATH] | web [--override] | reviewer github.com/OWNER/REPO [--override] [--web]" >&2
+  echo "usage: setup.sh guidance AGENT [ABSOLUTE_PACKAGE_PATH] | project | web [--override] | reviewer github.com/OWNER/REPO [--override] [--web]" >&2
   exit 2
 }
 
@@ -53,13 +54,69 @@ authorize_reviewer() {
 check_acr() {
   local version install
   # renovate: datasource=github-releases depName=jbaruch/agentic-context-registry
-  version=v0.14.0
+  version=v0.18.0
   install="go install github.com/jbaruch/agentic-context-registry/cmd/acr@$version"
   command -v acr >/dev/null || fail "Missing acr. Run '$install' and put the Go bin directory on PATH."
   acr version --json | jq -e --arg version "$version" '
     .ok == true and .command == "version" and
     (.result.version | ltrimstr("v")) == ($version | ltrimstr("v"))' >/dev/null \
     || fail "Select acr $version on PATH or run '$install'."
+}
+
+# Only name tools evidenced by conventional build descriptors. A human
+# confirms the choice and adds project-specific tradeoffs before acceptance.
+start_project() {
+  local root file adr=docs/adr/0001-project-build.md evidence="" date
+  root=$(git rev-parse --show-toplevel) || fail "Run project setup in a Git repository."
+  [[ "$root" -ef . ]] || fail "Run project setup from the repository root."
+  command -v beans >/dev/null || fail "Install Beans with 'brew install --cask hmans/beans/beans' on macOS."
+  if [[ ! -e .beans.yml && ! -L .beans.yml ]]; then
+    [[ ! -e .beans && ! -L .beans ]] || fail "Restore .beans.yml for the existing .beans directory."
+    beans init --json | jq -e '.success == true' >/dev/null || fail "Inspect the Beans initialization error."
+    files='[".beans.yml"]'
+  fi
+  [[ -f .beans.yml && ! -L .beans.yml ]] || fail "Check .beans.yml before continuing."
+  if [[ -L docs || -e docs/adr || -L docs/adr || -e docs/decisions || -e adr || -e doc/adr || -e .adr-dir ]]; then
+    echo "Keep the existing ADR convention. Review design choices in the onboarding skill." >&2
+    return 0
+  fi
+  for file in Cargo.toml go.mod pyproject.toml package.json pom.xml build.gradle build.gradle.kts Package.swift Makefile; do
+    if [[ -f "$file" && ! -L "$file" ]]; then evidence+="- $file"$'\n'; fi
+  done
+  if [[ -z "$evidence" ]]; then
+    echo "No supported build descriptor. Ask for the build decision before writing an ADR." >&2
+    return 0
+  fi
+  date=$(date -u +%F) || fail "Check the system date."
+  { mkdir -p docs && mkdir docs/adr; } || fail "Cannot create docs/adr. Inspect the existing documentation."
+  (set -C; cat >"$adr" <<EOF
+# Keep the current project build
+
+## Status
+
+proposed
+
+## Date
+
+$date
+
+## Context
+
+Onboarding found the following build descriptors in the project root.
+
+${evidence}
+We can keep these entry points or replace them with a different build.
+
+## Decision
+
+Keep the existing build entry points while confirming their responsibilities with the maintainer.
+
+## Consequences
+
+Existing build commands remain available. Confirm which descriptors drive CI and which serve supporting tools before accepting this record.
+EOF
+  ) || fail "Check permissions on $adr and inspect partial files."
+  files=$(jq -c --arg file "$adr" '. + [$file]' <<<"$files") || fail "Cannot report created files."
 }
 
 main() {
@@ -72,6 +129,10 @@ main() {
   dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || fail "Restore the onboard-repo directory."
   command -v jq >/dev/null || fail "Missing jq. Run 'brew install jq' on macOS or 'apt install jq' on Debian/Ubuntu."
   case "$scope" in
+    project)
+      [[ $# == 0 ]] || usage
+      start_project
+      ;;
     guidance)
       [[ $# == 1 || ( $# == 2 && "$2" == /* ) ]] || usage
       check_acr

@@ -8,6 +8,8 @@ A fork-in-spirit of [jbaruch/coding-policy](https://github.com/jbaruch/coding-po
 
 ## Installation
 
+For the optional native Claude Code and Codex hooks see [consumer setup](docs/consumer-setup.md#native-hooks). ACR distributes guidance and skills.
+
 ### ACR from a published release
 
 From the consumer root run `acr install github:gamussa/coding-policy` (lowercase owner; add `@v<version>` to pin a release), then `acr realize`. Each release is an immutable GitHub Release carrying `acr-package.json`, `checksums.txt` and `coding-policy-<version>.tar.gz`. Antigravity needs `sharedSkills: true` in `agents.yaml` alongside Codex. Review is opt-in and separate; see [consumer setup](docs/consumer-setup.md).
@@ -74,10 +76,8 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one
 
 | Hook | Event | Description |
 |------|-------|-------------|
-| [session-start](hooks/session-start.sh) | SessionStart (native for Claude Code, portable elsewhere) | The plugin's only Tessl-declared SessionStart hook. Runs every hook in [hooks/session-start-hooks.txt](hooks/session-start-hooks.txt), each under a deadline, and delivers all their statuses in one payload. The rows below are its children. See [ADR 0006](docs/adr/0006-native-aggregating-session-start.md). |
-| [check-policy-freshness](hooks/check-policy-freshness.sh) | SessionStart | Warns (throttled once a day per session directory) when installed Tessl plugins, third-party pins included, are behind the registry. Informative only. |
+| [session-start](hooks/session-start.sh) | SessionStart (native for Claude Code, portable elsewhere) | The plugin's only native SessionStart hook. Runs every hook in [hooks/session-start-hooks.txt](hooks/session-start-hooks.txt), each under a deadline, and delivers all their statuses in one payload. The rows below are its children. See [ADR 0006](docs/adr/0006-native-aggregating-session-start.md). |
 | [check-git-sync](hooks/check-git-sync.sh) | SessionStart | Fetches origin (throttled once an hour per repo, repo hooks off, hard deadline via [hooks/bounded-run.sh](hooks/bounded-run.sh)) and fast-forwards a clean checked-out default branch that is strictly behind, never over ignored files; reports every other drift. A Rex worker never fetches. Never blocks. |
-| [check-tessl-latest](hooks/check-tessl-latest.sh) | SessionStart | Runs `tessl update --yes` in a consumer with `gamussa/*` dependencies and reports each one's version transition; flags a `gamussa/*` pin that is not `latest`. In portable mode it reports installed versions without updating. Never blocks. |
 | [beans-prime](hooks/beans-prime.sh) | SessionStart | In a repo with `.beans.yml`, loads scoped tracking guidance and the `beans prime` command reference; warns when the CLI is missing. Silent elsewhere. Informative only. |
 | [rex-team-status](hooks/rex-team-status.sh) | SessionStart | In a Rex terminal, names each live team worker as `<task>/<role> (<agent>) <state>` from the task records and Rex's program status, through the `rexlead` binary `rex-team.sh` built (it never builds it). Reads only; silent in a worker's terminal and when no worker is live. With no usable `rexlead` it reports the team state as unknown whenever task records may exist ([ADR 0052](docs/adr/0052-rex-team-session-start-status-in-rust.md)). |
 | [stop-handoff-hygiene](hooks/stop-handoff-hygiene.sh) | Stop (Claude Code + Codex) | Blocks the handoff once on leftover merged branches, spent worktrees (clean and holding nothing the default branch lacks, pushed or not), or shellcheck (warning and above) or pyright findings in the changed set. With `STOP_HYGIENE_RUST=1` it also blocks on `cargo fmt --check` and clippy findings, and a cargo call past its deadline is a note. Dirty, unmerged, locked, and detached worktrees, a dirty tree, and shellcheck info/style notes are reported, not blocked. |
@@ -116,13 +116,12 @@ bash scripts/check-changelog-fragment.sh origin/main
 
 On merge, `.github/workflows/publish.yml` runs `scripts/assemble-release.sh` to assign the version and write the CHANGELOG entry, commits it to `main` as `chore(release): <version>` through `scripts/push-release.sh`. Tessl publication stopped ([ADR 0064](docs/adr/0064-stop-publishing-to-tessl.md)). The ACR publish path runs only while the repository variable `ACR_PUBLISH` is `true` ([ADR 0065](docs/adr/0065-acr-publish-path-behind-a-switch.md)); with it on, each assigned version publishes a GitHub Release through `scripts/publish-acr.sh`, which needs a clean worktree and one pushed `v<version>` tag at the release commit, and which `scripts/require-gated-tip.sh` guards against a newer tip. `skills/release/verify-github-release.sh` confirms a release after the run. A merge with no fragment assigns no version. The version-on-merge decision is recorded in [ADR 0003](docs/adr/0003-version-on-merge.md).
 
-### Evals
+### Archived evaluation fixtures
 
-`evals/` holds Tessl eval scenarios that compare an agent with this plugin against a baseline without it. Two scenarios hand the agent a git repository; their histories are stored as `git fast-export` streams listed in `evals/git-fixtures.tsv`. Rebuild them before a run:
+`evals/` holds historical eval scenarios that compare an agent with this plugin against a baseline without it. Two scenarios hand the agent a git repository; their histories are stored as `git fast-export` streams listed in `evals/git-fixtures.tsv`. Rebuild them before a run:
 
 ```
 bash scripts/eval-fixtures.sh import
-tessl eval run .   # add --model <id> on a paid Tessl plan
 ```
 
 After changing a fixture's history, run `bash scripts/eval-fixtures.sh export` and remove the fixture's `.git` before staging it, or git records the directory as an empty submodule link.

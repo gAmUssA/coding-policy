@@ -13,7 +13,7 @@
 #   side effects: none without an argument. A child hook keeps its documented
 #           side effects and runs under hooks/bounded-run.sh for
 #           HOOK_TIMEOUT_SEC (CODEX_SESSION_START_TIMEOUT_SEC overrides it), with
-#           TESSL_PLUGIN_DIR set and the deadline exported to it as
+#           POLICY_PLUGIN_DIR set and the deadline exported to it as
 #           SESSION_START_CHILD_DEADLINE_SEC so its own deadlines nest inside.
 #   needs : bash, jq. Errors go to stderr.
 set -euo pipefail
@@ -83,7 +83,7 @@ policy_context() { # <manifest>
   CONTEXT="gamussa/coding-policy $version is installed at $ROOT."
   CONTEXT+=$'\nRead the always-on rules listed below before repository work; apply conditional rules when their frontmatter scope matches the task. Preserve the scope and exceptions written in each rule.'
   CONTEXT+=$'\nRule references such as rules/foo.md resolve against this plugin root. Repository-specific instructions still apply.'
-  CONTEXT+=$'\nCodex installation path adapter: for co-shipped skills/ paths or scripts under .tessl/plugins/gamussa/coding-policy or the same path under $HOME, use this installed plugin root instead. Keep git and gh in the consumer checkout. Read linked binding references from this root and preserve explicit Tessl onboarding and dependency-management operations.'
+  CONTEXT+=$'\nFor co-shipped skills/ paths, use this installed plugin root instead. Keep git and gh in the consumer checkout.'
   while IFS= read -r name; do
     bundled_path "$name"
     rule_scope "$BUNDLED"
@@ -99,9 +99,9 @@ main() {
   jq -s -e 'length == 1 and (.[0] | type == "object")' <<<"$event_text" >/dev/null 2>&1 || die "hook input must be a JSON object"
   event_name="$(jq -s -r '.[0].hook_event_name // empty' <<<"$event_text")" || die "cannot read hook_event_name from the hook input"
   [[ "$event_name" == "SessionStart" ]] || return 0
-  [[ -r "$ROOT/.tessl-plugin/plugin.json" ]] || die "cannot read .tessl-plugin/plugin.json"
+  [[ -r "$ROOT/.native-plugin/plugin.json" ]] || die "cannot read .native-plugin/plugin.json"
   if (( $# == 0 )); then
-    policy_context "$ROOT/.tessl-plugin/plugin.json"
+    policy_context "$ROOT/.native-plugin/plugin.json"
     emit_context "$CONTEXT"
     return 0
   fi
@@ -121,7 +121,7 @@ main() {
   bundled_path "hooks/$hook"
   child="$BUNDLED"
   rc=0
-  out="$(printf '%s' "$event_text" | TESSL_PLUGIN_DIR="$ROOT" SESSION_START_CHILD_DEADLINE_SEC="$HOOK_TIMEOUT_SEC" \
+  out="$(printf '%s' "$event_text" | POLICY_PLUGIN_DIR="$ROOT" SESSION_START_CHILD_DEADLINE_SEC="$HOOK_TIMEOUT_SEC" \
     bash "$ROOT/hooks/bounded-run.sh" "$HOOK_TIMEOUT_SEC" bash "$child")" || rc=$?
   if (( rc )); then
     if (( rc == 124 )); then

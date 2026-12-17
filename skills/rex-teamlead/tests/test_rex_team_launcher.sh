@@ -120,7 +120,7 @@ main() {
   cp "$script" "$bare/rex-team.sh" || die "could not copy the launcher into $bare"
   rm -f "$FAKE_LOG" || die "could not reset the argv log"
   out="$(bash "$bare/rex-team.sh" status 2>&1)"; rc=$?
-  if [[ $rc -eq 1 && ! -e "$FAKE_LOG" ]] && printf '%s' "$out" | jq -e '.error.code == "setup_error" and (.error.message | contains("tessl install gamussa/coding-policy"))' >/dev/null; then
+  if [[ $rc -eq 1 && ! -e "$FAKE_LOG" ]] && printf '%s' "$out" | jq -e '.error.code == "setup_error" and (.error.message | contains("acr realize"))' >/dev/null; then
     pass; else fail "missing bootstrap: expected exit 1 with the reinstall hint, got rc=$rc out=$out"; fi
 
   # 4. The bootstrap's envelope passes through and the binary never runs.

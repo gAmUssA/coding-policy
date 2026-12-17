@@ -79,7 +79,7 @@ main() {
   if [[ $RC -eq 0 ]] && jq -e '.rust == true' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "tests.yml: RC=$RC OUT=$OUT"; fi
 
   # anything outside the skip list runs the jobs: a script, a workflow, a manifest
-  repo "$TMP/6" scripts/check-rules-budget.sh .tessl-plugin/plugin.json; run base HEAD "$TMP/6"
+  repo "$TMP/6" scripts/check-rules-budget.sh .native-plugin/plugin.json; run base HEAD "$TMP/6"
   if [[ $RC -eq 0 ]] && jq -e '.rust == true and (.files | length == 2)' <<<"$OUT" >/dev/null 2>&1; then pass; else fail "path outside the skip list: RC=$RC OUT=$OUT"; fi
 
   # a rename out of the crate lists the source path too (rename detection off)

@@ -1,5 +1,3 @@
-check-policy-freshness.sh
 check-git-sync.sh
-check-tessl-latest.sh
 beans-prime.sh
 rex-team-status.sh

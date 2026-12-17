@@ -1,6 +1,6 @@
 # Changelog fragments
 
-A PR that changes shipped content (`rules/`, `skills/`, `hooks/`, `.tessl-plugin/`, `.codex-plugin/`) adds one or more fragment files here instead of bumping the version or writing a `CHANGELOG.md` heading. The publish workflow assigns the version on merge.
+A PR that changes shipped content (`rules/`, `skills/`, `hooks/`, `.native-plugin/`, `.codex-plugin/`) adds one or more fragment files here instead of bumping the version or writing a `CHANGELOG.md` heading. The publish workflow assigns the version on merge.
 
 ## Format
 

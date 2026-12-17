@@ -3,7 +3,7 @@
 
 Two lists in this repo enumerate files by hand, and both go stale silently.
 `.claude/CLAUDE.md` @-imports the rules an agent working in this checkout
-reads: a rule declared in `.tessl-plugin/plugin.json` but missing there ships
+reads: a rule declared in `.native-plugin/plugin.json` but missing there ships
 to consumers while staying invisible to maintainers (#368).
 `pyrightconfig.json` enumerates the files the diagnostics gate type-checks: a
 Python file missing there is checked by nothing, and CI still reports zero
@@ -23,7 +23,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-MANIFEST = ROOT / ".tessl-plugin" / "plugin.json"
+MANIFEST = ROOT / ".native-plugin" / "plugin.json"
 INDEX = ROOT / ".claude" / "CLAUDE.md"
 PYRIGHT = ROOT / "pyrightconfig.json"
 
@@ -53,11 +53,11 @@ def duplicates(paths: Iterable[str]) -> list[str]:
 class SourceIndex(unittest.TestCase):
     def test_index_matches_manifest(self):
         declared, indexed = declared_rules(), indexed_rules()
-        self.assertEqual(duplicates(declared), [], "rule declared twice in .tessl-plugin/plugin.json")
+        self.assertEqual(duplicates(declared), [], "rule declared twice in .native-plugin/plugin.json")
         self.assertEqual(duplicates(indexed), [], "rule imported twice by .claude/CLAUDE.md")
         self.assertEqual(
             declared, indexed,
-            ".tessl-plugin/plugin.json and .claude/CLAUDE.md do not name the same rule files",
+            ".native-plugin/plugin.json and .claude/CLAUDE.md do not name the same rule files",
         )
 
     def test_every_indexed_rule_exists(self):

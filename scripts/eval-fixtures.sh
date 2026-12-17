@@ -17,7 +17,7 @@
 #   eval-fixtures.sh export   write each fixture's stream and head ref from its .git
 #   eval-fixtures.sh import   rebuild each missing .git from its stream; a fixture
 #                             whose .git already exists is left alone
-# Run `import` before `tessl eval run .`; run `export` after changing a fixture's
+# Run `import` before a fixture replay; run `export` after changing a fixture's
 # history, then delete the fixture's .git before committing.
 #
 # Out:  one JSON object: {"command": "...", "fixtures": [{"target": ..., "action": ...}]}

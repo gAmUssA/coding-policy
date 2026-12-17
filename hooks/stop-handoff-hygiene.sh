@@ -13,7 +13,7 @@
 #
 # Why nativeHooks (not the portable `hooks` tier): blocking a stop is an
 # agent-specific contract with no portable consensus form — the `hooks` tier
-# wraps the script in `tessl hook run`, which translates `additionalContext`
+# only supports `additionalContext`
 # (informational), not a stop-block. nativeHooks writes the entry raw to each
 # agent's native config, so the agent reads the script's `{"decision":"block"}`
 # directly. Claude Code and Codex share the same Stop contract (decision/reason/
@@ -37,7 +37,7 @@
 #     lintable changed, so a clean handoff costs nothing. An absent engine is
 #     blocking (the gate can't clear findings without it) — install and re-check.
 #     Inlined here rather than delegated to scripts/run-diagnostics.sh, which the
-#     Tessl packer does not ship (only rules/, skills/, hooks/ surfaces publish).
+#     native integration does not require.
 #     Python uses the first executable interpreter in VIRTUAL_ENV, the repo's
 #     .venv, then venv, and passes it as --pythonpath. Prefer that environment's
 #     pyright when installed; otherwise use PATH. With no environment, retain

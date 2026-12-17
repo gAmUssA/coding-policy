@@ -300,7 +300,7 @@ main() {
   local bundle="${skill_dir}/rexlead-source.txt" from_bundle=false
   if [[ ! -f "$src/Cargo.toml" || ! -f "$src/Cargo.lock" || ! -d "$src/src" ]]; then
     if [[ ! -f "$bundle" ]]; then
-      fail setup_error "build-rexlead: the Rust source is missing: neither ${src} nor the bundle ${bundle} is there — reinstall the plugin with \`tessl install gamussa/coding-policy\`"
+      fail setup_error "build-rexlead: the Rust source is missing: neither ${src} nor the bundle ${bundle} is there — reinstall the plugin with \`acr realize\`"
       return 1
     fi
     from_bundle=true
@@ -309,7 +309,7 @@ main() {
   local files="" key base cache entry dir
   if [[ "$from_bundle" == true ]]; then
     if ! key="$(bundle_key "$bundle")" || [[ -z "$key" ]]; then
-      fail setup_error "build-rexlead: cannot read the Rust source bundle ${bundle} — check its permissions or reinstall the plugin with \`tessl install gamussa/coding-policy\`"
+      fail setup_error "build-rexlead: cannot read the Rust source bundle ${bundle} — check its permissions or reinstall the plugin with \`acr realize\`"
       return 1
     fi
   elif ! files="$(source_files "$src")" || ! key="$(source_key "$src" "$files")"; then
@@ -332,7 +332,7 @@ main() {
     local tree="$STAGE/source" unpacked entries links count
     if [[ "$from_bundle" == true ]]; then
       if ! unpack_bundle "$bundle" "$tree"; then
-        fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged — reinstall the plugin with \`tessl install gamussa/coding-policy\`, then rerun"
+        fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged — reinstall the plugin with \`acr realize\`, then rerun"
         return 1
       fi
     else
@@ -434,7 +434,7 @@ main() {
   local snapshot="$STAGE/source" snapshot_key
   if [[ "$from_bundle" == true ]]; then
     if ! mkdir -p "$snapshot" 2>/dev/null || ! unpack_bundle "$bundle" "$snapshot"; then
-      fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged, or the cache ${cache} is full or not writable — reinstall the plugin with \`tessl install gamussa/coding-policy\`, then rerun"
+      fail setup_error "build-rexlead: the Rust source bundle ${bundle} is damaged, or the cache ${cache} is full or not writable — reinstall the plugin with \`acr realize\`, then rerun"
       return 1
     fi
     if ! snapshot_key="$(bundle_key "$bundle")" || [[ "$snapshot_key" != "$key" ]]; then

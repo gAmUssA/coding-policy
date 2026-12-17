@@ -2,11 +2,11 @@
 
 ## Plugin Structure
 
-- The plugin has a `.tessl-plugin/plugin.json` manifest with `name`, `version`, and `description` — full schema in `rules/skill-authoring.md`
+- ACR ships from `agent-plugin.yaml`. Native clients use the `.native-plugin/plugin.json` index with `name`, `version`, and `description` — full schema in `rules/skill-authoring.md`
 - The plugin's `README.md` is the project's `README.md` — same file, carrying the rules table, skills table, hooks table, and installation instructions
 - Include the GitHub release badge at the top of README and link to the latest published release.
 - Rules live in `rules/<name>.md`, skills in `skills/<name>/SKILL.md`, hooks in `hooks/<name>.sh`
-- Use `.tesslignore` to exclude CI files, `scripts/`, and `docs/` from the published plugin
+- Declare distribution paths in `agent-plugin.yaml`. Package from a clean checkout.
 - Validate structure with `acr validate . --json` before ACR publication
 
 ## Rules Are Prose
@@ -18,7 +18,7 @@
 
 ## Rule Frontmatter
 
-- Tessl preserves rule frontmatter byte-identical from publish to install; the consuming agent reads it and narrows when to act
+- Keep ACR activation metadata consistent with the rule frontmatter.
 - Always-on rules: `alwaysApply: true`, no `applyTo:`; `description:` is optional
 - Conditional rules: `alwaysApply: false` plus `applyTo: "<glob list> — <natural-language clause>"` — both halves required, the em dash separates file scope from action scope
 - `description:` is a summary, never a substitute for `applyTo:` on a conditional rule
@@ -43,14 +43,14 @@
 
 When you add, remove, or rename a rule, skill, or hook, update **all** of these:
 
-- `.tessl-plugin/plugin.json` — the `rules`, `skills`, or `hooks` entry
+- `.native-plugin/plugin.json` — the `rules`, `skills`, or `hooks` entry
 - `README.md` — the rules, skills, or hooks table
 - `changelog.d/` — a fragment describing the change
 - `.claude/CLAUDE.md` — the `@../rules/<name>.md` import list
 
 ## Versioning and CHANGELOG
 
-- Every PR that changes shipped content (`rules/`, `skills/`, `hooks/`, `.tessl-plugin/`, `.codex-plugin/`, `agent-plugin.yaml`, `.tesslignore`) adds a fragment `changelog.d/<name>.md`
+- Every PR that changes shipped content (`rules/`, `skills/`, `hooks/`, `.native-plugin/`, `.codex-plugin/`, `agent-plugin.yaml`) adds a fragment `changelog.d/<name>.md`
 - A fragment's front matter holds only `bump`: `patch` by default, `minor` for a new rule/skill/hook or a process change, `major` for a removed or renamed one
 - A fragment's body is one or more `### <Section>` headings, each with `- ` bullets; the format is `changelog.d/README.md`
 - A PR never edits a manifest `version` and never adds a `## <version>` heading to `CHANGELOG.md`
@@ -79,7 +79,7 @@ After modifying rules, audit for cross-rule alignment:
 - Don't duplicate long command literals or contract statements between rules and skills — rules state the contract, skills or their scripts carry the executable form per `rules/script-delegation.md`
 - New rules don't contradict existing ones
 - Skills follow the conventions their own rules prescribe
-- Documentation tables match `.tessl-plugin/plugin.json` entries
+- Documentation tables match `.native-plugin/plugin.json` entries
 
 ## Post-Edit Rule Audit
 

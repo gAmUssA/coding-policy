@@ -35,3 +35,35 @@ bash "$ONBOARD_DIR/setup.sh" web
 ```
 
 Set `BUILD_COMMAND` and `WEB_ROOT` in the generated workflow. Reapply these settings after a requested refresh. To enroll in both checks together, append `--web` to the reviewer command. Web alone never provisions a secret.
+
+## Native hooks
+
+ACR 0.18.0 handles instructions and skills. Check the realized project with
+`acr check`. Freshness follows the project's ACR policy. Use `acr outdated`
+for an explicit check. Upgrading a project never requires a registry login.
+
+For hooks, use a stable, trusted checkout. The Codex marketplace plugin already
+registers its handlers. For other native installs, run the following from
+the checkout, substituting `claude-code` for Claude Code.
+
+```bash
+bash hooks/native-config.sh codex
+```
+
+The command prints JSON and writes nothing. Review the commands and merge
+the groups once into the project's native hooks configuration. Use
+`.codex/hooks.json` for Codex or `.claude/settings.json` for Claude Code.
+Keep the checkout at the same path. Avoid duplicate registrations and
+remove retired bindings when migrating. Do not register these blocking
+hooks for other clients. Use the direct sync, tracking and handoff checks
+from the rules when native hooks are unavailable.
+
+## First project onboarding
+
+Run `bash "$ONBOARD_DIR/setup.sh" project` from a Git root when adopting
+Beans and decision records. Install Beans first. The command initializes
+missing tracking and proposes an initial build record when it recognizes
+a build descriptor. It preserves an existing ADR directory. Check local
+conventions first and follow the onboarding skill for custom layouts or
+decisions that require project knowledge. Repeat installs of guidance alone
+do not change project tracking.

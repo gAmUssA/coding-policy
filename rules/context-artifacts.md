@@ -1,6 +1,6 @@
 ---
 alwaysApply: false
-applyTo: ".tessl-plugin/plugin.json, .codex-plugin/plugin.json, agent-plugin.yaml, rules/**, skills/**, hooks/**, .tesslignore, CHANGELOG.md, changelog.d/**, README.md — when authoring or modifying plugin artifacts"
+applyTo: ".native-plugin/plugin.json, .codex-plugin/plugin.json, agent-plugin.yaml, rules/**, skills/**, hooks/**, CHANGELOG.md, changelog.d/**, README.md — when authoring or modifying plugin artifacts"
 ---
 
 # Context Artifacts

@@ -46,8 +46,8 @@ OLD_CHANGELOG=$'# Changelog\n\nPreamble line.\n\n## 0.8.5 — 2026-10-14\n\n### 
 # tree <dir> [version]: a plugin tree at <version> (default 0.8.5).
 tree() {
   local d="$1" v="${2:-0.8.5}"
-  mkdir -p "$d/.tessl-plugin" "$d/.codex-plugin" "$d/changelog.d" || { echo "fatal: mkdir $d" >&2; exit 2; }
-  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "%s",\n  "rules": [\n    "rules/a.md"\n  ]\n}\n' "$v" > "$d/.tessl-plugin/plugin.json"
+  mkdir -p "$d/.native-plugin" "$d/.codex-plugin" "$d/changelog.d" || { echo "fatal: mkdir $d" >&2; exit 2; }
+  printf '{\n  "name": "gamussa/coding-policy",\n  "version": "%s",\n  "rules": [\n    "rules/a.md"\n  ]\n}\n' "$v" > "$d/.native-plugin/plugin.json"
   printf '{\n  "name": "gamussa-coding-policy",\n  "version": "%s",\n  "interface": {\n    "shortDescription": "Viktor Gamov%ss rules"\n  }\n}\n' "$v" "$RSQUO" > "$d/.codex-plugin/plugin.json"
   printf '%s' "$OLD_CHANGELOG" > "$d/CHANGELOG.md"
   printf '# Changelog fragments\n' > "$d/changelog.d/README.md"
@@ -66,7 +66,7 @@ run() {
   ERR="$(cat "$d.err")"
 }
 
-versions() { printf '%s %s' "$(jq -r .version "$1/.tessl-plugin/plugin.json")" "$(jq -r .version "$1/.codex-plugin/plugin.json")"; }
+versions() { printf '%s %s' "$(jq -r .version "$1/.native-plugin/plugin.json")" "$(jq -r .version "$1/.codex-plugin/plugin.json")"; }
 
 main() {
   TMP="$(mktemp -d)" || { echo "fatal: mktemp" >&2; exit 2; }

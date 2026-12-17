@@ -95,11 +95,11 @@ impl Installed {
             assert_eq!(hits.len(), 1, "{label} registers the gate once");
             found.extend(hits);
         };
-        let manifest = read(".tessl-plugin/plugin.json");
+        let manifest = read(".native-plugin/plugin.json");
         for agent in ["claude-code", "codex"] {
             collect(
                 at(&manifest, &["nativeHooks", agent, "Stop"]),
-                "${TESSL_PLUGIN_DIR}",
+                "${POLICY_PLUGIN_DIR}",
                 agent,
             );
         }

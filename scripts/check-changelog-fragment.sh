@@ -44,12 +44,11 @@
 set -euo pipefail
 
 # Paths whose change alters the published plugin (rules/context-artifacts.md
-# Versioning and CHANGELOG). Prefix match. .tesslignore decides what the
-# published artifact holds, so a change to it ships too.
-SHIPPED_PREFIXES=(rules/ skills/ hooks/ .tessl-plugin/ .codex-plugin/ .tesslignore agent-plugin.yaml)
-# .tesslignore patterns inside shipped trees that are still not published.
+# Versioning and CHANGELOG). Match shipped directory prefixes.
+SHIPPED_PREFIXES=(rules/ skills/ hooks/ .native-plugin/ .codex-plugin/ agent-plugin.yaml)
+# Editor leftovers are not release inputs.
 UNSHIPPED_SUFFIXES=(.bak .tmp)
-MANIFESTS=(.tessl-plugin/plugin.json .codex-plugin/plugin.json agent-plugin.yaml)
+MANIFESTS=(.native-plugin/plugin.json .codex-plugin/plugin.json agent-plugin.yaml)
 FRAGMENT_DIR="changelog.d"
 FRAGMENT_README="changelog.d/README.md"
 FRAGMENT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*\.md$'

@@ -133,7 +133,7 @@ jobs:
         if: vars.ACR_PUBLISH == 'true'
         env:
           # renovate: datasource=github-releases depName=jbaruch/agentic-context-registry
-          ACR_VERSION: v0.14.0
+          ACR_VERSION: v0.18.0
           GH_TOKEN: ${{ github.token }}
         run: |
           bash scripts/install-acr.sh "$ACR_VERSION" "$RUNNER_TEMP/acr-bin"
