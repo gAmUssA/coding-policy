@@ -14,6 +14,8 @@ class RexReview(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name).resolve()
+        self.watcher = WATCH
+        self.slug = ["owner", "app"]
         self.env = dict(os.environ, PATH=f"{self.cwd}:{os.environ['PATH']}",
                         WATCH_PR_REVIEWS_POLL_CMD=str(self.cwd / "poll"), GH_TOKEN="fixture")
         self.git("init", "-q")
@@ -31,7 +33,7 @@ class RexReview(unittest.TestCase):
         self.script("rex", """echo launched >>calls
 while test "$#" -gt 0; do
   case "$1" in
-    --cwd) cd "$2"; shift ;;
+    --cwd) cp "$2/packet" evidence; cd "$2"; shift ;;
     --) shift; exec "$@" ;;
   esac
   shift
@@ -54,8 +56,8 @@ exit 1""")
         self.git("add", "change")
         self.git("commit", "-qm", "test")
 
-    def answer(self, verdict: str, agent: str = "claude") -> None:
-        response = json.dumps(dict(head=self.head, verdict=verdict, summary="Checked rules"))
+    def answer(self, verdict: str, agent: str = "claude", summary: str = "Checked rules") -> None:
+        response = json.dumps(dict(head=self.head, verdict=verdict, summary=summary))
         check = 'grep -q "review me"' if agent == "claude" else 'grep -q "review me" part-*.txt'
         self.script(agent, f"""test -z "$GH_TOKEN"
 test ! -e .git
@@ -66,13 +68,14 @@ echo '{response}'""")
         for name, data in [("first", self.snapshot), ("second", dict(self.snapshot, **second))]:
             (self.cwd / name).write_text(json.dumps(data))
         opts = ["--rex-review", agent] if agent else []
-        proc = subprocess.run(["bash", str(WATCH), *opts, "owner", "app", "1"], env=self.env,
+        proc = subprocess.run(["bash", str(self.watcher), *opts, *self.slug, "1"], env=self.env,
                               cwd=self.cwd, text=True, capture_output=True, timeout=20)
         self.assertEqual(rc, proc.returncode, proc.stderr)
         if rc:
             self.assertEqual("", proc.stdout)
             return ""
-        return json.loads(proc.stdout)["watch"]["result"]
+        self.result = json.loads(proc.stdout)
+        return self.result["watch"]["result"]
 
     def test_review_once_and_refresh(self) -> None:
         self.assertEqual("ready", self.watch())
@@ -113,6 +116,60 @@ echo '{response}'""")
     def test_ambiguous_answer(self) -> None:
         self.script("claude", """echo '{"head":"%s","verdict":"BLOCK","verdict":"PASS","summary":"ok"}'""" % self.head)
         self.watch(rc=2)
+
+    def test_long_block_keeps_findings(self) -> None:
+        self.answer("BLOCK", summary="first finding " + "x" * 5000)
+        self.assertEqual("changes_requested", self.watch())
+        summary = self.result["local_review"]["summary"]
+        self.assertTrue(summary.startswith("first finding"))
+        self.assertIn("truncated", summary)
+
+    def test_long_pass_is_incomplete(self) -> None:
+        self.answer("PASS", summary="x" * 5000)
+        self.watch(rc=2)
+
+    def test_packet_limit_before_dispatch(self) -> None:
+        self.commit("x" * 430_000)
+        self.snapshot["head_sha"] = self.git("rev-parse", "HEAD")
+        self.watch(rc=2)
+        self.assertFalse((self.cwd / "calls").exists())
+
+    def test_policy_repo_reads_committed_rules(self) -> None:
+        self.slug = ["gamussa", "coding-policy"]
+        self.git("remote", "set-url", "origin", "https://github.com/gamussa/coding-policy.git")
+        (self.cwd / "rules").mkdir()
+        rule = self.cwd / "rules/example.md"
+        rule.write_text("committed rule")
+        self.git("add", "rules/example.md")
+        self.commit("review me again")
+        rule.write_text("uncommitted policy")
+        self.head = self.git("rev-parse", "HEAD")
+        self.snapshot["head_sha"] = self.head
+        self.answer("PASS")
+        self.assertEqual("ready", self.watch())
+        self.assertIn("committed rule", (self.cwd / "evidence").read_text())
+        self.assertNotIn("uncommitted policy", (self.cwd / "evidence").read_text())
+
+    def test_installed_references(self) -> None:
+        prefix = "acr__gamussa__coding-policy__"
+        root = self.cwd / "installed" / "skills"
+        installed = root / (prefix + "release")
+        for name in ("onboard-repo", "rex-teamlead", "release"):
+            refs = root / (prefix + name) / "references/rules"
+            refs.mkdir(parents=True)
+            (refs / "rule.md").write_text("installed reference " + name)
+        for name in ("watch-pr-reviews.sh", "origin-repo.sh", "rex-review.py",
+                     "references/ci-safety-details.md", "references/rex-review.md"):
+            (installed / name).write_bytes((WATCH.parent / name).read_bytes())
+        self.watcher = installed / WATCH.name
+        (self.cwd / "AGENTS.md").write_text("## ACR package: github:gamussa/coding-policy")
+        self.git("add", "AGENTS.md")
+        self.commit("review me again")
+        self.head = self.git("rev-parse", "HEAD")
+        self.snapshot["head_sha"] = self.head
+        self.answer("PASS")
+        self.assertEqual("ready", self.watch())
+        self.assertIn("installed reference rex-teamlead", (self.cwd / "evidence").read_text())
 
     def test_wrong_checkout(self) -> None:
         self.commit("unrelated")
