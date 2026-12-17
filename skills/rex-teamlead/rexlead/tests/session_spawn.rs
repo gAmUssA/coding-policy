@@ -1318,6 +1318,75 @@ fn test_pi_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
 }
 
 #[test]
+fn copilot_fusion_uses_tiers_on_launch_and_reconnect() {
+    for tier in ["standard", "high", "max"] {
+        let f = Fixture::new("sp-fusion");
+        let fake = FakeRex::new();
+        assert_eq!(up(&f, &fake).code, 0);
+        let args = ["--model", "fusion", "--effort", tier];
+        for _ in 0..2 {
+            let ran = spawn(&f, &fake, "dev", "copilot", &args);
+            assert_eq!(ran.code, 0, "{:?}", ran.err);
+            let launch = strs(ran.out(&["launch"]));
+            assert_eq!(
+                &launch[..5],
+                ["copilot", "--model", "fusion", "--fusion-tier", tier]
+            );
+            let actual = agent_part(&fake.launched()[0].argv);
+            assert_eq!(actual[0], "COPILOT_ALLOW_ALL=true");
+            assert_eq!(actual[1..], launch);
+        }
+        assert_eq!(fake.launched().len(), 1);
+    }
+}
+
+#[test]
+fn fusion_rejects_unknown_tiers_and_respects_the_judge_floor() {
+    let (f, fake, tip) = with_dev("fusion-floor");
+    for tier in ["xhigh", "standard", "high"] {
+        let result = spawn(
+            &f,
+            &fake,
+            "judge",
+            "copilot",
+            &[
+                "--ref",
+                &tip,
+                "--read-only",
+                "--model",
+                "fusion",
+                "--effort",
+                tier,
+            ],
+        );
+        assert_eq!(
+            result.code,
+            if tier == "high" { 0 } else { 2 },
+            "{:?}",
+            result.err
+        );
+    }
+}
+
+#[test]
+fn regular_copilot_keeps_reasoning_effort() {
+    let f = Fixture::new("sp-ordinary");
+    let fake = FakeRex::new();
+    assert_eq!(up(&f, &fake).code, 0);
+    let ran = spawn(
+        &f,
+        &fake,
+        "dev",
+        "copilot",
+        &["--model", "gpt-5", "--effort", "xhigh"],
+    );
+    assert_eq!(
+        &strs(ran.out(&["launch"]))[..5],
+        ["copilot", "--model", "gpt-5", "--reasoning-effort", "xhigh"]
+    );
+}
+
+#[test]
 fn test_copilot_safe_is_a_usage_error_on_a_fresh_spawn_and_on_a_held_worker() {
     let message = "copilot cannot take --safe: copilot --help lists no ask-first mode, and defaultPermissionMode allow-all or an inherited COPILOT_ALLOW_ALL bypasses prompts. Spawn copilot without --safe, or use claude, grok or codex";
     let f = Fixture::new("sp-copilot-safe");
@@ -1680,7 +1749,7 @@ fn test_agy_launches_with_model_effort_and_allow_all() {
         &fake,
         "dev",
         "agy",
-        &["--model", "gemini-3-pro", "--effort", "xhigh"],
+        &["--model", "gemini-4-hydrogen-high", "--effort", "xhigh"],
     );
     assert_eq!(ran.code, 0, "{:?}", ran.err);
     assert_eq!(
@@ -1688,7 +1757,7 @@ fn test_agy_launches_with_model_effort_and_allow_all() {
         [
             "agy",
             "--model",
-            "gemini-3-pro",
+            "gemini-4-hydrogen-high",
             "--effort",
             "xhigh",
             "--dangerously-skip-permissions"

@@ -1,5 +1,5 @@
 //! JSON as Python's `json` module reads and writes it: the task records and
-//! every command's output stay byte-compatible with `rexlead/team.py`.
+//! command output share a stable wire format.
 //!
 //! Reading follows `json.loads` with the C scanner of Python 3.13: object
 //! keys keep their first position and take their last value, integers keep
@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
 /// Python 3.13's C recursion budget as `json.loads` meets it at the depth
-/// `team.py` calls it: the deepest nesting that still parses.
+/// used by the task reader.
 pub const MAX_DEPTH: usize = 9998;
 /// The stack a thread handling values up to [`MAX_DEPTH`] needs: writing,
 /// cloning and dropping a value recurse once per level.

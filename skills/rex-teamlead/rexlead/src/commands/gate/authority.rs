@@ -16,12 +16,12 @@ use crate::records::record_saved;
 use std::process::Command;
 use std::time::Duration;
 
-/// `team.py` `GH_TIMEOUT_SEC`: how long one `gh` call may take.
+/// How long one `gh` call may take.
 pub const GH_TIMEOUT_SEC: u64 = 60;
 
 const OWNER_PART: fn(u8) -> bool = |b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-');
 
-/// `team.py` `github_slug`: `owner/repo` of a github.com remote URL, or None.
+/// `owner/repo` of a github.com remote URL, or None.
 pub fn github_slug(url: &str) -> Option<String> {
     let url = crate::pytext::strip(url);
     let rests = remainders(url);
@@ -85,7 +85,7 @@ fn slug(rest: &str) -> Option<String> {
     })
 }
 
-/// `team.py` `LOGIN`: a GitHub login as the API reports it.
+/// A GitHub login as the API reports it.
 pub fn login_ok(login: &str) -> bool {
     let mut bytes = login.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
@@ -343,10 +343,9 @@ mod tests {
     /// bound on the call: four times the budget plus fixed slack.
     const GH_BUDGET: Duration = Duration::from_millis(300);
     const ELAPSED_BOUND: Duration = Duration::from_millis(4 * 300 + 2000);
-    /// test_team.py SENT: the fixed clock this test's context reads.
+    /// The fixed clock for this test.
     const SENT: &str = "2026-11-07T12:00:00+00:00";
 
-    /// test_team.py AuthorityTest.test_a_gh_that_never_answers_is_authority_failed_not_a_hang
     #[test]
     fn test_a_gh_that_never_answers_is_authority_failed_not_a_hang() {
         use std::os::unix::fs::PermissionsExt;
@@ -389,7 +388,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("clean");
     }
 
-    /// test_team.py AuthorityTest.test_ssh_and_https_origins_name_the_same_repo
     #[test]
     fn test_ssh_and_https_origins_name_the_same_repo() {
         for url in [

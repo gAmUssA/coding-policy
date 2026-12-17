@@ -1,4 +1,4 @@
-//! Timestamps as `rexlead/team.py` reads and writes them: Python 3.13's
+//! Timestamp parsing and formatting follow Python 3.13's
 //! `datetime.fromisoformat`, `isoformat()`, aware and naive comparison, and
 //! the `strftime` layouts the board prints.
 //!
@@ -173,7 +173,7 @@ impl Stamp {
         )
     }
 
-    /// `team.py` `utc_stamp`: an aware stamp at offset zero, written with a `T`.
+    /// An aware stamp at offset zero, written with a `T`.
     pub fn is_utc_text(text: &str) -> bool {
         text.contains('T') && Stamp::parse(text).is_some_and(|s| s.offset == Some(0))
     }
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn utc_text_needs_offset_zero_and_a_t() {
-        // team.py utc_stamp for each text.
+        // Expected UTC normalization for each input.
         assert!(Stamp::is_utc_text("2026-11-07T12:00:00+00:00"));
         assert!(Stamp::is_utc_text("2026-11-07T12:00:00Z"));
         assert!(!Stamp::is_utc_text("2026-11-07T12:00:00"));

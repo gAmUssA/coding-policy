@@ -136,7 +136,7 @@ fn count_fix(worker: &Object) -> usize {
     crate::records::fix_rounds(worker)
 }
 
-/// The digest `team.py` `retro` computes from the record, one line each.
+/// Summarize the task record for the retrospective.
 fn digest(record: &Object) -> Vec<String> {
     let s = |v: Option<&Value>| {
         v.map_or_else(|| Text::from("None"), pytext::str_value)

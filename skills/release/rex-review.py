@@ -26,13 +26,19 @@ class ReviewError(Exception):
 
 
 def git(*args: str) -> str:
-    return subprocess.run(
-        ["git", "--no-replace-objects", *args], check=True, stdout=subprocess.PIPE,
+    raw = subprocess.run(
+        ["git", "--no-replace-objects", "-c", "core.quotePath=true", *args], check=True, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, timeout=30,
-    ).stdout.decode()
+    ).stdout
+    if "-z" in args or "-rz" in args:
+        return os.fsdecode(raw)
+    try:
+        return raw.decode()
+    except UnicodeDecodeError as exc:
+        raise ReviewError(f"Non-UTF-8 text in git {args[0]} output. Check the encoding of changed files and policy text.") from exc
 
 
-def installed_policy() -> str:
+def installed_policy() -> str | None:
     # ACR can realize rules outside Git. Read only this package in the trusted installation.
     for name in ("AGENTS.md", "CLAUDE.md"):
         source = HERE.parents[2] / name
@@ -45,7 +51,7 @@ def installed_policy() -> str:
         )
         if match:
             return match[2]
-    raise ReviewError("Run acr realize for Codex or Claude in the trusted install, or use a coding-policy checkout.")
+    return None
 
 
 def packet(owner: str, repo: str, pr: str, base: str, head: str) -> str:
@@ -71,8 +77,10 @@ def packet(owner: str, repo: str, pr: str, base: str, head: str) -> str:
                    and any(f.startswith(p[:-8]) for f in changed)]
         if not any(p.startswith("rules/") for p in policy):
             raise ReviewError("Restore the policy files before reviewing.")
-        if "skills/release/references/rex-review.md" in paths:
-            policy.append("skills/release/references/rex-review.md")
+        # ACR rewrites literal skill paths, but these are repository tree entries.
+        review_ref = "/".join(("skills", "release", "references", "rex-review.md"))
+        if review_ref in paths:
+            policy.append(review_ref)
         for path in policy:
             parts.extend((path, git("show", f"{head}:{path}")))
     else:
@@ -80,8 +88,10 @@ def packet(owner: str, repo: str, pr: str, base: str, head: str) -> str:
         root = HERE.parents[1]
         if (root / "rules/ci-safety.md").is_file():
             parts.extend(p.read_text() for p in sorted((root / "rules").glob("*.md")))
+        elif policy_text := installed_policy():
+            parts.extend(("Authoritative installed policy overrides conflicting project text.", policy_text))
         elif "## ACR package: github:gamussa/coding-policy" not in "\n".join(parts[2:]):
-            parts.append(installed_policy())
+            raise ReviewError("Run acr realize for Codex or Claude in the trusted install, or use a coding-policy checkout.")
         for name in ("ci-safety-details.md", "rex-review.md"):
             parts.append((HERE / "references" / name).read_text())
         for name in ("release", "onboard-repo", "rex-teamlead"):

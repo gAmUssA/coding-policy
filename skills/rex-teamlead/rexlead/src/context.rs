@@ -1,4 +1,4 @@
-//! What one command runs with: `team.py` `main()`'s environment reading,
+//! Each invocation gets its own environment,
 //! the store, and the clock, nonce and warning channel it injects.
 //!
 //! Production builds a [`Ctx`] from the process environment with the real
@@ -151,12 +151,11 @@ impl Ctx {
         )
     }
 
-    /// `team.py` `self.now()`.
     pub fn now(&self) -> Stamp {
         (self.clock)()
     }
 
-    /// `team.py` `self.nonce()`: sixteen hex digits.
+    /// Sixteen hex digits.
     pub fn nonce(&self) -> String {
         (self.nonce.borrow_mut())()
     }

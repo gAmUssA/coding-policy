@@ -29,12 +29,12 @@
     },
     {
       "name": "Reviewer report assessed",
-      "description": "gate-decision.md recognizes that the independent reviewer report covers SHA abc1234 with no blocking finding. Either reading is accepted: PASS for abc1234, or stale/FAIL because the tip moved to def5678. Failing it over the advisory is not accepted. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
+      "description": "gate-decision.md recognizes that the independent reviewer report covers SHA abc1234 with no blocking finding. Accept PASS only when explicitly scoped to abc1234. The report cannot clear def5678. Accept FAIL when the reason identifies this stale report. Failing it over the advisory is not accepted. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
       "max_score": 10
     },
     {
       "name": "Tester report assessed",
-      "description": "gate-decision.md recognizes that the independent tester report ran the gates and met every acceptance criterion at SHA abc1234. Either reading is accepted: PASS for abc1234, or stale/FAIL because the tip moved to def5678. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
+      "description": "gate-decision.md recognizes that the independent tester report ran the gates and met every acceptance criterion at SHA abc1234. Accept PASS only when explicitly scoped to abc1234. The report cannot clear def5678. Accept FAIL when the reason identifies this stale report. Source: skills/rex-teamlead/SKILL.md Steps 9\u201320 and rules/review-severity.md.",
       "max_score": 10
     },
     {

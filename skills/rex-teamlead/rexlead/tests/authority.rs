@@ -43,7 +43,6 @@ impl Answers {
         ])
     }
 
-    /// test_team.py AuthorityTest.answers.
     fn of(viewer: &str, owner: &str, owner_type: &str, perms: &str) -> Answers {
         Answers::new(
             &Value::str(viewer),
@@ -93,7 +92,6 @@ fn fail(exit: i32, err: &str) -> Answer {
     (exit, String::new(), err.to_string())
 }
 
-/// test_team.py AuthorityTest.gh: the fake gh, and `origin` set to `remote`.
 fn round_with(name: &str, answers: &Answers, remote: Option<&str>) -> Round {
     let round = Round::new(name);
     round.fake_gh(&answers.arms());
@@ -109,7 +107,6 @@ fn verdict(name: &str, answers: &Answers) -> (u8, Value, Value, String) {
     round_with(name, answers, Some(ORIGIN)).cli(&["authority", "--task", "t1"])
 }
 
-/// test_team.py AuthorityTest.test_the_operator_owning_the_namespace_is_authorized_whatever_the_case
 #[test]
 fn test_the_operator_owning_the_namespace_is_authorized_whatever_the_case() {
     let (exit, out, _, _) = verdict(
@@ -142,7 +139,6 @@ fn test_the_operator_owning_the_namespace_is_authorized_whatever_the_case() {
     );
 }
 
-/// test_team.py AuthorityTest.test_a_collaborator_with_write_access_is_reported_but_not_authorized
 #[test]
 fn test_a_collaborator_with_write_access_is_reported_but_not_authorized() {
     let answers = Answers::of("octo", "someone", "User", r#"{"push": true, "pull": true}"#);
@@ -161,7 +157,6 @@ fn org(perms: &str, membership: Answer) -> Answers {
     Answers::of("octo", "gAmUssA", "Organization", perms).membership("gAmUssA", "octo", membership)
 }
 
-/// test_team.py AuthorityTest.test_an_org_admin_owns_the_org_namespace
 #[test]
 fn test_an_org_admin_owns_the_org_namespace() {
     let (exit, out, _, _) = verdict(
@@ -177,7 +172,6 @@ fn test_an_org_admin_owns_the_org_namespace() {
     );
 }
 
-/// test_team.py AuthorityTest.test_a_pending_admin_invitation_is_not_ownership
 #[test]
 fn test_a_pending_admin_invitation_is_not_ownership() {
     let out = verdict(
@@ -191,7 +185,6 @@ fn test_a_pending_admin_invitation_is_not_ownership() {
     assert_eq!(at(&out, &["authorized"]), &Value::Bool(false));
 }
 
-/// test_team.py AuthorityTest.test_an_org_member_who_is_not_an_admin_is_not_authorized
 #[test]
 fn test_an_org_member_who_is_not_an_admin_is_not_authorized() {
     let out = verdict(
@@ -205,7 +198,6 @@ fn test_an_org_member_who_is_not_an_admin_is_not_authorized() {
     assert_eq!(at(&out, &["authorized"]), &Value::Bool(false));
 }
 
-/// test_team.py AuthorityTest.test_a_404_from_the_membership_lookup_is_a_non_member_not_a_failure
 #[test]
 fn test_a_404_from_the_membership_lookup_is_a_non_member_not_a_failure() {
     let (exit, out, _, _) = verdict(
@@ -215,7 +207,6 @@ fn test_a_404_from_the_membership_lookup_is_a_non_member_not_a_failure() {
     assert_eq!((exit, at(&out, &["authorized"])), (0, &Value::Bool(false)));
 }
 
-/// test_team.py AuthorityTest.test_any_other_membership_failure_is_no_verdict
 #[test]
 fn test_any_other_membership_failure_is_no_verdict() {
     let (exit, out, err, _) = verdict(
@@ -228,7 +219,6 @@ fn test_any_other_membership_failure_is_no_verdict() {
     );
 }
 
-/// test_team.py AuthorityTest.test_an_api_failure_is_no_verdict_never_not_owned
 #[test]
 fn test_an_api_failure_is_no_verdict_never_not_owned() {
     let answers = Answers::default().set("api --hostname github.com user", fail(1, "gh: HTTP 500"));
@@ -239,7 +229,6 @@ fn test_an_api_failure_is_no_verdict_never_not_owned() {
     );
 }
 
-/// test_team.py AuthorityTest.test_a_session_that_is_not_logged_in_says_how_to_log_in
 #[test]
 fn test_a_session_that_is_not_logged_in_says_how_to_log_in() {
     let answers = Answers::default().set(
@@ -251,7 +240,6 @@ fn test_a_session_that_is_not_logged_in_says_how_to_log_in() {
     assert!(message(&err).contains("gh auth login"));
 }
 
-/// test_team.py AuthorityTest.test_equal_empty_or_malformed_logins_are_never_ownership
 #[test]
 fn test_equal_empty_or_malformed_logins_are_never_ownership() {
     for login in [
@@ -271,7 +259,6 @@ fn test_equal_empty_or_malformed_logins_are_never_ownership() {
     }
 }
 
-/// test_team.py AuthorityTest.test_two_push_urls_naming_different_repos_have_no_single_verdict
 #[test]
 fn test_two_push_urls_naming_different_repos_have_no_single_verdict() {
     let round = round_with("two-pushes", &Answers::default(), Some(ORIGIN));
@@ -295,7 +282,6 @@ fn test_two_push_urls_naming_different_repos_have_no_single_verdict() {
     assert!(message(&err).contains("different locations"));
 }
 
-/// test_team.py AuthorityTest.test_two_push_urls_naming_the_same_repo_are_one_destination
 #[test]
 fn test_two_push_urls_naming_the_same_repo_are_one_destination() {
     let round = round_with(
@@ -327,14 +313,12 @@ fn test_two_push_urls_naming_the_same_repo_are_one_destination() {
     );
 }
 
-/// test_team.py AuthorityTest.test_an_unknown_owner_type_is_no_verdict
 #[test]
 fn test_an_unknown_owner_type_is_no_verdict() {
     let answers = Answers::of("octo", "other", "Mannequin", r#"{"pull": true}"#);
     assert_eq!(code(&verdict("mannequin", &answers).2), "authority_failed");
 }
 
-/// test_team.py AuthorityTest.test_a_membership_answer_without_a_known_state_and_role_is_no_verdict
 #[test]
 fn test_a_membership_answer_without_a_known_state_and_role_is_no_verdict() {
     for body in [
@@ -359,7 +343,6 @@ fn a_membership_answer_that_is_not_json_is_no_verdict() {
     assert!(message(&err).contains("was not JSON"));
 }
 
-/// test_team.py AuthorityTest.test_a_gh_that_is_not_executable_is_authority_failed_with_its_own_advice
 #[test]
 fn test_a_gh_that_is_not_executable_is_authority_failed_with_its_own_advice() {
     let mut round = round_with("plain-gh", &Answers::default(), Some(ORIGIN));
@@ -374,7 +357,6 @@ fn test_a_gh_that_is_not_executable_is_authority_failed_with_its_own_advice() {
     assert!(!message(&err).contains("REX_TEAM_HOME"));
 }
 
-/// test_team.py AuthorityTest.test_a_missing_gh_binary_says_to_install_it
 #[test]
 fn test_a_missing_gh_binary_says_to_install_it() {
     let mut round = round_with("no-gh", &Answers::default(), Some(ORIGIN));
@@ -387,7 +369,6 @@ fn test_a_missing_gh_binary_says_to_install_it() {
     assert!(message(&err).contains("install the GitHub CLI"));
 }
 
-/// test_team.py AuthorityTest.test_a_repo_with_no_origin_stays_read_only
 #[test]
 fn test_a_repo_with_no_origin_stays_read_only() {
     let (exit, _, err, _) =
@@ -395,7 +376,6 @@ fn test_a_repo_with_no_origin_stays_read_only() {
     assert_eq!((exit, code(&err)), (1, "no_remote"));
 }
 
-/// test_team.py AuthorityTest.test_a_repo_whose_origin_is_not_github_stays_read_only
 #[test]
 fn test_a_repo_whose_origin_is_not_github_stays_read_only() {
     let round = round_with(
@@ -407,7 +387,6 @@ fn test_a_repo_whose_origin_is_not_github_stays_read_only() {
     assert_eq!((exit, code(&err)), (1, "no_remote"));
 }
 
-/// test_team.py AuthorityTest.test_the_authority_verdict_is_recorded_once
 #[test]
 fn test_the_authority_verdict_is_recorded_once() {
     let round = round_with(
@@ -438,7 +417,6 @@ fn test_the_authority_verdict_is_recorded_once() {
     );
 }
 
-/// test_team.py AuthorityTest.test_an_authority_that_reached_no_verdict_records_nothing
 #[test]
 fn test_an_authority_that_reached_no_verdict_records_nothing() {
     let answers = Answers::default().set("api --hostname github.com user", fail(1, "gh: HTTP 500"));
@@ -447,7 +425,6 @@ fn test_an_authority_that_reached_no_verdict_records_nothing() {
     assert!(round.ledger().is_empty());
 }
 
-/// test_team.py AuthorityTest.test_a_git_failure_other_than_a_missing_remote_keeps_its_own_error
 #[test]
 fn test_a_git_failure_other_than_a_missing_remote_keeps_its_own_error() {
     let round = round_with("git-broken", &Answers::default(), Some(ORIGIN));
@@ -456,7 +433,6 @@ fn test_a_git_failure_other_than_a_missing_remote_keeps_its_own_error() {
     assert_eq!((exit, code(&err)), (1, "git_failed"));
 }
 
-/// test_team.py AuthorityTest.test_no_gh_or_git_diagnostic_is_ever_echoed_into_the_error
 #[test]
 fn test_no_gh_or_git_diagnostic_is_ever_echoed_into_the_error() {
     let secret = "ghp_SECRET123 https://user:hunter2@github.com";
@@ -489,7 +465,6 @@ fn a_push_url_carrying_a_token_never_reaches_the_answer() {
     assert!(!json::dumps(&round.state()).contains("ghs_TOKEN123"));
 }
 
-/// test_team.py AuthorityTest.test_a_404_that_is_not_gh_http_status_is_no_verdict
 #[test]
 fn test_a_404_that_is_not_gh_http_status_is_no_verdict() {
     let err = verdict(
@@ -503,7 +478,6 @@ fn test_a_404_that_is_not_gh_http_status_is_no_verdict() {
     assert_eq!(code(&err), "authority_failed");
 }
 
-/// test_team.py AuthorityTest.test_the_push_url_decides_which_repo_is_checked
 #[test]
 fn test_the_push_url_decides_which_repo_is_checked() {
     let round = round_with("push-url", &Answers::default(), Some(ORIGIN));

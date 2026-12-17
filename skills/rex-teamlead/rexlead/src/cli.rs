@@ -1,5 +1,5 @@
 //! The `team` command line, parsed with the semantics of Python 3.13's
-//! argparse as `rexlead/team.py` `parser()` configures it: long options
+//! argparse: long options
 //! abbreviate to any unambiguous prefix, `--opt=value` and `-h` work, and
 //! every refusal is a usage message.
 //!
@@ -98,7 +98,6 @@ const fn flag(flag: &'static str, help: Option<&'static str>) -> Opt {
     }
 }
 
-/// `team.py` READY_TIMEOUT_SEC, DEFAULT_WAIT_TIMEOUT_SEC, DEFAULT_CHECK_TIMEOUT_SEC, ASK_TIMEOUT_SEC.
 const READY_TIMEOUT_SEC: i64 = 90;
 const DEFAULT_WAIT_TIMEOUT_SEC: i64 = 300;
 const DEFAULT_CHECK_TIMEOUT_SEC: i64 = 1800;
@@ -1050,7 +1049,7 @@ fn invisible(c: char) -> bool {
             | '\u{205f}'..='\u{2064}' | '\u{3000}' | '\u{feff}')
 }
 
-/// `team.py` NAME: `[a-z][a-z0-9-]{0,30}`, the whole text.
+/// Match the entire input against `[a-z][a-z0-9-]{0,30}`.
 pub fn valid_name(value: &OsStr) -> bool {
     let bytes = value.as_bytes();
     (1..=31).contains(&bytes.len())

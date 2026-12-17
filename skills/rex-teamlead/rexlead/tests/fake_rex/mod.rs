@@ -1,6 +1,4 @@
-//! The `rex` CLI faked at its argv boundary for the session suites: a port
-//! of `test_team.py` `FakeRex` and its `Fixture`. Sessions, blocks with a
-//! current status, recorded writes; the event stream is a real OS pipe fed
+//! The fake Rex CLI records commands and tracks block status. Its event stream uses a pipe fed
 //! by a thread, so `Rex::wait_status` runs its own `poll` loop. `git` runs
 //! for real in temporary repositories. No test starts Rex or an agent.
 
@@ -615,7 +613,7 @@ impl Ran {
     }
 }
 
-/// `test_team.py` `Fixture`: a scratch directory, a one-commit repository,
+/// A scratch directory, a one-commit repository,
 /// a brief, the environment, a counting nonce source and a fixed clock.
 #[allow(dead_code)] // not every suite that mounts this module uses it
 pub struct Fixture {
@@ -826,7 +824,7 @@ impl Drop for Fixture {
     }
 }
 
-/// SENT plus `offset` seconds: read on every call, as `test_team.py` `Fixture.clock` is.
+/// SENT plus `offset` seconds, read on every call.
 #[allow(dead_code)] // not every suite that mounts this module uses it
 pub fn clock_at(offset: f64) -> Stamp {
     let sent = Stamp::parse(support::SENT).expect("SENT");

@@ -110,7 +110,6 @@ impl Loop {
         ])
     }
 
-    /// test_team.py DiagnoseTest.diagnosis.
     fn diagnosis(&self, r: Ruling) -> (u8, Value, Value, String) {
         let Ruling {
             remedy,
@@ -205,7 +204,6 @@ fn exhausted_obligation(id: &str, role: &str) -> Value {
     ))
 }
 
-/// test_team.py DiagnoseTest.test_a_diagnosis_before_the_allowance_is_spent_is_refused
 #[test]
 fn test_a_diagnosis_before_the_allowance_is_spent_is_refused() {
     let l = Loop::new("early");
@@ -223,7 +221,6 @@ fn test_a_diagnosis_before_the_allowance_is_spent_is_refused() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_continue_remedy_adds_its_bound_to_the_allowance
 #[test]
 fn test_a_continue_remedy_adds_its_bound_to_the_allowance() {
     let l = Loop::new("continue");
@@ -273,7 +270,6 @@ fn test_a_continue_remedy_adds_its_bound_to_the_allowance() {
     assert_eq!(l.allowance(), 4);
 }
 
-/// test_team.py DiagnoseTest.test_a_stop_ruling_is_recorded_together_with_the_obligation_it_opens
 #[test]
 fn test_a_stop_ruling_is_recorded_together_with_the_obligation_it_opens() {
     let l = Loop::new("stop");
@@ -301,7 +297,6 @@ fn test_a_stop_ruling_is_recorded_together_with_the_obligation_it_opens() {
     assert!(s(stopped, &["detail"]).contains(&format!("the judge ruled stop on {}", l.tip)));
 }
 
-/// test_team.py DiagnoseTest.test_a_ruling_resolves_the_exhaustion_it_answers_and_a_later_exhaustion_opens_a_new_obligation
 #[test]
 fn test_a_ruling_resolves_the_exhaustion_it_answers_and_a_later_exhaustion_opens_a_new_obligation()
 {
@@ -327,7 +322,6 @@ fn test_a_ruling_resolves_the_exhaustion_it_answers_and_a_later_exhaustion_opens
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_stop_ruling_resolves_the_exhaustion_and_opens_stopped
 #[test]
 fn test_a_stop_ruling_resolves_the_exhaustion_and_opens_stopped() {
     let l = Loop::new("stop-resolves");
@@ -347,7 +341,6 @@ fn test_a_stop_ruling_resolves_the_exhaustion_and_opens_stopped() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_ruling_leaves_another_workers_obligation_alone
 #[test]
 fn test_a_ruling_leaves_another_workers_obligation_alone() {
     let l = Loop::new("other-worker");
@@ -364,7 +357,6 @@ fn test_a_ruling_leaves_another_workers_obligation_alone() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_diagnosis_after_a_stop_is_refused
 #[test]
 fn test_a_diagnosis_after_a_stop_is_refused() {
     let l = Loop::new("after-stop");
@@ -383,7 +375,6 @@ fn test_a_diagnosis_after_a_stop_is_refused() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_the_ladder_never_runs_backwards
 #[test]
 fn test_the_ladder_never_runs_backwards() {
     let l = Loop::new("backwards");
@@ -403,7 +394,6 @@ fn test_the_ladder_never_runs_backwards() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_repeating_a_rung_needs_a_progress_line
 #[test]
 fn test_repeating_a_rung_needs_a_progress_line() {
     let l = Loop::new("progress");
@@ -423,7 +413,6 @@ fn test_repeating_a_rung_needs_a_progress_line() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_rung_may_repeat_once_with_progress_and_then_is_spent
 #[test]
 fn test_a_rung_may_repeat_once_with_progress_and_then_is_spent() {
     let l = Loop::new("rung");
@@ -456,7 +445,6 @@ fn test_a_rung_may_repeat_once_with_progress_and_then_is_spent() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_the_ladder_ends_a_task_before_a_sixth_diagnosis
 #[test]
 fn test_the_ladder_ends_a_task_before_a_sixth_diagnosis() {
     let l = Loop::new("sixth");
@@ -496,7 +484,6 @@ fn test_the_ladder_ends_a_task_before_a_sixth_diagnosis() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_bound_above_the_ceiling_or_missing_or_on_a_stop_is_refused
 #[test]
 fn test_a_bound_above_the_ceiling_or_missing_or_on_a_stop_is_refused() {
     let l = Loop::new("bounds");
@@ -521,7 +508,6 @@ fn test_a_bound_above_the_ceiling_or_missing_or_on_a_stop_is_refused() {
     }
 }
 
-/// test_team.py DiagnoseTest.test_a_remedy_outside_the_ladder_is_no_verdict
 #[test]
 fn test_a_remedy_outside_the_ladder_is_no_verdict() {
     let l = Loop::new("retry");
@@ -539,7 +525,6 @@ fn test_a_remedy_outside_the_ladder_is_no_verdict() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_report_that_reviews_another_commit_is_refused
 #[test]
 fn test_a_report_that_reviews_another_commit_is_refused() {
     let l = Loop::new("other-commit");
@@ -557,7 +542,6 @@ fn test_a_report_that_reviews_another_commit_is_refused() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_judge_that_does_not_cite_the_investigators_report_is_refused
 #[test]
 fn test_a_judge_that_does_not_cite_the_investigators_report_is_refused() {
     let l = Loop::new("no-cite");
@@ -575,7 +559,6 @@ fn test_a_judge_that_does_not_cite_the_investigators_report_is_refused() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_repeating_a_recorded_diagnosis_returns_it_without_recording_it_again
 #[test]
 fn test_repeating_a_recorded_diagnosis_returns_it_without_recording_it_again() {
     let l = Loop::new("replay");
@@ -602,7 +585,6 @@ fn test_repeating_a_recorded_diagnosis_returns_it_without_recording_it_again() {
     assert_eq!(at(&first.1, &["allowance"]), at(&again.1, &["allowance"]));
 }
 
-/// test_team.py DiagnoseTest.test_a_replay_of_a_ruling_whose_report_changed_is_refused
 #[test]
 fn test_a_replay_of_a_ruling_whose_report_changed_is_refused() {
     let l = Loop::new("replay-tampered");
@@ -615,7 +597,6 @@ fn test_a_replay_of_a_ruling_whose_report_changed_is_refused() {
     assert_eq!((exit, code(&err)), (1, "diagnosis_unverified"));
 }
 
-/// test_team.py DiagnoseTest.test_a_tampered_earlier_report_blocks_the_next_diagnosis
 #[test]
 fn test_a_tampered_earlier_report_blocks_the_next_diagnosis() {
     let l = Loop::new("tampered-earlier");
@@ -638,7 +619,6 @@ fn test_a_tampered_earlier_report_blocks_the_next_diagnosis() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_more_fix_rounds_than_the_allowance_is_an_inconsistent_record
 #[test]
 fn test_more_fix_rounds_than_the_allowance_is_an_inconsistent_record() {
     let l = Loop::new("overrun");
@@ -665,7 +645,6 @@ fn test_more_fix_rounds_than_the_allowance_is_an_inconsistent_record() {
     assert_eq!((exit, code(&err)), (1, "fix_overrun"));
 }
 
-/// test_team.py DiagnoseTest.test_a_replay_for_another_candidate_or_assessment_is_refused
 #[test]
 fn test_a_replay_for_another_candidate_or_assessment_is_refused() {
     let l = Loop::new("replay-other");
@@ -678,7 +657,6 @@ fn test_a_replay_for_another_candidate_or_assessment_is_refused() {
     assert_eq!((exit, code(&err)), (1, "replay_mismatch"));
 }
 
-/// test_team.py DiagnoseTest.test_a_replay_still_validates_the_assessment_role
 #[test]
 fn test_a_replay_still_validates_the_assessment_role() {
     let l = Loop::new("replay-role");
@@ -688,7 +666,6 @@ fn test_a_replay_still_validates_the_assessment_role() {
     assert_eq!((exit, code(&err)), (2, "usage_error"));
 }
 
-/// test_team.py DiagnoseTest.test_an_investigation_older_than_the_developers_latest_attempt_is_stale
 #[test]
 fn test_an_investigation_older_than_the_developers_latest_attempt_is_stale() {
     let l = Loop::new("stale");
@@ -706,7 +683,6 @@ fn test_an_investigation_older_than_the_developers_latest_attempt_is_stale() {
     assert_eq!((exit, code(&err)), (1, "assessment_stale"));
 }
 
-/// test_team.py DiagnoseTest.test_only_a_judge_role_may_be_diagnosed_and_only_an_investigator_assessed
 #[test]
 fn test_only_a_judge_role_may_be_diagnosed_and_only_an_investigator_assessed() {
     let l = Loop::new("roles");
@@ -724,7 +700,6 @@ fn test_only_a_judge_role_may_be_diagnosed_and_only_an_investigator_assessed() {
     assert_eq!((exit, code(&err)), (2, "usage_error"));
 }
 
-/// test_team.py DiagnoseTest.test_a_diagnosis_is_refused_when_the_judge_checkout_moved
 #[test]
 fn test_a_diagnosis_is_refused_when_the_judge_checkout_moved() {
     let l = Loop::new("judge-moved");
@@ -746,7 +721,6 @@ fn test_a_diagnosis_is_refused_when_the_judge_checkout_moved() {
     assert!(l.diagnoses().is_empty());
 }
 
-/// test_team.py DiagnoseTest.test_an_investigation_assigned_at_the_same_instant_is_not_after_the_developer
 #[test]
 fn test_an_investigation_assigned_at_the_same_instant_is_not_after_the_developer() {
     let l = Loop::new("same-instant");
@@ -778,7 +752,6 @@ fn test_an_investigation_assigned_at_the_same_instant_is_not_after_the_developer
     assert_eq!((exit, code(&err)), (1, "assessment_stale"));
 }
 
-/// test_team.py DiagnoseTest.test_unknown_or_misnamed_roles_are_usage_errors_before_any_lookup
 #[test]
 fn test_unknown_or_misnamed_roles_are_usage_errors_before_any_lookup() {
     let l = Loop::new("misnamed");
@@ -797,7 +770,6 @@ fn test_unknown_or_misnamed_roles_are_usage_errors_before_any_lookup() {
     }
 }
 
-/// test_team.py DiagnoseTest.test_a_missing_assignment_names_every_role_that_lacks_one
 #[test]
 fn test_a_missing_assignment_names_every_role_that_lacks_one() {
     let l = Loop::new("unassigned");
@@ -813,7 +785,6 @@ fn test_a_missing_assignment_names_every_role_that_lacks_one() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_non_ascii_digit_bound_is_refused_not_a_crash
 #[test]
 fn test_a_non_ascii_digit_bound_is_refused_not_a_crash() {
     let l = Loop::new("superscript");

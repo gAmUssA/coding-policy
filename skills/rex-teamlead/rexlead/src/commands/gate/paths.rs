@@ -2,8 +2,7 @@
 //! directories under `REX_TEAM_HOME` they write into.
 //!
 //! A directory the gates write into must be a real directory this user owns:
-//! a symlink or another user's directory there is refused (`unsafe_path`),
-//! where `team.py` would follow it.
+//! a symlink or another user's directory there is refused (`unsafe_path`).
 
 use crate::error::Failure;
 use crate::json::{Text, Value};

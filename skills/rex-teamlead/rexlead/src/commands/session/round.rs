@@ -1,4 +1,4 @@
-//! The round itself: `up`, `status`, `suggest` and `down` (`team.py`).
+//! The round itself: `up`, `status`, `suggest` and `down`.
 
 use super::rex::RexError;
 use super::spawn::{AGENTS, MODEL_REQUIRED_AGENTS, READ_ONLY_AGENTS};

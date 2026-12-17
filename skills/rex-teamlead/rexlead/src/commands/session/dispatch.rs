@@ -1,5 +1,5 @@
 //! `team assign` and `team wait`: send a worker its brief, and wait for the
-//! turn it starts to end (`team.py` `Team.assign`, `Team.wait`).
+//! turn it starts to end.
 
 use super::rex::{FINISHED, READY, RexError};
 use super::round::{extend, path_text};
@@ -90,7 +90,7 @@ fn verify_diagnoses(record: &Object) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `team.py` `Team._unconfirmed`: the dispatch stays recorded and counted, as
+/// The dispatch stays recorded and counted, as
 /// the brief may be in the worker's prompt; opens the obligation and fails.
 fn unconfirmed(ctx: &Ctx, task: &str, role: &str, what: &str) -> Failure {
     if let Err(failure) = records::attend_saved(
@@ -135,7 +135,7 @@ pub fn paste_unknown(what: &str, err: &RexError) -> Option<String> {
     }
 }
 
-/// `team.py` `Team._press_until_reacted`: None once the worker's status moved
+/// None once the worker's status moved
 /// at or after `sent`, pressing Enter again up to SUBMIT_RETRIES times; else why
 /// it could not be confirmed. `left`, when given, returns the seconds a shared
 /// budget still has: each attempt waits an equal part of it.

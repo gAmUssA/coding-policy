@@ -229,6 +229,20 @@ main() {
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("not verified") and test("portable adapter")' >/dev/null 2>&1 \
      && [[ "$(git -C "$TMP/r1d" rev-parse refs/remotes/origin/main)" == "$ref1d" ]]; then
     pass; else fail "portable worktree: expected 'not verified' and no fetch, got RC=$RC OUT=$OUT"; fi
+  # A role lookup failure must leave the tracking ref untouched even on the main checkout.
+  mkdir "$TMP/role-bin" || die "role shim directory failed"
+  cat >"$TMP/role-bin/git" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == --absolute-git-dir ]]; then exit 77; fi
+done
+exec "$REAL_GIT" "$@"
+SH
+  chmod +x "$TMP/role-bin/git" || die "role shim chmod failed"
+  run "$TMP/r1d" "$TMP/s1d-role" SESSION_START_MODE=portable REAL_GIT="$(command -v git)" PATH="$TMP/role-bin:$PATH"
+  if [[ $RC -eq 0 && "$(git -C "$TMP/r1d" rev-parse refs/remotes/origin/main)" == "$ref1d" ]] \
+     && jq -e '.additionalContext | contains("could not determine the session role")' <<<"$OUT" >/dev/null; then
+    pass; else fail "unknown portable role: expected diagnostic without fetch, got RC=$RC OUT=$OUT"; fi
   local before1d; before1d="$(git -C "$TMP/r1d" rev-parse main)" || die "r1d rev-parse failed"
   run "$TMP/r1d" "$TMP/s1d2" SESSION_START_MODE=portable
   if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("behind") and test("portable adapter") and (test("fast-forwarded") | not)' >/dev/null 2>&1 \

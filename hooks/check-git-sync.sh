@@ -97,7 +97,7 @@ emit_notice() { # <notice-text>
 }
 
 # Return 0 for a Rex worker, 1 for a lead/standalone session, 2 for unknown.
-# Portable hooks lack the worker marker; linked worktrees must not fetch.
+# A portable adapter can hide worker markers. An unmarked linked checkout cannot safely fetch.
 team_role() {
   ROLE_WHY=""
   [[ -z "${REX_TEAM_TASK:-}" ]] || return 0

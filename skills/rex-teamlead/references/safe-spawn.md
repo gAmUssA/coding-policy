@@ -69,3 +69,11 @@ Scratch git repository, throwaway `REX_TEAM_HOME`, operator subscriptions, API k
 - grok (`--permission-mode default`): `wait` reported `blocked`, kind `permission`; the file was not created.
 
 Both kinds are kept. The first codex worker also stopped at the agent's trust dialog until the operator answered it.
+
+## Model and permission checks on 2026-12-17
+
+These checks used the installed executables. The model probes ran in background Rex tabs in a scratch directory with a synthetic one-line change and no project files.
+
+- `agy models` on 1.5.31 listed `gemini-4-hydrogen-high`. With `--model gemini-4-hydrogen-high --mode plan --output-format stream-json --print` the startup event reported that exact `init.model`. The review attempt ended with a quota error before any verdict. The spawn tests use the same model ID. No interactive team round or approval override was tested.
+- Copilot CLI 1.0.127 accepted `--model fusion --fusion-tier standard` and returned PASS for the synthetic change. Its parser accepted standard, high and max as the tier choices. Use the requested tier in the launch record. The routed model can vary.
+- The installed CLIs still lack a verified option that forces interactive approval over an allow-all configuration. Agy's plan mode restricts execution. Pi 1.10.0 `--approve` and `--no-approve` govern project trust. Copilot's assisted approval delegates decisions. None of those checks justifies enabling `--safe`. Keep the refusal until a fresh interactive probe meets the criteria above.

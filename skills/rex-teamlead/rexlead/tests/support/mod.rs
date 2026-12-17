@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[allow(dead_code)] // not every suite that mounts this module uses it
 pub const SESSION: &str = "session:01a1b968-0889-721b-bfeb-f94b8a6239b3";
-/// test_team.py SENT: 2026-11-07T12:00:00Z.
 #[allow(dead_code)] // not every suite that mounts this module uses it
 pub const SENT: &str = "2026-11-07T12:00:00+00:00";
 
