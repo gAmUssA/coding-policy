@@ -34,7 +34,7 @@ fn text_of(entry: &Object, field: &str) -> Text {
         .unwrap_or_else(|| Text::from(""))
 }
 
-/// `team.py` `Team._verify_diagnoses`: each ruling's report is still the one that was read.
+/// Each ruling's report is still the one that was read.
 pub fn verify_diagnoses<'a>(entries: impl IntoIterator<Item = &'a Object>) -> Result<(), Failure> {
     for entry in entries {
         let report = text_of(entry, "report");

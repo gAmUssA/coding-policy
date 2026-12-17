@@ -10,9 +10,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
-/// `team.py` `CHECK_POLL_SEC`: how often a refused group kill is retried.
+/// How often a refused group kill is retried.
 pub const CHECK_POLL: Duration = Duration::from_millis(50);
-/// `team.py` `CHECK_KILL_SETTLE_SEC`: how long a refused group kill is retried, and a killed leader awaited.
+/// How long a refused group kill is retried, and a killed leader awaited.
 pub const CHECK_KILL_SETTLE: Duration = Duration::from_secs(1);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 /// The last interrupt caught, so a caller can raise it again once its child is dead.
@@ -107,7 +107,7 @@ pub fn interrupted() -> Failure {
     )
 }
 
-/// `team.py` `kill_group`: SIGKILL what is left in process group `pgid`;
+/// SIGKILL what is left in process group `pgid`;
 /// false when the kill is still refused after [`CHECK_KILL_SETTLE`].
 pub fn kill_group(pgid: i32) -> bool {
     if pgid <= 1 {

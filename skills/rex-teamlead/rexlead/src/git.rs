@@ -1,6 +1,4 @@
-//! Git as the team commands run it: `team.py` `git`, `git_bytes`,
-//! `worktree_entry`, `detached_at` and `classify_stall`, and Python's
-//! non-strict `Path.resolve()` they compare checkouts with.
+//! Worktree comparisons use non-strict path resolution so a missing checkout can be classified.
 //!
 //! Git runs as `git -C <repo> <args>`, with stdin closed. Its stderr is
 //! never kept or echoed: it can carry tokens from a remote URL or a config
@@ -124,7 +122,7 @@ pub fn output<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<Output, Failur
         .args(args.iter().map(AsRef::as_ref)))
 }
 
-/// `team.py` `git_bytes`: raw stdout less trailing newlines.
+/// Raw stdout less trailing newlines.
 pub fn git_bytes<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<Vec<u8>, Failure> {
     let done = output(repo, args)?;
     if !done.status.success() {
@@ -143,7 +141,7 @@ pub fn text(bytes: Vec<u8>) -> Result<String, Failure> {
     Ok(pytext::universal_newlines(&text))
 }
 
-/// `team.py` `git`: stdout decoded as UTF-8 text, newlines translated, whitespace stripped.
+/// Stdout decoded as UTF-8 text, newlines translated, whitespace stripped.
 pub fn git<S: AsRef<OsStr>>(repo: &Path, args: &[S]) -> Result<String, Failure> {
     let done = output(repo, args)?;
     if !done.status.success() {
@@ -236,7 +234,7 @@ pub fn resolve(path: &Path) -> PathBuf {
     PathBuf::from(OsString::from_vec(resolved))
 }
 
-/// `team.py` `worktree_entry`: `path`'s block in `git worktree list --porcelain`
+/// `path`'s block in `git worktree list --porcelain`
 /// output, compared resolved (git reports `/private/var/…` for `/var/…`).
 pub fn worktree_entry<'a>(listing: &'a str, path: &Path) -> Option<&'a str> {
     let target = resolve(path);
@@ -248,7 +246,7 @@ pub fn worktree_entry<'a>(listing: &'a str, path: &Path) -> Option<&'a str> {
     })
 }
 
-/// `team.py` `detached_at`: whether live git lists `path` as a detached
+/// Whether live git lists `path` as a detached
 /// checkout at `commit`; whole porcelain lines are compared.
 pub fn detached_at(repo: &Path, path: &Path, commit: &str) -> Result<bool, Failure> {
     let listing = git(repo, &["worktree", "list", "--porcelain"])?;
@@ -259,7 +257,7 @@ pub fn detached_at(repo: &Path, path: &Path, commit: &str) -> Result<bool, Failu
     Ok(lines.contains(&"detached") && lines.contains(&head.as_str()))
 }
 
-/// `team.py` `classify_stall`: what a worker that stopped without a report
+/// What a worker that stopped without a report
 /// left in its checkout (state-schema.md Stalls). Without `head`, or where
 /// git cannot compare, nothing is established (`unknown_base`).
 pub fn classify_stall(worktree: &Path, head: Option<&str>) -> Result<Value, Failure> {

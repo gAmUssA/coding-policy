@@ -1,10 +1,9 @@
-//! The task records: `team.py` `Store`, file for file.
+//! Atomic storage and migration of task records.
 //!
 //! One record per task at `<home>/<task>.json`, written whole: a uniquely
 //! named temporary file in the same directory, flushed to disk, renamed
 //! over the record, and the directory flushed. Writers serialise on `flock(2)` of `<home>/<task>.lock`,
-//! the same file and lock Python takes, so Python and Rust exclude each
-//! other. A lock is reentrant within a thread. A current-version read takes
+//! shared across processes and reentrant within a thread. A current-version read takes
 //! no lock; an older record is migrated by its owner under the lock, on a
 //! fresh read, and saved.
 
@@ -21,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread::ThreadId;
 
-/// A lock another holder has and the caller chose not to wait for: `team.py` `Busy`.
+/// A nonblocking lock request found another holder.
 #[derive(Debug, PartialEq)]
 pub struct Busy(pub String);
 
@@ -384,7 +383,7 @@ impl From<LoadError> for Failure {
 }
 
 /// The owner's migration of a validated older record to the current version:
-/// each field a later version added, at its default, in `team.py`'s order.
+/// each field a later version added, at its default, in wire order.
 pub fn migrate(record: &mut Object) {
     let prior = record
         .get("schema_version")

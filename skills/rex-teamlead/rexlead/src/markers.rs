@@ -1,6 +1,5 @@
 //! Lead markers (`<home>/leads/<session id>`, one line `schema_version: 1`):
-//! `team.py` `Team._mark_lead`, `_release_lead` and the Stop gate's
-//! `marked_lead`. A marker tells the Stop gate's failure paths that this
+//! A marker tells the Stop gate's failure paths that this
 //! terminal ran `up` as a lead.
 //!
 //! Lock order (docs/adr/0036): the task's own lock, then `lead-<marker>`,
@@ -33,7 +32,7 @@ pub fn marker_path(home: &Path, lead_session: Option<&Text>) -> Option<PathBuf> 
     schema::valid_marker_name(name).then(|| home.join("leads").join(name))
 }
 
-/// `team.py` `Team._mark_lead`: write this terminal's marker, best effort:
+/// Write this terminal's marker, best effort:
 /// a failure is a warning, never the command's failure.
 pub fn mark_lead(ctx: &Ctx) {
     let Some(path) = marker_path(ctx.store.home(), ctx.lead_session.as_ref()) else {
@@ -78,7 +77,7 @@ fn lock_io(err: LockError) -> io::Error {
 /// Asks Rex which blocks of a session are live; Err carries Rex's message.
 pub type LiveBlocks<'a> = dyn FnMut(&Text) -> Result<HashSet<String>, String> + 'a;
 
-/// `team.py` `Team._release_lead`: remove this terminal's marker once no
+/// Remove this terminal's marker once no
 /// other round it leads still has workers. Warnings explain a kept marker.
 pub fn release_lead(
     ctx: &Ctx,
@@ -176,7 +175,7 @@ fn task_files(home: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// `team.py` `Team._other_round_holds_the_marker`, under the other task's lock the caller holds.
+/// The caller must hold the other task’s lock while checking its marker.
 fn other_round_holds_the_marker(
     ctx: &Ctx,
     other: &Path,

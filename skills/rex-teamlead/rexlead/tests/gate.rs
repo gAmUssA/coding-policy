@@ -37,7 +37,6 @@ fn refused(body: &str, expected: &str) {
     assert_eq!((exit, code(&err)), (1, expected), "{body}");
 }
 
-/// test_team.py GateTest.test_the_branch_tip_is_the_candidate
 #[test]
 fn test_the_branch_tip_is_the_candidate() {
     let round = Round::new("tip");
@@ -50,7 +49,6 @@ fn test_the_branch_tip_is_the_candidate() {
     );
 }
 
-/// test_team.py GateTest.test_a_reported_sha_that_is_not_the_tip_is_refused
 #[test]
 fn test_a_reported_sha_that_is_not_the_tip_is_refused() {
     let round = Round::new("not-tip");
@@ -79,7 +77,6 @@ fn a_read_only_worker_has_no_candidate() {
     assert_eq!((exit, code(&err)), (2, "usage_error"));
 }
 
-/// test_team.py GateTest.test_a_review_of_the_candidate_with_a_verdict_passes
 #[test]
 fn test_a_review_of_the_candidate_with_a_verdict_passes() {
     let round = Round::new("approve");
@@ -91,7 +88,6 @@ fn test_a_review_of_the_candidate_with_a_verdict_passes() {
     );
 }
 
-/// test_team.py GateTest.test_a_tester_report_with_pass_passes
 #[test]
 fn test_a_tester_report_with_pass_passes() {
     let round = Round::new("tester-pass");
@@ -100,7 +96,6 @@ fn test_a_tester_report_with_pass_passes() {
     assert_eq!((exit, s(&out, &["verdict"])), (0, "pass"));
 }
 
-/// test_team.py GateTest.test_a_tester_report_with_fail_is_read_as_fail
 #[test]
 fn test_a_tester_report_with_fail_is_read_as_fail() {
     let round = Round::new("tester-fail");
@@ -109,7 +104,6 @@ fn test_a_tester_report_with_fail_is_read_as_fail() {
     assert_eq!((exit, s(&out, &["verdict"])), (0, "fail"));
 }
 
-/// test_team.py GateTest.test_a_tester_report_with_a_review_verdict_is_refused
 #[test]
 fn test_a_tester_report_with_a_review_verdict_is_refused() {
     let round = Round::new("tester-approve");
@@ -118,7 +112,6 @@ fn test_a_tester_report_with_a_review_verdict_is_refused() {
     assert_eq!((exit, code(&err)), (1, "no_verdict"));
 }
 
-/// test_team.py GateTest.test_a_role_that_only_starts_with_test_is_a_reviewer_and_a_numbered_tester_is_not
 #[test]
 fn test_a_role_that_only_starts_with_test_is_a_reviewer_and_a_numbered_tester_is_not() {
     let round = Round::new("test-foo");
@@ -127,7 +120,6 @@ fn test_a_role_that_only_starts_with_test_is_a_reviewer_and_a_numbered_tester_is
     assert_eq!((exit, code(&err)), (1, "no_verdict"));
 }
 
-/// test_team.py GateTest.test_a_numbered_tester_role_reads_pass_and_fail
 #[test]
 fn test_a_numbered_tester_role_reads_pass_and_fail() {
     let round = Round::new("test-2");
@@ -136,13 +128,11 @@ fn test_a_numbered_tester_role_reads_pass_and_fail() {
     assert_eq!((exit, s(&out, &["verdict"])), (0, "fail"));
 }
 
-/// test_team.py GateTest.test_a_reviewer_report_refuses_a_tester_verdict
 #[test]
 fn test_a_reviewer_report_refuses_a_tester_verdict() {
     refused("reviewed: {sha}\nverdict: pass\n", "no_verdict");
 }
 
-/// test_team.py GateTest.test_the_package_holds_base_to_candidate_and_is_rebuilt_identically
 #[test]
 fn test_the_package_holds_base_to_candidate_and_is_rebuilt_identically() {
     let round = Round::new("package");
@@ -168,7 +158,6 @@ fn test_the_package_holds_base_to_candidate_and_is_rebuilt_identically() {
     );
 }
 
-/// test_team.py GateTest.test_a_package_holds_a_change_to_a_non_utf8_text_file
 #[test]
 fn test_a_package_holds_a_change_to_a_non_utf8_text_file() {
     let round = Round::new("latin1");
@@ -182,7 +171,6 @@ fn test_a_package_holds_a_change_to_a_non_utf8_text_file() {
     assert!(bytes.windows(8).any(|w| w == b"+x = '\xe9'"));
 }
 
-/// test_team.py GateTest.test_a_package_for_a_commit_that_is_not_the_branch_tip_is_refused
 #[test]
 fn test_a_package_for_a_commit_that_is_not_the_branch_tip_is_refused() {
     let round = Round::new("package-not-tip");
@@ -191,7 +179,6 @@ fn test_a_package_for_a_commit_that_is_not_the_branch_tip_is_refused() {
     assert_eq!((exit, code(&err)), (1, "candidate_mismatch"));
 }
 
-/// test_team.py GateTest.test_a_package_that_differs_from_the_one_on_disk_is_refused
 #[test]
 fn test_a_package_that_differs_from_the_one_on_disk_is_refused() {
     let round = Round::new("package-tampered");
@@ -225,7 +212,6 @@ fn a_package_path_that_is_a_symlink_is_refused_and_its_target_untouched() {
     assert!(round.ledger().is_empty());
 }
 
-/// test_team.py GateTest.test_a_review_of_another_commit_is_refused
 #[test]
 fn test_a_review_of_another_commit_is_refused() {
     refused(
@@ -234,7 +220,6 @@ fn test_a_review_of_another_commit_is_refused() {
     );
 }
 
-/// test_team.py GateTest.test_a_review_naming_no_commit_is_refused
 #[test]
 fn test_a_review_naming_no_commit_is_refused() {
     refused("verdict: approve\n", "review_mismatch");
@@ -256,13 +241,11 @@ fn a_review_mismatch_lists_the_found_lines_as_python_does() {
     );
 }
 
-/// test_team.py GateTest.test_a_review_without_a_verdict_is_refused
 #[test]
 fn test_a_review_without_a_verdict_is_refused() {
     refused("reviewed: {sha}\nlooks fine\n", "no_verdict");
 }
 
-/// test_team.py GateTest.test_a_review_with_two_verdicts_is_refused
 #[test]
 fn test_a_review_with_two_verdicts_is_refused() {
     refused(
@@ -271,7 +254,6 @@ fn test_a_review_with_two_verdicts_is_refused() {
     );
 }
 
-/// test_team.py GateTest.test_a_review_from_a_checkout_of_another_commit_is_refused
 #[test]
 fn test_a_review_from_a_checkout_of_another_commit_is_refused() {
     let round = Round::new("other-checkout");
@@ -287,7 +269,6 @@ fn test_a_review_from_a_checkout_of_another_commit_is_refused() {
     assert_eq!((exit, code(&err)), (1, "review_mismatch"));
 }
 
-/// test_team.py GateTest.test_a_review_from_a_checkout_moved_after_spawn_is_refused
 #[test]
 fn test_a_review_from_a_checkout_moved_after_spawn_is_refused() {
     let round = Round::new("moved-checkout");
@@ -301,7 +282,6 @@ fn test_a_review_from_a_checkout_moved_after_spawn_is_refused() {
     assert_eq!((exit, code(&err)), (1, "review_mismatch"));
 }
 
-/// test_team.py GateTest.test_a_developer_branch_that_moved_past_the_review_is_refused
 #[test]
 fn test_a_developer_branch_that_moved_past_the_review_is_refused() {
     let round = Round::new("dev-moved");
@@ -315,7 +295,6 @@ fn test_a_developer_branch_that_moved_past_the_review_is_refused() {
     assert_eq!((exit, code(&err)), (1, "candidate_mismatch"));
 }
 
-/// test_team.py GateTest.test_an_undelivered_review_has_no_verdict_yet
 #[test]
 fn test_an_undelivered_review_has_no_verdict_yet() {
     let round = Round::new("undelivered");
@@ -335,7 +314,6 @@ fn a_reviewer_with_no_assignment_has_no_report_yet() {
     assert_eq!((exit, code(&err)), (1, "not_dispatched"));
 }
 
-/// test_team.py AdvisoryRoleTest.test_a_post_dev_architect_review_gates_through_the_same_verdict_as_the_reviewer
 #[test]
 fn test_a_post_dev_architect_review_gates_through_the_same_verdict_as_the_reviewer() {
     let round = Round::new("advisers");
@@ -373,7 +351,6 @@ fn check(round: &Round, tip: &str, command: &str) -> (u8, Value, Value, String) 
     ])
 }
 
-/// test_team.py LedgerTest.test_a_check_is_recorded_once_and_a_changed_verdict_is_a_new_fact
 #[test]
 fn test_a_check_is_recorded_once_and_a_changed_verdict_is_a_new_fact() {
     let round = Round::new("ledger-check");
@@ -395,7 +372,6 @@ fn test_a_check_is_recorded_once_and_a_changed_verdict_is_a_new_fact() {
     );
 }
 
-/// test_team.py LedgerTest.test_a_package_is_recorded_once
 #[test]
 fn test_a_package_is_recorded_once() {
     let round = Round::new("ledger-package");
@@ -412,7 +388,6 @@ fn test_a_package_is_recorded_once() {
     assert!(s(&entries[0], &["package"]).ends_with(".diff"));
 }
 
-/// test_team.py LedgerTest.test_a_verdict_is_recorded_once_with_its_report
 #[test]
 fn test_a_verdict_is_recorded_once_with_its_report() {
     let round = Round::new("ledger-verdict");
@@ -438,7 +413,6 @@ fn test_a_verdict_is_recorded_once_with_its_report() {
     );
 }
 
-/// test_team.py LedgerTest.test_a_result_that_changes_and_changes_back_is_recorded_each_time
 #[test]
 fn test_a_result_that_changes_and_changes_back_is_recorded_each_time() {
     let round = Round::new("ledger-back");
@@ -454,7 +428,6 @@ fn test_a_result_that_changes_and_changes_back_is_recorded_each_time() {
     assert_eq!(verdicts, ["pass", "fail", "pass"]);
 }
 
-/// test_team.py LedgerTest.test_a_refused_verdict_records_nothing
 #[test]
 fn test_a_refused_verdict_records_nothing() {
     let round = Round::new("ledger-refused");
@@ -463,7 +436,6 @@ fn test_a_refused_verdict_records_nothing() {
     assert!(round.ledger().is_empty());
 }
 
-/// test_team.py LedgerTest.test_entries_keep_the_order_the_facts_arrived_in
 #[test]
 fn test_entries_keep_the_order_the_facts_arrived_in() {
     let round = Round::new("ledger-order");

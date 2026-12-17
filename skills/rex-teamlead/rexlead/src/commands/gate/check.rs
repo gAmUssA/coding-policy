@@ -32,12 +32,11 @@ use std::time::{Duration, Instant};
 
 /// How often a running command is polled for its exit and an interrupt.
 const WAIT_POLL: Duration = Duration::from_millis(10);
-/// `team.py` `CONTENT_CONFIG`: forced on every content read.
+/// Force executable-bit checks even on filesystems that ignore mode changes.
 const CONTENT_CONFIG: [&str; 1] = ["core.fileMode=true"];
-/// `team.py` `SPARSE`.
 pub const SPARSE: &str = "sparse checkout: the check cannot see the candidate's full tree";
 
-/// `team.py` `signal_name`: the signal's name, or its number when the platform names none.
+/// The signal's name, or its number when the platform names none.
 pub fn signal_name(number: i32) -> String {
     let named: &[(i32, &str)] = &[
         (libc::SIGHUP, "SIGHUP"),
@@ -111,7 +110,7 @@ fn rounded(started: Instant) -> f64 {
     (started.elapsed().as_secs_f64() * 100.0).round() / 100.0
 }
 
-/// `team.py` `run_check`: one command with `<shell> -c` in `cwd`, in its own
+/// One command with `<shell> -c` in `cwd`, in its own
 /// session. `Err` when the check was interrupted (its group already killed).
 pub fn run_check(shell: &OsStr, command: &OsStr, cwd: &Path, timeout: u64) -> Result<Run, Failure> {
     let started = Instant::now();
@@ -218,7 +217,7 @@ fn reaped_within(child: &mut std::process::Child, limit: Duration) -> bool {
     }
 }
 
-/// `team.py` `sparse_checkout`: whether the checkout is sparse, by its own `core.sparseCheckout`.
+/// Whether the checkout is sparse, by its own `core.sparseCheckout`.
 pub fn sparse_checkout(root: &Path) -> Result<bool, Failure> {
     let done = git::output(
         root,
@@ -237,7 +236,7 @@ pub fn sparse_checkout(root: &Path) -> Result<bool, Failure> {
     Ok(crate::pytext::strip(&git::text(done.stdout)?) == "true")
 }
 
-/// `team.py` `gitlinks`: paths of the submodules in `root`'s HEAD tree.
+/// Paths of the submodules in `root`'s HEAD tree.
 pub fn gitlinks(root: &Path) -> Result<Vec<String>, Failure> {
     let listing = git::git_bytes(root, &args(["ls-tree", "-r", "-z", "HEAD"]))?;
     Ok(listing
@@ -280,7 +279,7 @@ fn temp_dir<'a>(ctx: &'a Ctx, parent: &Path) -> Result<TempDir<'a>, Failure> {
     }
 }
 
-/// `team.py` `content_diff`: `root`'s working tree against its own HEAD, by
+/// `root`'s working tree against its own HEAD, by
 /// content, one line each, through a temporary index in the checkout's own
 /// git directory. The real index is never read or written.
 pub fn content_diff(ctx: &Ctx, root: &Path) -> Result<Vec<String>, Failure> {
@@ -345,7 +344,7 @@ pub fn content_diff(ctx: &Ctx, root: &Path) -> Result<Vec<String>, Failure> {
     Ok(lines)
 }
 
-/// `team.py` `changes`: every difference between the worktree and its candidate; empty when clean.
+/// Every difference between the worktree and its candidate; empty when clean.
 pub fn changes(ctx: &Ctx, worktree: &Path) -> Result<String, Failure> {
     if sparse_checkout(worktree)? {
         return Ok(SPARSE.to_string());
@@ -353,7 +352,7 @@ pub fn changes(ctx: &Ctx, worktree: &Path) -> Result<String, Failure> {
     Ok(content_diff(ctx, worktree)?.join("\n"))
 }
 
-/// `team.py` `unsupported`: why `check` cannot vouch for this checkout, or None.
+/// Why `check` cannot vouch for this checkout, or None.
 pub fn unsupported(worktree: &Path) -> Result<Option<String>, Failure> {
     if sparse_checkout(worktree)? {
         return Ok(Some(SPARSE.to_string()));
@@ -376,7 +375,7 @@ fn first_three(dirty: &str) -> String {
         .join("; ")
 }
 
-/// `team.py` `worktree_change`: why the worktree is no longer a clean checkout of `candidate`, or None.
+/// Why the worktree is no longer a clean checkout of `candidate`, or None.
 pub fn worktree_change(
     ctx: &Ctx,
     worktree: &Path,
@@ -444,7 +443,7 @@ pub fn command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Failure> {
         flag(invocation, "--fail-fast"),
     );
     if Interrupts::fired() {
-        // team.py: an interrupt anywhere in `check` answers check_interrupted.
+        // An interrupt anywhere in `check` answers check_interrupted.
         return Err(interrupted());
     }
     outcome
@@ -664,14 +663,12 @@ fn set_check(
 mod tests {
     use super::*;
 
-    /// test_team.py CheckTest.test_a_signal_without_a_name_is_reported_by_number
     #[test]
     fn test_a_signal_without_a_name_is_reported_by_number() {
         assert_eq!(signal_name(15), "SIGTERM");
         assert_eq!(signal_name(200), "200");
     }
 
-    /// test_team.py CheckTest.test_bash_that_cannot_start_is_invalid
     #[test]
     fn test_bash_that_cannot_start_is_invalid() {
         let cwd = std::env::temp_dir();
@@ -700,7 +697,6 @@ mod tests {
                 .starts_with('Z')
     }
 
-    /// test_team.py CheckTest.test_a_group_kill_still_refused_after_the_settle_time_is_reported
     #[test]
     fn test_a_group_kill_still_refused_after_the_settle_time_is_reported() {
         // A group whose only member is its unreaped, exited leader: macOS

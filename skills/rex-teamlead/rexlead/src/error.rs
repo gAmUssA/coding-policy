@@ -1,4 +1,4 @@
-//! How a command fails, mapped to `team.py` `main()`'s envelope and exit code.
+//! How a command fails, mapped to the CLI error envelope and exit code.
 
 use crate::json;
 use std::io;
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn an_os_error_reads_as_pythons_io_failed() {
-        // team.py main(): IsADirectoryError(21, 'Is a directory') on macOS.
+        // macOS reports EISDIR when a directory is opened as a report.
         let failure = Failure::from(io::Error::from_raw_os_error(libc::EISDIR));
         assert_eq!(
             failure.envelope(),

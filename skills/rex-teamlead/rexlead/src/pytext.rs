@@ -1,4 +1,4 @@
-//! Python's text semantics where `rexlead/team.py` and `board.py` depend on
+//! Python's text semantics where the task reader and board depend on
 //! them: `str.isspace`/`strip`, `str.splitlines`, `repr`, `str()` of a JSON
 //! value, `float.__repr__`, and the `unicodedata` properties the board reads.
 //!

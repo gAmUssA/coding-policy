@@ -162,7 +162,6 @@ fn entry(nonce: &str, remedy: &str, bound: Option<i64>) -> Value {
     e
 }
 
-/// test_team.py DiagnoseTest.test_a_stop_remedy_ends_implementation
 #[test]
 fn test_a_stop_remedy_ends_implementation() {
     let d = Diag::new("diag-stop");
@@ -172,7 +171,6 @@ fn test_a_stop_remedy_ends_implementation() {
     assert_eq!(d.fix_round().code(), "fix_stopped");
 }
 
-/// test_team.py DiagnoseTest.test_a_ruling_whose_report_changed_grants_no_fix_round
 #[test]
 fn test_a_ruling_whose_report_changed_grants_no_fix_round() {
     let d = Diag::new("diag-changed");
@@ -188,7 +186,6 @@ fn test_a_ruling_whose_report_changed_grants_no_fix_round() {
     assert_eq!((ran.code, ran.code()), (1, "diagnosis_unverified"));
 }
 
-/// test_team.py DiagnoseTest.test_a_judge_role_used_again_after_down_never_overwrites_a_recorded_report
 #[test]
 fn test_a_judge_role_used_again_after_down_never_overwrites_a_recorded_report() {
     let d = Diag::new("diag-reuse");
@@ -220,7 +217,6 @@ fn test_a_judge_role_used_again_after_down_never_overwrites_a_recorded_report() 
     assert_eq!(d.fix_round().code, 0);
 }
 
-/// test_team.py DiagnoseTest.test_duplicate_diagnosis_nonces_are_corrupt
 #[test]
 fn test_duplicate_diagnosis_nonces_are_corrupt() {
     let d = Diag::new("diag-dup");
@@ -248,7 +244,6 @@ fn test_duplicate_diagnosis_nonces_are_corrupt() {
     assert_eq!(d.status_code().0, 0);
 }
 
-/// test_team.py DiagnoseTest.test_a_ruling_whose_report_is_gone_grants_no_fix_round
 #[test]
 fn test_a_ruling_whose_report_is_gone_grants_no_fix_round() {
     let d = Diag::new("diag-gone");
@@ -263,7 +258,6 @@ fn test_a_ruling_whose_report_is_gone_grants_no_fix_round() {
     assert_eq!((ran.code, ran.code()), (1, "diagnosis_unverified"));
 }
 
-/// test_team.py DiagnoseTest.test_status_names_the_next_pair_of_diagnosis_roles
 #[test]
 fn test_status_names_the_next_pair_of_diagnosis_roles() {
     let d = Diag::new("diag-next");
@@ -284,7 +278,6 @@ fn test_status_names_the_next_pair_of_diagnosis_roles() {
     );
 }
 
-/// test_team.py DiagnoseTest.test_a_malformed_diagnosis_sequence_is_corrupt
 #[test]
 fn test_a_malformed_diagnosis_sequence_is_corrupt() {
     let d = Diag::new("diag-sequence");
@@ -323,7 +316,6 @@ fn test_a_malformed_diagnosis_sequence_is_corrupt() {
     assert_eq!(d.status_code().0, 0);
 }
 
-/// test_team.py DiagnoseTest.test_a_current_version_record_without_diagnoses_is_corrupt
 #[test]
 fn test_a_current_version_record_without_diagnoses_is_corrupt() {
     let d = Diag::new("diag-missing");

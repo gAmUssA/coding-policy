@@ -1,5 +1,5 @@
 //! `team standup`: where every worker stands, and with `--ask`, a four-line
-//! answer from each ready worker (`team.py` `Team.standup`).
+//! answer from each ready worker.
 
 use super::dispatch::{
     at_or_after, enter_failed, paste_unknown, press_until_reacted, read_text, stamp, tail8,
@@ -37,7 +37,7 @@ fn micros(now: Stamp) -> Result<i128, Failure> {
         .ok_or_else(|| Failure::internal("TypeError"))
 }
 
-/// `team.py` `budget_left`: seconds of a shared budget still unspent, never negative.
+/// Seconds of a shared budget still unspent, never negative.
 pub fn budget_left(deadline: i128, now: i128) -> f64 {
     ((deadline - now) as f64 / 1e6).max(0.0)
 }
@@ -65,7 +65,7 @@ fn get<'v>(row: &'v Value, key: &str) -> Option<&'v Value> {
     row.as_object().and_then(|o| o.get(key))
 }
 
-/// `team.py` `Team._from_record`: what a worker that was not asked would answer.
+/// What a worker that was not asked would answer.
 fn from_record(record: &Object, role: &str, worker: &Object) -> Result<Value, Failure> {
     let last = super::last_dispatch(worker);
     let open = records::open_attention_for(record, role);
@@ -93,7 +93,7 @@ fn open_unconfirmed(ctx: &Ctx, task: &str, role: &str) -> Result<(), Failure> {
     )
 }
 
-/// `team.py` `Team._ask`: paste the question to one ready worker.
+/// Paste the question to one ready worker.
 fn ask(
     team: &Team<'_>,
     task: &str,
@@ -136,7 +136,7 @@ struct Collected {
     error: Option<String>,
 }
 
-/// `team.py` `Team._collect`: wait up to `remaining` seconds for one asked
+/// Wait up to `remaining` seconds for one asked
 /// worker to end its turn, then read its answer from the nonce-bound file.
 fn collect(
     team: &Team<'_>,

@@ -38,7 +38,7 @@
 - Narrow exception for shipping with a blocking finding still open.
 - Applies when a fix loop did not converge and the Rex judge's diagnosis answers it with `remedy: stop`
 - Preconditions (all required):
-  1. The task's current exhaustion carries a recorded `stop` diagnosis from `skills/rex-teamlead/rex-team.sh diagnose` under `skills/rex-teamlead/state-schema.md` Diagnoses
+  1. The original Rex task that exhausted its repair allowance carries the recorded `stop` diagnosis for that exhaustion from `skills/rex-teamlead/rex-team.sh diagnose` under `skills/rex-teamlead/state-schema.md` Diagnoses
   2. The remaining blocking finding is recorded as a tracked accepted defect with its issue reference
   3. The shipped scope excludes that defect's work, and what ships carries no other blocking finding
   4. Every other release gate holds: CI green, the external reviews, and independent reviewer and tester passes on the shipped tip

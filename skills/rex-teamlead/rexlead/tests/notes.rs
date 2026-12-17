@@ -33,7 +33,6 @@ fn open_ids(round: &Round) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// test_team.py AttentionTest.test_resolving_closes_an_obligation_and_a_new_one_may_open
 #[test]
 fn test_resolving_closes_an_obligation_and_a_new_one_may_open() {
     let round = Round::new("resolve");
@@ -73,7 +72,6 @@ fn test_resolving_closes_an_obligation_and_a_new_one_may_open() {
     assert_eq!(open_ids(&round), ["a2"]);
 }
 
-/// test_team.py AttentionTest.test_resolving_refuses_an_unknown_a_resolved_and_an_empty_or_long_one
 #[test]
 fn test_resolving_refuses_an_unknown_a_resolved_and_an_empty_or_long_one() {
     let round = Round::new("resolve-refused");
@@ -96,7 +94,6 @@ fn test_resolving_refuses_an_unknown_a_resolved_and_an_empty_or_long_one() {
     assert!(support::message(&err).contains(&format!("a1 was resolved at {SENT}: ")));
 }
 
-/// test_team.py MemoryTest.test_a_note_that_cannot_be_read_names_the_note
 #[test]
 fn test_a_note_that_cannot_be_read_names_the_note() {
     let round = Round::new("stow-missing");
@@ -108,7 +105,6 @@ fn test_a_note_that_cannot_be_read_names_the_note() {
     assert!(!support::message(&err).contains("REX_TEAM_HOME"));
 }
 
-/// test_team.py MemoryTest.test_an_empty_or_oversized_note_is_a_usage_error
 #[test]
 fn test_an_empty_or_oversized_note_is_a_usage_error() {
     let round = Round::new("stow-size");
@@ -174,7 +170,6 @@ fn retro(round: &Round, text: &[u8]) -> (u8, Value, Value, String) {
 
 const NOTE: &[u8] = b"What held up the round: the review loop.\n";
 
-/// test_team.py RetroTest.test_a_retrospective_is_saved_with_a_digest_the_lead_did_not_write
 #[test]
 fn test_a_retrospective_is_saved_with_a_digest_the_lead_did_not_write() {
     let round = Round::new("retro");
@@ -207,7 +202,6 @@ fn test_a_retrospective_is_saved_with_a_digest_the_lead_did_not_write() {
     assert_eq!(text, expected);
 }
 
-/// test_team.py RetroTest.test_the_digest_counts_what_the_record_held_at_that_time
 #[test]
 fn test_the_digest_counts_what_the_record_held_at_that_time() {
     let round = Round::new("digest");
@@ -239,7 +233,6 @@ fn test_the_digest_counts_what_the_record_held_at_that_time() {
     );
 }
 
-/// test_team.py RetroTest.test_the_file_is_utf_8_with_a_format_version_and_hashes_to_its_record_whatever_the_locale
 #[test]
 fn test_the_file_is_utf_8_with_a_format_version_and_hashes_to_its_record_whatever_the_locale() {
     let round = Round::new("utf8");
@@ -261,7 +254,6 @@ fn test_the_file_is_utf_8_with_a_format_version_and_hashes_to_its_record_whateve
     );
 }
 
-/// test_team.py RetroTest.test_the_digest_keeps_its_workers_when_the_retrospective_runs_before_the_workers_close
 #[test]
 fn test_the_digest_keeps_its_workers_when_the_retrospective_runs_before_the_workers_close() {
     let round = Round::new("keeps-workers");
@@ -279,7 +271,6 @@ fn test_the_digest_keeps_its_workers_when_the_retrospective_runs_before_the_work
     );
 }
 
-/// test_team.py RetroTest.test_a_second_retrospective_is_a_new_note_and_the_first_is_untouched
 #[test]
 fn test_a_second_retrospective_is_a_new_note_and_the_first_is_untouched() {
     let round = Round::new("second");
@@ -296,7 +287,6 @@ fn test_a_second_retrospective_is_a_new_note_and_the_first_is_untouched() {
     );
 }
 
-/// test_team.py RetroTest.test_a_note_that_cannot_be_read_or_is_empty_or_too_long_saves_nothing
 #[test]
 fn test_a_note_that_cannot_be_read_or_is_empty_or_too_long_saves_nothing() {
     let round = Round::new("retro-refused");
@@ -316,7 +306,6 @@ fn test_a_note_that_cannot_be_read_or_is_empty_or_too_long_saves_nothing() {
     assert_eq!(at(&round.state(), &["retros"]), &j("[]"));
 }
 
-/// test_team.py RetroTest.test_a_retrospective_file_already_on_disk_is_never_overwritten
 #[test]
 fn test_a_retrospective_file_already_on_disk_is_never_overwritten() {
     let round = Round::new("retro-exists");
@@ -344,7 +333,6 @@ fn a_symlink_at_the_next_retrospective_path_is_never_written_through() {
     assert!(!target.exists());
 }
 
-/// test_team.py ConcurrencyTest.test_public_commands_in_separate_processes_keep_every_fact_each_one_wrote
 #[test]
 fn test_public_commands_in_separate_processes_keep_every_fact_each_one_wrote() {
     let round = Round::new("concurrency");

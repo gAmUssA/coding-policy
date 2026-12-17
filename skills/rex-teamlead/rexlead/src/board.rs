@@ -1522,7 +1522,7 @@ fn render_records(board: &Object, width: usize) -> String {
         .join("\n\n")
 }
 
-/// `team.py` `board`: the board for `home`, no task, no Rex and no lock;
+/// The board for `home`, no task, no Rex and no lock;
 /// `usage` holds every agent kind's usage, read through `usage`.
 pub fn board(
     home: &OsStr,

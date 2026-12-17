@@ -86,7 +86,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// `team.py` `Team._delivery`: whether the report a dispatch names starts
+/// Whether the report a dispatch names starts
 /// with its nonce line, and why. A missing file is undelivered; any other
 /// read failure is the error Python raises.
 pub fn delivery(dispatch: &Object) -> Result<(bool, &'static str), Failure> {
@@ -141,7 +141,7 @@ pub fn list<'a>(record: &'a Object, field: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// `team.py` `Team._worker`: the worker `role`, or `no_worker`.
+/// The worker `role`, or `no_worker`.
 pub fn worker<'a>(record: &'a Object, role: &str) -> Result<&'a Object, Failure> {
     workers(record)
         .get(role)
@@ -239,7 +239,7 @@ pub fn open_attention_for(record: &Object, role: &str) -> usize {
         .count()
 }
 
-/// `team.py` `Team._kept`: what an earlier lead left in the record.
+/// What an earlier lead left in the record.
 pub fn kept(record: &Object) -> [(&'static str, Value); 2] {
     [
         ("open_attention", Value::from(open_attention(record))),
@@ -247,7 +247,7 @@ pub fn kept(record: &Object) -> [(&'static str, Value); 2] {
     ]
 }
 
-/// `team.py` `Team._note`: append one ledger fact unless the latest entry
+/// Append one ledger fact unless the latest entry
 /// for its subject already says it; true when added.
 pub fn note(record: &mut Object, event: &str, fields: &[(&str, Value)], now: Stamp) -> bool {
     let subject = schema::LEDGER_SUBJECTS
@@ -283,7 +283,7 @@ pub fn note(record: &mut Object, event: &str, fields: &[(&str, Value)], now: Sta
     true
 }
 
-/// `team.py` `Team._open`: add an obligation unless an open one for this kind and role exists; true when added.
+/// Add an obligation unless an open one for this kind and role exists; true when added.
 pub fn open(record: &mut Object, kind: &str, role: &str, detail: &str, now: Stamp) -> bool {
     let attention = list(record, "attention");
     let exists = attention.iter().filter_map(Value::as_object).any(|e| {
@@ -310,7 +310,7 @@ pub fn open(record: &mut Object, kind: &str, role: &str, detail: &str, now: Stam
     true
 }
 
-/// `team.py` `Team._attend`: open an obligation on a freshly read record, under the task's lock, and save it.
+/// Open an obligation on a freshly read record, under the task's lock, and save it.
 pub fn attend_saved(
     store: &Store,
     task: &str,
@@ -327,7 +327,7 @@ pub fn attend_saved(
     Ok(())
 }
 
-/// `team.py` `Team._record`: note one ledger fact on a freshly read record, under the task's lock, and save it.
+/// Note one ledger fact on a freshly read record, under the task's lock, and save it.
 pub fn record_saved(
     store: &Store,
     task: &str,
@@ -343,7 +343,7 @@ pub fn record_saved(
     Ok(())
 }
 
-/// `team.py` `Team._retro_intact`: the saved retrospective is still the file that was saved, in the format this plugin reads.
+/// The saved retrospective is still the file that was saved, in the format this plugin reads.
 pub fn retro_intact(entry: &Object) -> Result<bool, Failure> {
     let Some(path) = entry.get("path").and_then(Value::as_text) else {
         return Err(Failure::internal("TypeError"));
@@ -376,7 +376,7 @@ fn newest_intact_retro(record: &Object) -> Result<Option<Stamp>, Failure> {
     isotime::latest(saved.iter()).map_err(|_| Failure::internal("TypeError"))
 }
 
-/// `team.py` `Team._uncovered`: roles with an assignment no intact retrospective saved at or after its latest one covers.
+/// Roles with an assignment no intact retrospective saved at or after its latest one covers.
 pub fn uncovered(record: &Object, roles: &[String]) -> Result<Vec<String>, Failure> {
     let newest = newest_intact_retro(record)?;
     let mut out = Vec::new();
@@ -405,7 +405,7 @@ pub fn uncovered(record: &Object, roles: &[String]) -> Result<Vec<String>, Failu
     Ok(out)
 }
 
-/// `team.py` `Team._retro_due`: whether a retrospective is due now (advisory).
+/// Whether a retrospective is due now (advisory).
 pub fn retro_due(record: &Object, now: Stamp) -> Result<Value, Failure> {
     let assigned = workers(record)
         .iter()

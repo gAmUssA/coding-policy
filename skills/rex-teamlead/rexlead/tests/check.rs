@@ -168,7 +168,6 @@ fn gone_within(pids: &[i32], limit: Duration) -> bool {
     true
 }
 
-/// test_team.py CheckTest.test_a_passing_run_keeps_no_output_and_records_the_check
 #[test]
 fn test_a_passing_run_keeps_no_output_and_records_the_check() {
     let c = Checked::new("pass");
@@ -223,7 +222,6 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// test_team.py CheckTest.test_the_command_reads_no_stdin
 #[test]
 fn test_the_command_reads_no_stdin() {
     let c = Checked::new("stdin");
@@ -234,7 +232,6 @@ fn test_the_command_reads_no_stdin() {
     );
 }
 
-/// test_team.py CheckTest.test_exit_1_is_a_fail_and_every_command_runs
 #[test]
 fn test_exit_1_is_a_fail_and_every_command_runs() {
     let c = Checked::new("exit1");
@@ -284,25 +281,21 @@ fn fail_fast_stops_at_the_first_non_pass_and_records_the_verdict() {
     }
 }
 
-/// test_team.py CheckTest.test_exit_2_is_a_fail
 #[test]
 fn test_exit_2_is_a_fail() {
     Checked::new("exit2").failed("exit 2", 2);
 }
 
-/// test_team.py CheckTest.test_a_runners_own_failure_exit_is_a_fail
 #[test]
 fn test_a_runners_own_failure_exit_is_a_fail() {
     Checked::new("exit101").failed("exit 101", 101);
 }
 
-/// test_team.py CheckTest.test_a_command_not_found_is_a_fail
 #[test]
 fn test_a_command_not_found_is_a_fail() {
     Checked::new("not-found").failed("no-such-check-command-xyz", 127);
 }
 
-/// test_team.py CheckTest.test_a_command_that_cannot_execute_is_a_fail
 #[test]
 fn test_a_command_that_cannot_execute_is_a_fail() {
     Checked::new("cannot-exec").failed("/dev/null", 126);
@@ -324,19 +317,16 @@ fn ran_then_exited(code: i64) {
     }
 }
 
-/// test_team.py CheckTest.test_a_command_that_ran_then_exited_126_is_a_fail_and_not_called_unrun
 #[test]
 fn test_a_command_that_ran_then_exited_126_is_a_fail_and_not_called_unrun() {
     ran_then_exited(126);
 }
 
-/// test_team.py CheckTest.test_a_command_that_ran_then_exited_127_is_a_fail_and_not_called_unrun
 #[test]
 fn test_a_command_that_ran_then_exited_127_is_a_fail_and_not_called_unrun() {
     ran_then_exited(127);
 }
 
-/// test_team.py CheckTest.test_a_file_left_under_hidden_untracked_files_is_still_invalid
 #[test]
 fn test_a_file_left_under_hidden_untracked_files_is_still_invalid() {
     let c = Checked::new("hidden-left");
@@ -345,7 +335,6 @@ fn test_a_file_left_under_hidden_untracked_files_is_still_invalid() {
     assert!(s(&run, &["reason"]).contains("untracked"));
 }
 
-/// test_team.py CheckTest.test_a_command_killed_by_a_signal_is_invalid
 #[test]
 fn test_a_command_killed_by_a_signal_is_invalid() {
     let run = Checked::new("signal").invalid("kill -TERM $$", "SIGTERM", None);
@@ -356,7 +345,6 @@ fn test_a_command_killed_by_a_signal_is_invalid() {
 const RUN_DEADLINE_SEC: u64 = 1;
 const TIMEOUT_BOUND: Duration = Duration::from_secs(4 * RUN_DEADLINE_SEC + 10);
 
-/// test_team.py CheckTest.test_a_command_past_its_timeout_is_killed_and_invalid
 #[test]
 fn test_a_command_past_its_timeout_is_killed_and_invalid() {
     let started = Instant::now();
@@ -366,7 +354,6 @@ fn test_a_command_past_its_timeout_is_killed_and_invalid() {
     assert!(started.elapsed() < TIMEOUT_BOUND);
 }
 
-/// test_team.py CheckTest.test_a_command_that_commits_is_invalid
 #[test]
 fn test_a_command_that_commits_is_invalid() {
     let run = Checked::new("commits").invalid(
@@ -377,14 +364,12 @@ fn test_a_command_that_commits_is_invalid() {
     assert_eq!(at(&run, &["exit"]), &Value::int(0));
 }
 
-/// test_team.py CheckTest.test_a_command_that_leaves_a_file_is_invalid
 #[test]
 fn test_a_command_that_leaves_a_file_is_invalid() {
     let run = Checked::new("leaves").invalid("echo x > left.txt", "untracked", None);
     assert!(s(&run, &["reason"]).contains("left.txt"));
 }
 
-/// test_team.py CheckTest.test_a_command_that_leaves_a_background_process_passes_and_it_is_killed
 #[test]
 fn test_a_command_that_leaves_a_background_process_passes_and_it_is_killed() {
     let c = Checked::new("background");
@@ -424,7 +409,6 @@ fn test_a_command_that_leaves_a_background_process_passes_and_it_is_killed() {
     assert!(gone, "the background process survived the check");
 }
 
-/// test_team.py CheckTest.test_a_command_that_waits_for_its_own_background_job_passes
 #[test]
 fn test_a_command_that_waits_for_its_own_background_job_passes() {
     let out = Checked::new("wait-job").check(&["sleep 0.2 & wait"]).1;
@@ -434,7 +418,6 @@ fn test_a_command_that_waits_for_its_own_background_job_passes() {
     );
 }
 
-/// test_team.py CheckTest.test_invalid_outranks_fail_and_a_changed_worktree_stops_the_rest
 #[test]
 fn test_invalid_outranks_fail_and_a_changed_worktree_stops_the_rest() {
     let c = Checked::new("outranks");
@@ -468,7 +451,6 @@ fn test_invalid_outranks_fail_and_a_changed_worktree_stops_the_rest() {
     assert!(!marker.exists());
 }
 
-/// test_team.py CheckTest.test_a_candidate_that_is_not_the_branch_tip_is_refused
 #[test]
 fn test_a_candidate_that_is_not_the_branch_tip_is_refused() {
     let c = Checked::new("not-tip");
@@ -478,7 +460,6 @@ fn test_a_candidate_that_is_not_the_branch_tip_is_refused() {
     assert_eq!(s(&c.check(&["true"]).1, &["verdict"]), "pass");
 }
 
-/// test_team.py CheckTest.test_a_worktree_whose_head_is_not_the_candidate_is_refused
 #[test]
 fn test_a_worktree_whose_head_is_not_the_candidate_is_refused() {
     let c = Checked::new("head-moved");
@@ -488,7 +469,6 @@ fn test_a_worktree_whose_head_is_not_the_candidate_is_refused() {
     assert_eq!(s(&c.check(&["true"]).1, &["candidate"]), c.tip);
 }
 
-/// test_team.py CheckTest.test_a_read_only_worker_is_refused
 #[test]
 fn test_a_read_only_worker_is_refused() {
     let c = Checked::new("read-only");
@@ -496,7 +476,6 @@ fn test_a_read_only_worker_is_refused() {
     c.refused_as("check_mismatch", "review", &c.tip.clone());
 }
 
-/// test_team.py CheckTest.test_a_stray_file_under_hidden_untracked_files_is_refused_and_a_clean_tree_runs
 #[test]
 fn test_a_stray_file_under_hidden_untracked_files_is_refused_and_a_clean_tree_runs() {
     let c = Checked::new("stray-hidden");
@@ -584,7 +563,6 @@ fn unsupported_submodule(c: &Checked) {
     ));
 }
 
-/// test_team.py CheckTest.test_a_candidate_with_a_submodule_is_unsupported_and_one_without_passes
 #[test]
 fn test_a_candidate_with_a_submodule_is_unsupported_and_one_without_passes() {
     let mut c = with_submodule("sub", None, false);
@@ -596,7 +574,6 @@ fn test_a_candidate_with_a_submodule_is_unsupported_and_one_without_passes() {
     c.accepted();
 }
 
-/// test_team.py CheckTest.test_a_submodule_ignored_in_gitmodules_is_unsupported
 #[test]
 fn test_a_submodule_ignored_in_gitmodules_is_unsupported() {
     unsupported_submodule(&with_submodule(
@@ -606,19 +583,16 @@ fn test_a_submodule_ignored_in_gitmodules_is_unsupported() {
     ));
 }
 
-/// test_team.py CheckTest.test_a_submodule_ignored_in_repo_config_is_unsupported
 #[test]
 fn test_a_submodule_ignored_in_repo_config_is_unsupported() {
     unsupported_submodule(&with_submodule("sub-config", Some("config"), false));
 }
 
-/// test_team.py CheckTest.test_a_candidate_with_nested_submodules_is_unsupported
 #[test]
 fn test_a_candidate_with_nested_submodules_is_unsupported() {
     unsupported_submodule(&with_submodule("sub-nested", None, true));
 }
 
-/// test_team.py CheckTest.test_a_deinitialized_submodule_is_unsupported
 #[test]
 fn test_a_deinitialized_submodule_is_unsupported() {
     let c = with_submodule("sub-deinit", None, false);
@@ -627,7 +601,6 @@ fn test_a_deinitialized_submodule_is_unsupported() {
     unsupported_submodule(&c);
 }
 
-/// test_team.py CheckTest.test_a_regular_file_at_the_submodule_path_is_unsupported
 #[test]
 fn test_a_regular_file_at_the_submodule_path_is_unsupported() {
     let c = with_submodule("sub-file", None, false);
@@ -637,7 +610,6 @@ fn test_a_regular_file_at_the_submodule_path_is_unsupported() {
     unsupported_submodule(&c);
 }
 
-/// test_team.py CheckTest.test_a_dangling_symlink_at_the_submodule_path_is_unsupported
 #[test]
 fn test_a_dangling_symlink_at_the_submodule_path_is_unsupported() {
     let c = with_submodule("sub-link", None, false);
@@ -654,19 +626,16 @@ fn nested_repository_run_is_invalid(name: &str, command: &str) {
     c.invalid(&command, "A nested/ (nested repository)", None);
 }
 
-/// test_team.py CheckTest.test_a_run_that_inits_a_nested_repository_is_invalid
 #[test]
 fn test_a_run_that_inits_a_nested_repository_is_invalid() {
     nested_repository_run_is_invalid("nested-init", "git init -q nested");
 }
 
-/// test_team.py CheckTest.test_a_run_that_clones_a_repository_into_the_worktree_is_invalid
 #[test]
 fn test_a_run_that_clones_a_repository_into_the_worktree_is_invalid() {
     nested_repository_run_is_invalid("nested-clone", "git clone -q {source} nested");
 }
 
-/// test_team.py CheckTest.test_a_nested_repository_before_the_run_is_refused_and_its_removal_passes
 #[test]
 fn test_a_nested_repository_before_the_run_is_refused_and_its_removal_passes() {
     let c = Checked::new("nested-before");
@@ -677,7 +646,6 @@ fn test_a_nested_repository_before_the_run_is_refused_and_its_removal_passes() {
     c.accepted();
 }
 
-/// test_team.py CheckTest.test_an_fsmonitor_that_reports_nothing_changed_is_not_trusted
 #[test]
 fn test_an_fsmonitor_that_reports_nothing_changed_is_not_trusted() {
     let c = Checked::new("fsmonitor");
@@ -712,7 +680,6 @@ fn test_an_fsmonitor_that_reports_nothing_changed_is_not_trusted() {
     );
 }
 
-/// test_team.py CheckTest.test_an_executable_bit_change_under_filemode_false_is_invalid
 #[test]
 fn test_an_executable_bit_change_under_filemode_false_is_invalid() {
     let c = Checked::new("filemode");
@@ -747,7 +714,6 @@ fn primed(name: &str) -> Checked {
     c
 }
 
-/// test_team.py CheckTest.test_a_rewrite_the_stat_cache_misses_is_refused_before_the_run
 #[test]
 fn test_a_rewrite_the_stat_cache_misses_is_refused_before_the_run() {
     let c = primed("stat-before");
@@ -762,7 +728,6 @@ fn test_a_rewrite_the_stat_cache_misses_is_refused_before_the_run() {
     c.accepted();
 }
 
-/// test_team.py CheckTest.test_a_rewrite_the_stat_cache_misses_is_invalid_after_the_run
 #[test]
 fn test_a_rewrite_the_stat_cache_misses_is_invalid_after_the_run() {
     let c = primed("stat-after");
@@ -779,7 +744,6 @@ fn test_a_rewrite_the_stat_cache_misses_is_invalid_after_the_run() {
     assert!(s(&out, &["runs", "0", "reason"]).contains("M lib.py"));
 }
 
-/// test_team.py CheckTest.test_clean_content_under_assume_unchanged_is_accepted
 #[test]
 fn test_clean_content_under_assume_unchanged_is_accepted() {
     let c = Checked::new("assume-unchanged");
@@ -790,7 +754,6 @@ fn test_clean_content_under_assume_unchanged_is_accepted() {
     c.accepted();
 }
 
-/// test_team.py CheckTest.test_clean_content_under_skip_worktree_is_accepted
 #[test]
 fn test_clean_content_under_skip_worktree_is_accepted() {
     let c = Checked::new("skip-worktree");
@@ -798,7 +761,6 @@ fn test_clean_content_under_skip_worktree_is_accepted() {
     c.accepted();
 }
 
-/// test_team.py CheckTest.test_clean_content_under_core_ignorestat_is_accepted
 #[test]
 fn test_clean_content_under_core_ignorestat_is_accepted() {
     let c = Checked::new("ignorestat");
@@ -840,43 +802,36 @@ const DANGLING: &str = "rm lib.py && ln -s missing-target lib.py";
 const MODIFIED: &str = "printf 'x = 9\\n' > lib.py";
 const TYPE_CHANGE: &str = "rm lib.py && ln -s lib-target.txt lib.py";
 
-/// test_team.py CheckTest.test_a_dangling_symlink_under_skip_worktree_is_refused_before_the_run
 #[test]
 fn test_a_dangling_symlink_under_skip_worktree_is_refused_before_the_run() {
     flagged_change("dangling-before", DANGLING, true);
 }
 
-/// test_team.py CheckTest.test_a_dangling_symlink_under_skip_worktree_is_invalid_after_the_run
 #[test]
 fn test_a_dangling_symlink_under_skip_worktree_is_invalid_after_the_run() {
     flagged_change("dangling-after", DANGLING, false);
 }
 
-/// test_team.py CheckTest.test_a_modified_file_under_skip_worktree_is_refused_before_the_run
 #[test]
 fn test_a_modified_file_under_skip_worktree_is_refused_before_the_run() {
     flagged_change("modified-before", MODIFIED, true);
 }
 
-/// test_team.py CheckTest.test_a_modified_file_under_skip_worktree_is_invalid_after_the_run
 #[test]
 fn test_a_modified_file_under_skip_worktree_is_invalid_after_the_run() {
     flagged_change("modified-after", MODIFIED, false);
 }
 
-/// test_team.py CheckTest.test_a_type_change_under_skip_worktree_is_refused_before_the_run
 #[test]
 fn test_a_type_change_under_skip_worktree_is_refused_before_the_run() {
     flagged_change("type-before", TYPE_CHANGE, true);
 }
 
-/// test_team.py CheckTest.test_a_type_change_under_skip_worktree_is_invalid_after_the_run
 #[test]
 fn test_a_type_change_under_skip_worktree_is_invalid_after_the_run() {
     flagged_change("type-after", TYPE_CHANGE, false);
 }
 
-/// test_team.py CheckTest.test_a_sparse_checkout_is_refused_with_its_reason
 #[test]
 fn test_a_sparse_checkout_is_refused_with_its_reason() {
     let c = Checked::new("sparse");
@@ -921,7 +876,6 @@ fn git_shim(c: &Checked, trigger: &str, token: &str) -> OsString {
     path
 }
 
-/// test_team.py CheckTest.test_sparse_checkout_git_failure_withholds_stderr
 #[test]
 fn test_sparse_checkout_git_failure_withholds_stderr() {
     let c = Checked::new("sparse-fails");
@@ -967,7 +921,6 @@ fn test_sparse_checkout_git_failure_withholds_stderr() {
     assert!(c.recorded().is_null());
 }
 
-/// test_team.py CheckTest.test_a_run_that_makes_the_checkout_sparse_is_invalid
 #[test]
 fn test_a_run_that_makes_the_checkout_sparse_is_invalid() {
     Checked::new("sparse-run").invalid(
@@ -977,7 +930,6 @@ fn test_a_run_that_makes_the_checkout_sparse_is_invalid() {
     );
 }
 
-/// test_team.py CheckTest.test_a_check_never_writes_the_real_index
 #[test]
 fn test_a_check_never_writes_the_real_index() {
     let c = Checked::new("real-index");
@@ -1003,7 +955,6 @@ fn test_a_check_never_writes_the_real_index() {
     assert_eq!(snapshot(), before);
 }
 
-/// test_team.py CheckTest.test_a_clean_filter_keeps_a_filtered_candidate_clean
 #[test]
 fn test_a_clean_filter_keeps_a_filtered_candidate_clean() {
     let mut c = Checked::new("clean-filter");
@@ -1025,7 +976,6 @@ fn test_a_clean_filter_keeps_a_filtered_candidate_clean() {
     assert_eq!(code(&c.check(&["true"]).2), "check_dirty");
 }
 
-/// test_team.py CheckTest.test_clean_filter_git_failure_withholds_stderr
 #[test]
 fn test_clean_filter_git_failure_withholds_stderr() {
     let c = Checked::new("leaky-filter");
@@ -1064,7 +1014,6 @@ fn test_clean_filter_git_failure_withholds_stderr() {
     assert!(c.recorded().is_null());
 }
 
-/// test_team.py CheckTest.test_ignored_build_output_is_not_a_change
 #[test]
 fn test_ignored_build_output_is_not_a_change() {
     let mut c = Checked::new("ignored");
@@ -1082,7 +1031,6 @@ fn test_ignored_build_output_is_not_a_change() {
     assert!(c.worktree.join("build").join("artifact").exists());
 }
 
-/// test_team.py CheckTest.test_a_dirty_worktree_is_refused_and_a_clean_one_runs
 #[test]
 fn test_a_dirty_worktree_is_refused_and_a_clean_one_runs() {
     let c = Checked::new("dirty");
@@ -1095,7 +1043,6 @@ fn test_a_dirty_worktree_is_refused_and_a_clean_one_runs() {
     assert_eq!(s(&c.check(&["true"]).1, &["verdict"]), "pass");
 }
 
-/// test_team.py CheckTest.test_the_tab_names_the_dispatch_and_the_check_verdict
 #[test]
 fn test_the_tab_names_the_dispatch_and_the_check_verdict() {
     let round = Round::new("tab");
@@ -1147,7 +1094,6 @@ fn a_label_rex_refuses_is_reported_and_the_check_still_answers() {
     assert_eq!(c.recorded_verdict(), "pass");
 }
 
-/// test_team.py CheckTest.test_no_command_and_a_zero_timeout_are_usage_errors
 #[test]
 fn test_no_command_and_a_zero_timeout_are_usage_errors() {
     let c = Checked::new("usage");
@@ -1169,7 +1115,6 @@ fn test_no_command_and_a_zero_timeout_are_usage_errors() {
     assert!(c.recorded().is_null());
 }
 
-/// test_team.py EntryPointTest.test_check_through_python_m_rexlead_exits_0_with_its_verdict
 #[test]
 fn test_check_through_the_built_binary_exits_0_with_its_verdict() {
     let c = Checked::new("binary-verdict");
@@ -1204,7 +1149,6 @@ fn test_check_through_the_built_binary_exits_0_with_its_verdict() {
     }
 }
 
-/// test_team.py EntryPointTest.test_check_keeps_its_temporary_index_out_of_the_worktree_whatever_tmpdir_says
 #[test]
 fn test_check_keeps_its_temporary_index_out_of_the_worktree_whatever_tmpdir_says() {
     let c = Checked::new("tmpdir");
@@ -1264,7 +1208,6 @@ fn test_check_keeps_its_temporary_index_out_of_the_worktree_whatever_tmpdir_says
     }
 }
 
-/// test_team.py EntryPointTest.test_interrupting_check_kills_its_command_and_background_process
 #[test]
 fn test_interrupting_check_kills_its_command_and_background_process() {
     use std::os::unix::process::CommandExt;
@@ -1571,7 +1514,7 @@ fn an_interrupt_while_the_tab_label_hangs_kills_rex_and_answers_check_interrupte
         (Some(1), true, "check_interrupted"),
         "{stderr}"
     );
-    // The verdict is saved before the label is set, as team.py does.
+    // The verdict is saved before the label is set.
     assert_eq!(c.recorded_verdict(), "pass");
 }
 

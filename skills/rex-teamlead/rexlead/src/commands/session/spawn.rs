@@ -1,5 +1,5 @@
 //! `team spawn`: provision a worker's worktree and launch its agent in a
-//! new tab (`team.py` `Team.spawn`), and the pi model check `assign` shares.
+//! new tab, and the pi model check `assign` shares.
 
 use super::rex::{READY, RexError, duration, os_arg};
 use super::round::{extend, path_text};
@@ -149,7 +149,6 @@ fn adviser_role(role: &str) -> bool {
     family_role(role, "design") || family_role(role, "architect")
 }
 
-/// The agent's argv: its executable, model and effort flags (`team.py` `AGENTS`).
 fn agent_argv(agent: &str, model: Option<&Text>, effort: Option<&Text>) -> Vec<Text> {
     let (model_flag, effort_flag): (&[&str], &[&str]) = match agent {
         "claude" => (&["--model"], &["--effort"]),
@@ -268,7 +267,7 @@ fn launch_mode_of(held: &Object) -> Option<LaunchMode> {
     }
 }
 
-/// `team.py` `worker_env` and `launch_env`: `env`, the billing variables
+/// Launch with `env`, the billing variables
 /// removed (pi's cloud credentials too), the team markers, and copilot's allow-all variable.
 pub fn worker_env(task: &str, role: &str, agent: &str, allow_all: bool) -> Vec<Text> {
     let mut argv = vec![Text::from("env")];
@@ -1009,7 +1008,7 @@ fn without_parenthetical(text: &str) -> String {
         .to_string()
 }
 
-/// `team.py` `Team._align_kept`: a kept writer worktree keeps its work.
+/// A kept writer worktree keeps its work.
 /// Returns the commit it is really at; a requested `--ref` ahead of it moves
 /// it only by a fast-forward of a clean tree.
 fn align_kept(path: &Path, commit: &str, asked: bool) -> Result<String, Failure> {
@@ -1058,7 +1057,7 @@ fn prefix(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
 
-/// `team.py` `Team._provision`: create the worker's worktree, or adopt the
+/// Create the worker's worktree, or adopt the
 /// one an interrupted spawn left at `path`. Returns `(worktree, branch)` this call created.
 fn provision(
     repo: &Path,
@@ -1132,7 +1131,7 @@ fn provision(
     Ok((true, true))
 }
 
-/// `team.py` `Team._unprovision`: undo only what this spawn created, before any work landed in it.
+/// Undo only what this spawn created, before any work landed in it.
 fn unprovision(
     repo: &Path,
     path: &Path,

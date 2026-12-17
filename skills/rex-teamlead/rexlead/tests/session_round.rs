@@ -1430,7 +1430,7 @@ fn test_the_developer_role_admits_every_installed_kind_but_pi() {
 
 #[test]
 fn test_equal_use_rotates_with_the_task_and_role_and_is_repeatable() {
-    // The picks Python's sha256 rotation gives for these tasks: computed with team.py.
+    // Fixed vectors for the SHA-256 task rotation.
     let expected = [
         ("t1", "claude"),
         ("t2", "copilot"),

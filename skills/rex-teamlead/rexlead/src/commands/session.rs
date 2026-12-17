@@ -1,5 +1,5 @@
 //! Session commands: `up`, `spawn`, `assign`, `wait`, `down`, `suggest`,
-//! `standup` and `status`, which talk to a live Rex (`team.py` `Team`).
+//! `standup` and `status`, which talk to a live Rex.
 //!
 //! Lock scopes follow Python: `up`, `assign` and `down` hold the task lock
 //! throughout; `spawn`, `wait`, `status` and `standup` take it only around
@@ -58,7 +58,7 @@ pub const COMMANDS: &[Entry] = &[
     },
 ];
 
-/// The waits the Python tests shorten by patching `team.py` constants.
+/// Injectable deadlines keep the session tests independent of real time.
 #[derive(Clone, Copy, Debug)]
 pub struct Timings {
     /// `MODEL_CONFIRM_SEC`: how long a pi footer may take to name its model.
@@ -282,7 +282,7 @@ pub fn last_dispatch(worker: &Object) -> Option<&Object> {
         .and_then(Value::as_object)
 }
 
-/// `team.py` `Team._delivery(last)[0] if last else None`.
+/// Delivery status of the latest assignment, or null before the first dispatch.
 pub fn delivered(worker: &Object) -> Result<Value, Failure> {
     Ok(match last_dispatch(worker) {
         Some(last) => Value::from(records::delivery(last)?.0),

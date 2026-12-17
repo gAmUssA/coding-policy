@@ -17,7 +17,6 @@ fn ledger_code(scratch: &Scratch) -> (u8, String) {
     (exit, code(&err).to_string())
 }
 
-/// test_team.py StateTest.test_missing_task_is_named_with_the_fix
 #[test]
 fn test_missing_task_is_named_with_the_fix() {
     let scratch = Scratch::new("missing");
@@ -36,7 +35,6 @@ fn test_an_existing_record_in_the_lead_lock_namespace_is_addressable() {
     assert_eq!(at(&out, &["task"]), &Value::str("lead-x"));
 }
 
-/// test_team.py StateTest.test_record_versions_and_shapes
 #[test]
 fn test_record_versions_and_shapes() {
     let scratch = Scratch::new("shapes");
@@ -116,7 +114,6 @@ fn migrated(scratch: &Scratch, old: &Value) -> Value {
     scratch.state("t1")
 }
 
-/// test_team.py StateTest.test_a_version_1_record_is_migrated_and_rewritten_by_the_owner
 #[test]
 fn test_a_version_1_record_is_migrated_and_rewritten_by_the_owner() {
     let scratch = Scratch::new("v1");
@@ -137,7 +134,6 @@ fn test_a_version_1_record_is_migrated_and_rewritten_by_the_owner() {
     );
 }
 
-/// test_team.py StateTest.test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head
 #[test]
 fn test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head() {
     let scratch = Scratch::new("v2");
@@ -163,7 +159,6 @@ fn test_a_version_2_record_is_migrated_and_its_old_dispatches_keep_no_head() {
     );
 }
 
-/// test_team.py StateTest.test_a_head_on_a_version_2_dispatch_is_corrupt
 #[test]
 fn test_a_head_on_a_version_2_dispatch_is_corrupt() {
     let scratch = Scratch::new("v2head");
@@ -180,7 +175,6 @@ fn test_a_head_on_a_version_2_dispatch_is_corrupt() {
     assert_eq!(ledger_code(&scratch).1, "state_corrupt");
 }
 
-/// test_team.py StateTest.test_a_version_3_record_is_migrated_with_no_diagnoses
 #[test]
 fn test_a_version_3_record_is_migrated_with_no_diagnoses() {
     let scratch = Scratch::new("v3");
@@ -195,7 +189,6 @@ fn test_a_version_3_record_is_migrated_with_no_diagnoses() {
     assert_eq!(at(&state, &["schema_version"]), &Value::int(16));
 }
 
-/// test_team.py StateTest.test_diagnoses_on_a_version_3_record_are_corrupt
 #[test]
 fn test_diagnoses_on_a_version_3_record_are_corrupt() {
     let scratch = Scratch::new("v3diag");
@@ -205,7 +198,6 @@ fn test_diagnoses_on_a_version_3_record_are_corrupt() {
     assert_eq!(ledger_code(&scratch).1, "state_corrupt");
 }
 
-/// test_team.py StateTest.test_a_version_4_record_is_migrated_with_an_empty_ledger
 #[test]
 fn test_a_version_4_record_is_migrated_with_an_empty_ledger() {
     let scratch = Scratch::new("v4");
@@ -224,7 +216,6 @@ fn test_a_version_4_record_is_migrated_with_an_empty_ledger() {
     );
 }
 
-/// test_team.py StateTest.test_a_ledger_on_a_version_4_record_or_missing_on_a_version_5_one_is_corrupt
 #[test]
 fn test_a_ledger_on_a_version_4_record_or_missing_on_a_version_5_one_is_corrupt() {
     let scratch = Scratch::new("v4ledger");
@@ -238,7 +229,6 @@ fn test_a_ledger_on_a_version_4_record_or_missing_on_a_version_5_one_is_corrupt(
     }
 }
 
-/// test_team.py StateTest.test_malformed_ledger_entries_are_corrupt
 #[test]
 fn test_malformed_ledger_entries_are_corrupt() {
     let scratch = Scratch::new("ledgerbad");
@@ -292,7 +282,6 @@ fn test_malformed_ledger_entries_are_corrupt() {
     assert_eq!(ledger_code(&scratch).0, 0);
 }
 
-/// test_team.py StateTest.test_a_version_5_record_is_migrated_with_no_attention_or_stows
 #[test]
 fn test_a_version_5_record_is_migrated_with_no_attention_or_stows() {
     let scratch = Scratch::new("v5");
@@ -310,7 +299,6 @@ fn test_a_version_5_record_is_migrated_with_no_attention_or_stows() {
     );
 }
 
-/// test_team.py StateTest.test_attention_and_stows_are_refused_before_version_6_and_required_from_it
 #[test]
 fn test_attention_and_stows_are_refused_before_version_6_and_required_from_it() {
     let scratch = Scratch::new("v6fields");
@@ -326,7 +314,6 @@ fn test_attention_and_stows_are_refused_before_version_6_and_required_from_it() 
     }
 }
 
-/// test_team.py StateTest.test_malformed_attention_entries_and_stows_are_corrupt
 #[test]
 fn test_malformed_attention_entries_and_stows_are_corrupt() {
     let scratch = Scratch::new("attnbad");
@@ -403,7 +390,6 @@ fn test_malformed_attention_entries_and_stows_are_corrupt() {
     assert_eq!(ledger_code(&scratch).0, 0);
 }
 
-/// test_team.py StateTest.test_a_version_7_record_is_migrated_with_no_retrospectives
 #[test]
 fn test_a_version_7_record_is_migrated_with_no_retrospectives() {
     let scratch = Scratch::new("v7");
@@ -417,7 +403,6 @@ fn test_a_version_7_record_is_migrated_with_no_retrospectives() {
     );
 }
 
-/// test_team.py StateTest.test_retros_are_refused_before_version_8_and_required_from_it
 #[test]
 fn test_retros_are_refused_before_version_8_and_required_from_it() {
     let scratch = Scratch::new("v8fields");
@@ -431,7 +416,6 @@ fn test_retros_are_refused_before_version_8_and_required_from_it() {
     }
 }
 
-/// test_team.py StateTest.test_malformed_retrospective_entries_are_corrupt
 #[test]
 fn test_malformed_retrospective_entries_are_corrupt() {
     let scratch = Scratch::new("retrobad");
@@ -482,7 +466,6 @@ fn test_malformed_retrospective_entries_are_corrupt() {
     assert_eq!(ledger_code(&scratch).0, 0);
 }
 
-/// test_team.py StateTest.test_malformed_diagnoses_are_corrupt
 #[test]
 fn test_malformed_diagnoses_are_corrupt() {
     let scratch = Scratch::new("diagbad");
@@ -539,7 +522,6 @@ fn test_malformed_diagnoses_are_corrupt() {
     assert_eq!(ledger_code(&scratch).0, 0);
 }
 
-/// test_team.py StateTest.test_check_records_are_validated
 #[test]
 fn test_check_records_are_validated() {
     let scratch = Scratch::new("checkbad");
@@ -591,7 +573,6 @@ fn test_check_records_are_validated() {
     );
 }
 
-/// test_team.py UpTest.test_a_malformed_lead_session_is_corrupt
 #[test]
 fn test_a_malformed_lead_session_is_corrupt() {
     let scratch = Scratch::new("leadbad");
@@ -620,7 +601,6 @@ fn test_a_malformed_lead_session_is_corrupt() {
     assert_eq!(ledger_code(&scratch).1, "state_corrupt");
 }
 
-/// test_team.py UpTest.test_a_version_6_record_is_migrated_with_no_lead_bound
 #[test]
 fn test_a_version_6_record_is_migrated_with_no_lead_bound() {
     let scratch = Scratch::new("v6");
@@ -809,7 +789,6 @@ fn a_version_12_record_carrying_launch_mode_is_refused() {
     );
 }
 
-/// test_team.py LedgerTest.test_a_new_round_has_an_empty_ledger
 #[test]
 fn test_a_new_round_has_an_empty_ledger() {
     let scratch = Scratch::new("ledger");
@@ -826,7 +805,6 @@ fn test_a_new_round_has_an_empty_ledger() {
     );
 }
 
-/// test_team.py LedgerTest.test_a_ledger_note_does_not_overwrite_what_another_command_saved_meanwhile
 #[test]
 fn test_a_ledger_note_does_not_overwrite_what_another_command_saved_meanwhile() {
     let scratch = Scratch::new("ledgerfresh");
@@ -889,7 +867,6 @@ fn with_stows(scratch: &Scratch, stows: Vec<Value>) {
     scratch.put("t1", &record);
 }
 
-/// test_team.py MemoryTest.test_a_stowed_note_is_read_back_with_its_time_and_marked_a_hint
 #[test]
 fn test_a_stowed_note_is_read_back_with_its_time_and_marked_a_hint() {
     let scratch = Scratch::new("resume");
@@ -913,7 +890,6 @@ fn test_a_stowed_note_is_read_back_with_its_time_and_marked_a_hint() {
     );
 }
 
-/// test_team.py MemoryTest.test_resume_reads_the_latest_stow_or_the_one_named
 #[test]
 fn test_resume_reads_the_latest_stow_or_the_one_named() {
     let scratch = Scratch::new("resumeid");
@@ -934,7 +910,6 @@ fn test_resume_reads_the_latest_stow_or_the_one_named() {
     );
 }
 
-/// test_team.py MemoryTest.test_resume_counts_the_open_obligations
 #[test]
 fn test_resume_counts_the_open_obligations() {
     let scratch = Scratch::new("resumeopen");
@@ -962,7 +937,6 @@ fn test_resume_counts_the_open_obligations() {
     );
 }
 
-/// test_team.py MemoryTest.test_a_changed_or_missing_note_is_unverified_not_trusted
 #[test]
 fn test_a_changed_or_missing_note_is_unverified_not_trusted() {
     let scratch = Scratch::new("resumechanged");
@@ -980,7 +954,6 @@ fn test_a_changed_or_missing_note_is_unverified_not_trusted() {
     );
 }
 
-/// test_team.py MemoryTest.test_resume_without_a_stow_or_with_an_unknown_one_says_how_to_stow
 #[test]
 fn test_resume_without_a_stow_or_with_an_unknown_one_says_how_to_stow() {
     let scratch = Scratch::new("resumenone");
@@ -1019,7 +992,6 @@ fn with_retros(scratch: &Scratch, retros: Vec<Value>, dispatched: Option<&str>) 
     scratch.put("t1", &record);
 }
 
-/// test_team.py RetroTest.test_retros_lists_each_and_shows_one_with_its_text
 #[test]
 fn test_retros_lists_each_and_shows_one_with_its_text() {
     let scratch = Scratch::new("retros");
@@ -1040,7 +1012,6 @@ fn test_retros_lists_each_and_shows_one_with_its_text() {
     assert_eq!((exit, at(&one, &["text"])), (0, &Value::str(text)));
 }
 
-/// test_team.py RetroTest.test_a_changed_or_missing_retrospective_is_unverified_and_an_unknown_id_is_refused
 #[test]
 fn test_a_changed_or_missing_retrospective_is_unverified_and_an_unknown_id_is_refused() {
     let scratch = Scratch::new("retrosbad");
@@ -1066,7 +1037,6 @@ fn test_a_changed_or_missing_retrospective_is_unverified_and_an_unknown_id_is_re
     );
 }
 
-/// test_team.py RetroTest.test_a_retrospective_in_another_format_version_is_not_read
 #[test]
 fn test_a_retrospective_in_another_format_version_is_not_read() {
     let scratch = Scratch::new("retrosformat");
@@ -1085,7 +1055,6 @@ fn due(scratch: &Scratch, now: &str) -> Value {
     records::retro_due(&record, Stamp::parse(now).expect("clock")).expect("due")
 }
 
-/// test_team.py RetroCadenceTest.test_a_team_with_no_assignment_only_sets_its_baseline
 #[test]
 fn test_a_team_with_no_assignment_only_sets_its_baseline() {
     let scratch = Scratch::new("cadence0");
@@ -1100,7 +1069,6 @@ fn test_a_team_with_no_assignment_only_sets_its_baseline() {
     );
 }
 
-/// test_team.py RetroCadenceTest.test_work_with_no_retrospective_is_due_at_once
 #[test]
 fn test_work_with_no_retrospective_is_due_at_once() {
     let scratch = Scratch::new("cadence1");
@@ -1112,7 +1080,6 @@ fn test_work_with_no_retrospective_is_due_at_once() {
     );
 }
 
-/// test_team.py RetroCadenceTest.test_a_retrospective_inside_the_interval_means_not_due
 #[test]
 fn test_a_retrospective_inside_the_interval_means_not_due() {
     let scratch = Scratch::new("cadence2");
@@ -1129,7 +1096,6 @@ fn test_a_retrospective_inside_the_interval_means_not_due() {
     );
 }
 
-/// test_team.py RetroCadenceTest.test_a_retrospective_exactly_one_interval_old_is_due_again
 #[test]
 fn test_a_retrospective_exactly_one_interval_old_is_due_again() {
     let scratch = Scratch::new("cadence3");
@@ -1145,7 +1111,6 @@ fn test_a_retrospective_exactly_one_interval_old_is_due_again() {
     );
 }
 
-/// test_team.py RetroCadenceTest.test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt
 #[test]
 fn test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_prompt() {
     let scratch = Scratch::new("cadence4");
@@ -1167,7 +1132,6 @@ fn test_a_missing_changed_or_foreign_format_retrospective_does_not_suppress_the_
     }
 }
 
-/// test_team.py RetroCadenceTest.test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one
 #[test]
 fn test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one() {
     let scratch = Scratch::new("cadence5");
@@ -1187,7 +1151,6 @@ fn test_an_unverified_newer_retrospective_does_not_hide_a_verified_older_one() {
     );
 }
 
-/// test_team.py RetroCadenceTest.test_the_latest_retrospective_decides_not_the_oldest
 #[test]
 fn test_the_latest_retrospective_decides_not_the_oldest() {
     let scratch = Scratch::new("cadence6");
@@ -1209,7 +1172,6 @@ fn test_the_latest_retrospective_decides_not_the_oldest() {
     );
 }
 
-/// test_team.py ConcurrencyTest.test_migrating_an_old_record_takes_the_lock_and_a_current_record_never_does
 #[test]
 fn test_migrating_an_old_record_takes_the_lock_and_a_current_record_never_does() {
     let scratch = Scratch::new("lockonce");
@@ -1234,7 +1196,6 @@ fn test_migrating_an_old_record_takes_the_lock_and_a_current_record_never_does()
     );
 }
 
-/// test_team.py ConcurrencyTest.test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file
 #[test]
 fn test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file() {
     let scratch = Scratch::new("saves");
@@ -1266,7 +1227,6 @@ fn test_saves_at_the_same_moment_never_collide_on_a_shared_temporary_file() {
     assert!(leftovers.is_empty());
 }
 
-/// test_team.py ConcurrencyTest.test_the_lock_is_a_file_beside_the_record_and_is_not_read_as_one
 #[test]
 fn test_the_lock_is_a_file_beside_the_record_and_is_not_read_as_one() {
     let scratch = Scratch::new("lockfile");

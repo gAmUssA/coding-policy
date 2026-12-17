@@ -1,5 +1,5 @@
 //! The task record's contract (skills/rex-teamlead/state-schema.md): the
-//! constants `team.py` declares and `invalid`, its validator, with the same
+//! record constants and validation, with stable
 //! checks in the same order and the same first-violation messages.
 
 use crate::isotime::Stamp;
@@ -122,7 +122,7 @@ pub fn ledger_shape(event: &str) -> Option<&'static [(&'static str, FieldKind)]>
         .map(|(_, shape)| *shape)
 }
 
-/// `team.py` NAME, `[a-z][a-z0-9-]{0,30}`, the whole text.
+/// Match the entire input against `[a-z][a-z0-9-]{0,30}`.
 pub fn valid_name(text: &str) -> bool {
     let bytes = text.as_bytes();
     (1..=31).contains(&bytes.len())
@@ -143,7 +143,7 @@ pub fn numbered_id(text: &Text, letter: char) -> bool {
     })
 }
 
-/// `team.py` LEAD_MARKER, `[A-Za-z0-9][A-Za-z0-9._-]*`, the whole text.
+/// Match the entire input against `[A-Za-z0-9][A-Za-z0-9._-]*`.
 pub fn valid_marker_name(text: &str) -> bool {
     let bytes = text.as_bytes();
     !bytes.is_empty()
@@ -153,14 +153,14 @@ pub fn valid_marker_name(text: &str) -> bool {
             .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// `team.py` `utc_stamp` for a value: a string holding an ISO-8601 UTC timestamp.
+/// Require an ISO-8601 UTC timestamp string.
 pub fn utc_stamp(value: Option<&Value>) -> bool {
     value
         .and_then(Value::as_str)
         .is_some_and(Stamp::is_utc_text)
 }
 
-/// `team.py` `model_ok`: `<provider>/<id>`, an optional `:<thinking>` suffix aside.
+/// `<provider>/<id>`, an optional `:<thinking>` suffix aside.
 pub fn model_ok(agent: &str, model: &Text) -> bool {
     let points = model.code_points();
     let colon = points.iter().rposition(|&c| c == u32::from(':'));
@@ -237,7 +237,7 @@ fn display(text: &Text) -> String {
     text.to_lossy()
 }
 
-/// `team.py` `invalid(record, version)`: the first contract violation, or None.
+/// The first contract violation, or None.
 pub fn invalid(record: &Object, version: i64) -> Option<String> {
     for field in ["task", "repo", "base", "session"] {
         if !is_str(record.get(field)) {

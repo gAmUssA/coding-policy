@@ -17,11 +17,10 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
-/// `team.py` `PACKAGE_SCHEMA_VERSION`.
 pub const PACKAGE_SCHEMA_VERSION: i64 = 1;
-/// `team.py` `REVIEW_VERDICTS`: what a reviewer's report may say.
+/// What a reviewer's report may say.
 pub const REVIEW_VERDICTS: &[&str] = &["approve", "changes-requested"];
-/// `team.py` `TEST_VERDICTS`: what a tester's report may say.
+/// What a tester's report may say.
 pub const TEST_VERDICTS: &[&str] = &["pass", "fail"];
 
 /// A command-line text as Python shows it in a message.
@@ -78,7 +77,7 @@ pub fn one_writer(record: &Object, what: &str) -> Result<String, Failure> {
     ))
 }
 
-/// `team.py` `Team.candidate`: `(branch, tip)` when `sha` is the tip of the writer's branch.
+/// `(branch, tip)` when `sha` is the tip of the writer's branch.
 pub fn candidate(
     ctx: &Ctx,
     task: &str,
@@ -134,7 +133,7 @@ pub fn candidate_command(ctx: &Ctx, invocation: &Invocation) -> Result<Value, Fa
     Ok(object! { "task" => task, "role" => role, "branch" => branch, "candidate" => tip })
 }
 
-/// A report's lines as `team.py` reads them: `read_text().splitlines()`, each stripped.
+/// A report's lines use `read_text().splitlines()`, each stripped.
 pub fn report_lines(path: &Text) -> Result<Vec<String>, Failure> {
     let bytes = read_bytes(path)?;
     let text = String::from_utf8(bytes).map_err(|_| Failure::internal("UnicodeDecodeError"))?;
@@ -173,7 +172,7 @@ pub fn last_dispatch(worker: &Object) -> Option<&Object> {
     dispatches(worker).last().and_then(Value::as_object)
 }
 
-/// Whether `role` is `<base>` or `<base>-<n>`: `team.py`'s role patterns.
+/// Whether `role` is `<base>` or `<base>-<n>`.
 pub fn numbered(role: &str, base: &str) -> bool {
     match role.strip_prefix(base) {
         Some("") => true,
