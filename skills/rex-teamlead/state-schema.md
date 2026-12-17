@@ -460,6 +460,16 @@ Output, `schema_version` 1; every field is required, and null means unknown:
 | `usage` | object, optional for readers | Each agent kind's usage object (Agent Usage), keyed by kind in sorted order; read live from `openusage`, never from a record. This producer always writes it; a version-1 board without it, or without a kind, reads every missing kind as `unknown` |
 | `markdown` | string | Plain fixed-width text of the same rows, then one usage line per kind, no line wider than `--width` cells; presentation only, never parsed |
 
+Valid rows may also carry `round` version 1. Ignore absent or unknown extensions.
+The snapshot lists seated `workers` (role, agent, model, effort, branch, assignments),
+`repairs` used, `allowance`, unresolved `attention` kinds and up to 16 newest check and
+verdict entries in `history` (role, candidate, verdict, at), newest first.
+The optional task field `board_evidence` version 1 supplies `candidate`, `branch`,
+`checks` (the first 64 runs in execution order, tool label, verdict and seconds)
+and `observations` (up to 16 newest labels, newest first, defined in
+`skills/rex-teamlead/references/board.md`). Each recorded check replaces this
+display data under the task lock. Teardown preserves it. No stage or gate reads it.
+
 Task row: `task` (the file name's stem), `title` (the record's `title`, a string or null), `record_schema_version`, `session`, `stage`
 (`develop`, `check`, `review`, `test`, `gate`, `needs-human` or `unknown`), `column`, `stage_at`
 (the evidence's time), `reason` (a generated sentence), `open_attention`, `check` (the writer's

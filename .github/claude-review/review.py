@@ -45,6 +45,9 @@ EFFORT = "high"
 SHARED_LOGIN = "github-actions[bot]"
 
 
+PROMPT_BYTES = 160_000
+
+
 class ReviewError(Exception):
     """An actionable failure safe to print without credentials or model output."""
 
@@ -63,6 +66,9 @@ def claude_failure_hint(stdout: str, stderr: str) -> str:
          "provider rate limit; wait, then re-run the review"),
         (("model_not_found", "invalid model", "does not exist or you do not have access"),
          "model unavailable; check the pinned MODEL in .github/claude-review/review.py"),
+        (("prompt is too long", "prompt too long", "context_length_exceeded", "request too large",
+          "maximum context length", "api error: 413"),
+         "review prompt exceeds the input limit; split the change and re-run the review"),
         (("unknown option", "unknown argument", "unrecognized option"),
          "CLI argument rejected; check the pinned CLI version's supported options"),
         (("econnreset", "econnrefused", "etimedout", "enotfound", "certificate verify failed"),
@@ -156,6 +162,23 @@ def claude_command() -> list[str]:
     ]
 
 
+def review_prompt(title: str, source: Path, span: str) -> tuple[str, bool]:
+    """Bound the UTF-8 request and identify partial coverage to both readers."""
+    git = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color"]
+    diff = run([*git, "--irreversible-delete", span], cwd=source)
+    full = f"{title}\nDiff:\n{diff}"
+    if len(full.encode()) <= PROMPT_BYTES:
+        return full, False
+    paths = run([*git, "--name-status", span], cwd=source)
+    intro = (f"{title}\nPartial diff. Inspect changed source with read-only tools. "
+             "Both lists may be truncated.\nChanged paths:\n")
+    prefix = intro + paths.encode()[:20000].decode(errors="ignore") + "\nDiff excerpt:\n"
+    remaining = PROMPT_BYTES - len(prefix.encode())
+    if remaining <= 0:
+        raise ReviewError("review metadata exceeds the input limit; shorten the branch name")
+    return prefix + diff.encode()[:remaining].decode(errors="ignore"), True
+
+
 def render_body(marker: str, head: str, review: dict) -> str:
     body = f"{marker}\n## Claude code review\n\n{review['summary']}\n\n"
     body += f"Reviewed commit: {head}. Code quality and bugs only; advisory lane.\n"
@@ -198,9 +221,10 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
         if fetched != head:
             raise ReviewError("PR head changed during fetch; re-run against the new head")
         run(["git", "checkout", "--quiet", "--detach", head], cwd=source)
-        diff = run(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                    f"origin/{base}...{head}"], cwd=source)
-        prompt = f"Review {owner}/{repo} PR #{pr}, exact head {head}, base {base}.\nDiff:\n{diff}"
+        prompt, partial = review_prompt(
+            f"Review {owner}/{repo} PR #{pr}, exact head {head}, base {base}.",
+            source, f"origin/{base}...{head}",
+        )
         result = run(claude_command(), cwd=source, env=claude_environment(config), data=prompt)
         for secret in (os.environ["CLAUDE_CODE_OAUTH_TOKEN"], os.environ["GH_TOKEN"], header):
             if secret in result:
@@ -215,6 +239,8 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
     if latest["state"] != "open" or latest["head"]["sha"] != head or latest["base"]["ref"] != base:
         raise ReviewError("PR changed during review; refusing to post a stale verdict; re-run")
     body = render_body(lane["marker"], head, review)
+    if partial:
+        body += "\n\nCoverage note: the diff exceeded the prompt budget. Review used an excerpt."
     posted = api(endpoint + "/reviews", {"commit_id": head, "event": "COMMENT", "body": body})
     if (posted.get("state") != "COMMENTED" or posted.get("commit_id") != head
             or posted.get("user", {}).get("login") not in lane["logins"]):

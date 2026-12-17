@@ -48,5 +48,4 @@ Everything else [ADR 0054](0054-rex-safe-states-ask-first-flags.md) decided stil
 
 - A lead can seat grok and codex reviewers or developers with `--safe`.
 - A `--safe` codex worker still edits its worktree without asking. A lead that needs per-command approval uses claude or grok.
-- The live evidence is headless. The interactive probe in `skills/rex-teamlead/references/safe-spawn.md` runs on the candidate; `wait` reporting `done` removes the kind from `safe_flags` and from `ASK_FIRST_SINCE`.
-- The codex refusal was the sandbox denying the write, not an approval prompt. An interactive codex probe may stop at that denial and report `done`. Whether that keeps codex is open for the lead.
+- The 2026-12-11 interactive probe in `skills/rex-teamlead/references/safe-spawn.md` returned `blocked` with kind `permission` for both grok and codex. Both remain eligible for `--safe`.

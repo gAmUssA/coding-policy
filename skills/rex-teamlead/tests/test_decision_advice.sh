@@ -27,6 +27,8 @@ run_case() {
   fi
   if [[ "$rc" == 2 || "$provider" == off ]]; then
     [[ ! -s "$tmp/calls" ]]
+  elif [[ $rc == 0 && ( $provider == liquid || $provider == decider-duplicates ) ]]; then
+    [[ "$(cat "$tmp/calls")" == $'call\ncall' ]]
   else
     [[ "$(cat "$tmp/calls")" == call ]]
   fi
@@ -50,7 +52,11 @@ printf '%s\n' "${!#}" >"$FIXTURE/url"
 cat >"$FIXTURE/header"
 cat <&3 >"$FIXTURE/body"
 if [[ "$REPLY_CODE" == timeout ]]; then echo 'PRIVATE' >&2; exit 28; fi
-cat "$FIXTURE/answer"
+if [[ $(wc -l <"$FIXTURE/calls") -eq 2 && -f "$FIXTURE/reverse" ]]; then
+  cat "$FIXTURE/reverse"
+else
+  cat "$FIXTURE/answer"
+fi
 printf '\n%s' "$REPLY_CODE"
 MOCK
   chmod +x "$tmp/curl"
@@ -109,6 +115,26 @@ MOCK
       <<<"$answer" >"$tmp/answer"
     run_case 0 "$label"
   done
+  model=""
+  provider=liquid
+  echo '{"answers":{"duplicate":{"type":"bool","probability":0.8}}}' >"$tmp/answer"
+  run_case 0 same
+  [[ $(cat "$tmp/url") == http://127.0.0.1:8000/v1/decisions ]]
+  jq -e '.questions.duplicate.type=="bool" and (has("model")|not) and
+    .state=="Requirement: Save\nReport A: Reload lost edit\nReport B: PRIVATE edit lost"' "$tmp/body" >/dev/null
+  echo '{"answers":{"duplicate":{"type":"bool","probability":0.1}}}' >"$tmp/reverse"
+  run_case 0 unclear
+  rm "$tmp/reverse"
+  provider=decider-duplicates
+  run_case 1 response
+  echo '{"answers":{"duplicate":{"type":"noul","noul":0.2}}}' >"$tmp/answer"
+  run_case 0 distinct
+  [[ $(cat "$tmp/url") == http://127.0.0.1:8000/v1/systemone ]]
+  echo '{"answers":{"duplicate":{"type":"noul","noul":1.1}}}' >"$tmp/answer"
+  run_case 1 response
+  http=timeout
+  run_case 1 unavailable
+  http=200
   provider=jev
   run_case 2 consent
   hosted=''

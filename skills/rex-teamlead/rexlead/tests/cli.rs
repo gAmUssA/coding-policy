@@ -151,6 +151,22 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
         &["--task", "t1", "--candidate", "abc"],
         "--task, --candidate",
     ),
+    (
+        "evidence",
+        &[
+            "--task",
+            "t1",
+            "--candidate",
+            "abc",
+            "--kind",
+            "release",
+            "--result",
+            "pending",
+            "--pr",
+            "12",
+        ],
+        "--task, --candidate, --kind, --result",
+    ),
     ("authority", &["--task", "t1"], "--task"),
     (
         "suggest",
