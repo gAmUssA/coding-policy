@@ -5,6 +5,17 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.2.0 — 2026-12-17
+
+### Added
+
+- Use Copilot Fusion tiers in Rex and select high-effort frontier reviewers and testers for local Pi developers within the existing round ([ADR 0078](docs/adr/0078-rex-model-selection.md)).
+
+### Fixed
+
+- Preserve raw Git paths in local reviews, diagnose unsupported text encodings, prefer the installed policy in consumers and keep the self-review reference after ACR installation.
+- Clarify which Rex task carries a stop diagnosis and verify that an unknown portable session role leaves Git tracking refs unchanged.
+
 ## 4.1.0 — 2026-12-17
 
 ### Added
