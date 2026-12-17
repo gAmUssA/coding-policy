@@ -1749,7 +1749,7 @@ fn test_agy_launches_with_model_effort_and_allow_all() {
         &fake,
         "dev",
         "agy",
-        &["--model", "gemini-3-pro", "--effort", "xhigh"],
+        &["--model", "gemini-4-hydrogen-high", "--effort", "xhigh"],
     );
     assert_eq!(ran.code, 0, "{:?}", ran.err);
     assert_eq!(
@@ -1757,7 +1757,7 @@ fn test_agy_launches_with_model_effort_and_allow_all() {
         [
             "agy",
             "--model",
-            "gemini-3-pro",
+            "gemini-4-hydrogen-high",
             "--effort",
             "xhigh",
             "--dangerously-skip-permissions"
