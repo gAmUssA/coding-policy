@@ -66,7 +66,7 @@ Checkpoints need the committed file.
 
 The demo runs twice from one clean checkout: setup, every step, reset, then all of it again. A reset that leaves state behind fails the second pass. `measured_seconds` covers setup and steps in the first pass. The slot margin subtracts only that, so leave room for talking and typing.
 
-Output from commands is checked and dropped. To see why a step failed, run its command yourself off-screen, or add `--keep` and look in the kept folder.
+Output from commands is checked and dropped. To diagnose a failure, rerun the failing command off-screen. `rehearse --keep` retains the workspace after the helper attempts reset. Generated files can be gone, and command output is not saved.
 
 ## Checkpoints
 
