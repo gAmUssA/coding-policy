@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Rex-native team rounds (docs/adr/0016-rex-native-team-lead.md): the `team`
+# Rex-native team rounds (Coding Policy ADR 0016): the `team`
 # command skills/rex-teamlead/SKILL.md runs, implemented by the Rust `rexlead`
-# binary (docs/adr/0049-rexlead-cutover-to-rust.md).
+# binary (Coding Policy ADR 0049).
 #
 # Contract:
 #   argv  : `up`, `spawn`, `assign`, `wait`, `candidate`, `check`, `verdict`,

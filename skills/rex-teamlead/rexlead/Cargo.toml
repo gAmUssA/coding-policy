@@ -3,7 +3,7 @@ name = "rexlead"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Rex-native team rounds for the rex-teamlead skill (docs/adr/0047-rexlead-in-rust.md)"
+description = "Rex-native team rounds for the rex-teamlead skill"
 license = "MIT"
 publish = false
 

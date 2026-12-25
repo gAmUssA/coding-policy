@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The checkout's hand-maintained file lists agree with what is on disk.
+"""Check the checkout's file lists and references in installed guidance.
 
 Two lists in this repo enumerate files by hand, and both go stale silently.
 `.claude/CLAUDE.md` @-imports the rules an agent working in this checkout
@@ -70,6 +70,39 @@ class SourceIndex(unittest.TestCase):
             sorted(set(on_disk) - set(indexed_rules())), [],
             "rules/*.md file missing from .claude/CLAUDE.md",
         )
+
+
+class InstalledGuidance(unittest.TestCase):
+    """The consumer's docs/adr directory belongs to the consumer."""
+
+    @staticmethod
+    def local_adr(line: str) -> bool:
+        prose = re.sub(r"https?://[^\s)`>]+", "", line)
+        return re.search(r"docs/adr/\d{4}", prose) is not None
+
+    def test_citations(self) -> None:
+        self.assertTrue(self.local_adr("# See docs/adr/0067-example.md"))
+        self.assertTrue(self.local_adr("[decision](../docs/adr/0067-example.md)"))
+        self.assertFalse(self.local_adr("[decision](https://example.org/docs/adr/0067-example.md)"))
+        self.assertFalse(self.local_adr("Create decisions in `docs/adr/`."))
+
+    def test_no_local_adr_citations(self) -> None:
+        listing = subprocess.run(
+            ["git", "ls-files", "-z", "--", "rules", "skills"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        )
+        paths = listing.stdout.rstrip("\0").split("\0")
+        self.assertIn("skills/release/SKILL.md", paths)
+        failures: list[str] = []
+        for path in paths:
+            for number, line in enumerate((ROOT / path).read_text(errors="replace").splitlines(), 1):
+                # Onboarding legitimately writes a project's own ADR in shell code.
+                if path in ("skills/onboard-repo/setup.sh", "skills/onboard-repo/tests/test_setup.sh"):
+                    if not line.lstrip().startswith("#"):
+                        line = line.replace("docs/adr/0001-project-build.md", "")
+                if self.local_adr(line):
+                    failures.append(f"{path}:{number}")
+        self.assertEqual(failures, [], "Link to the upstream ADR or state the rule in place")
 
 
 class DiagnosticsScope(unittest.TestCase):

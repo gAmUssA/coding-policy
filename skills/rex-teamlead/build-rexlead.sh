@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
 # Build the Rust rexlead binaries on first use into a private per-user
-# cache and print where they are (docs/adr/0047-rexlead-in-rust.md).
+# cache and print where they are (Coding Policy ADR 0047).
 # rex-team.sh runs it before every command; hooks/rex-team-stop.sh runs it
 # with --locate and hooks/rex-team-status.sh with --locate --path, never
 # building.
 #
-# Source: the crate under rexlead/ beside this script when it is there (a
-# clone, a local-source install), else the bundle rexlead-source.txt beside
-# it (docs/adr/0060-rexlead-source-bundle.md): the Tessl registry serves an
-# installed plugin without .rs, .toml and .lock files, so a registry install
-# carries the crate only as that bundle. scripts/bundle-rexlead.sh writes it
-# when a publish path stages one; it is never committed.
+# Prefer the adjacent rexlead/ crate. For packages without Rust sources,
+# scripts/bundle-rexlead.sh stages an untracked rexlead-source.txt (Coding Policy ADR 0060).
 #
 # Contract:
 #   argv  : none; --unpack <dir>: write the crate's build inputs, verified,

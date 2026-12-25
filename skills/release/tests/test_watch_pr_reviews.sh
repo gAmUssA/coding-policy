@@ -455,7 +455,7 @@ run "e2e: a cancel replaced by a fail is ci_failure" test_e2e_replaced_by_fail_i
 # substituted by the fake gh). The Codex reviewer and a Claude reviewer both
 # post as github-actions[bot]; only the body marker tells them apart. The
 # Copilot reviews in these fixtures belong to no lane and must change nothing
-# (docs/adr/0014-retire-copilot-lane.md).
+# (Coding Policy ADR 0014).
 CODEX_MARK='<!-- coding-policy:codex-policy-review:v1 -->'
 CLAUDE_MARK='<!-- coding-policy:claude-quality-review:v1 -->'
 PASSING_CHECKS='[{"bucket":"pass","name":"unit-tests","workflow":"Tests"},{"bucket":"pass","name":"review","workflow":"Tests"}]'

@@ -95,7 +95,7 @@ Otherwise proceed immediately to Step 4.
 
 For `.github/workflows/rex-policy.md` on either PR revision, read [local review](references/rex-review.md) and use the authorized reviewer in Step 5. Report outstanding local review if stopping at PR creation.
 
-In a repo that carries the hosted policy reviewer (`.github/workflows/review-codex.yml`), opening the PR or pushing further commits triggers it; it reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). A repo without either workflow owes no hosted verdict. The watcher reads enrollment from the PR's own base and head commits (`docs/adr/0067-codex-lane-owed-where-enrolled.md`). Mechanics and the APPROVE limitation:
+In a repo that carries the hosted policy reviewer (`.github/workflows/review-codex.yml`), opening the PR or pushing further commits triggers it; it reviews the diff against the rules and posts a verdict as `github-actions[bot]`. A repo that runs the Claude quality reviewer (`.github/workflows/review-claude.yml`) gets an advisory correctness review on the same events. Neither needs a review request. Fork PRs are skipped (no secret access). A repo without either workflow owes no hosted verdict. The watcher reads enrollment from the PR's own base and head commits. Mechanics and the APPROVE limitation:
 
 ```text
 skills/release/REVIEW_DETAILS.md

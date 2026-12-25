@@ -1,7 +1,7 @@
 # Rex Team Lead State Schema
 
 Owner: the Rust `rexlead` binary in `skills/rex-teamlead/rexlead` (the `team` command,
-run through `rex-team.sh`; docs/adr/0049-rexlead-cutover-to-rust.md). It is the
+run through `rex-team.sh`; [Coding Policy ADR 0049](https://github.com/gamussa/coding-policy/blob/main/docs/adr/0049-rexlead-cutover-to-rust.md)). It is the
 only writer. It is the only reader that migrates; `rexlead-stop`
 (the Stop gate, `skills/rex-teamlead/rexlead/src/hook.rs`, run by `hooks/rex-team-stop.sh`), `rexlead --session-start-status` (Session-Start Reader, below), `hooks/stop-handoff-hygiene.sh` (Worktree Reader, below) and the `board` command
 (`skills/rex-teamlead/rexlead/src/board.rs`) are non-owner readers, described below. One record per task at
@@ -294,6 +294,8 @@ shape is unchanged.
 
 ## Stop Gate Reader
 
+This gate applies only where the native Stop hook is active. ACR omits it.
+
 `rexlead-stop` (`skills/rex-teamlead/rexlead/src/hook.rs`) reads every `$REX_TEAM_HOME/*.json` and never
 writes, migrates or creates one. It accepts `schema_version` 7 up to the current one (`FIRST_VERSION` to
 `SCHEMA_VERSION`; every bump since 7 is additive, which `rules/stateful-artifacts.md`
@@ -328,7 +330,7 @@ owner accepts, and a file holding more than one JSON value, which the owner refu
 ## Session-Start Reader
 
 `rexlead --session-start-status` (`skills/rex-teamlead/rexlead/src/session_status.rs`, run by
-`hooks/rex-team-status.sh`; docs/adr/0052-rex-team-session-start-status-in-rust.md) is a
+`hooks/rex-team-status.sh`; [Coding Policy ADR 0052](https://github.com/gamussa/coding-policy/blob/main/docs/adr/0052-rex-team-session-start-status-in-rust.md)) is a
 non-owner reader. It reads every `$REX_TEAM_HOME/*.json` and never locks, migrates or writes
 one. It reads the current `SCHEMA_VERSION` alone: an older record has no usable prior state,
 and the reader names the `team status --task <task>` that migrates it; a newer one is skipped
@@ -390,7 +392,7 @@ diagnosis runs. A task takes at most `MAX_DIAGNOSES` diagnoses. `bound` is 1 to
 ## Agent Usage
 
 `suggest`, `status` and `board` read agent usage from the optional `openusage` CLI
-(`skills/rex-teamlead/rexlead/src/usage.rs`; `docs/adr/0050-rex-agent-usage-from-openusage.md`).
+(`skills/rex-teamlead/rexlead/src/usage.rs`; [Coding Policy ADR 0050](https://github.com/gamussa/coding-policy/blob/main/docs/adr/0050-rex-agent-usage-from-openusage.md)).
 Usage is a live reading: no record, cache or file holds it, and the record schema is unchanged.
 
 - Each command runs `openusage` at most once, with no argument, stdin closed, stderr discarded and the `WORKER_UNSET_ENV` variables removed (Worker Environment), bounded by `OPENUSAGE_TIMEOUT` and `OPENUSAGE_MAX_BYTES`

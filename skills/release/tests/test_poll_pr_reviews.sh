@@ -527,7 +527,7 @@ t_main_survives_non_object_comment_element() {
 }
 
 # End-to-end through main() — the path the Step 7 merge gate actually reads.
-# Copilot has no lane (docs/adr/0014-retire-copilot-lane.md): its comments
+# Copilot has no lane (Coding Policy ADR 0014): its comments
 # never count as Codex's, and land in `other` so each still needs a reply.
 t_main_counts_copilot_comments_as_other() {
   MOCK_MERGE_STATE=clean
@@ -797,7 +797,6 @@ t_ci_status_fail_with_cancel_is_failure() {
   assert_eq "a real fail still fails next to a cancel" "failure" "$ci"
 }
 
-# --- review lanes (docs/adr/0010-review-lanes.md) ---
 # Codex and Claude both post as github-actions[bot]; reviews.codex must read
 # the codex-policy lane only, and the lanes view must report every lane.
 t_main_reads_codex_verdict_per_lane() {

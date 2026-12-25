@@ -21,4 +21,4 @@ alwaysApply: true
 
 ## Binding detail
 
-- Before reading a repository, making remote claims or branching, read `skills/release/references/rules/sync-before-work.md`.
+- Before making remote claims, branching or acting on a stale, dirty or diverged checkout, read `skills/release/references/rules/sync-before-work.md`.

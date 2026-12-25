@@ -19,4 +19,4 @@ alwaysApply: true
 
 ## Binding detail
 
-- Before reporting to the user, read `skills/release/references/rules/response-clarity.md`.
+- Before writing a long or multi-part report, read `skills/release/references/rules/response-clarity.md`.

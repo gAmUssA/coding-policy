@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Outcome-based tests for review-lanes.sh: the executable's lane config and
 # the sourced `review_lane($cfg)` classifier over real-shaped GitHub review
-# objects (docs/adr/0010-review-lanes.md).
+# objects (Coding Policy ADR 0010).
 #
 # Run: bash skills/release/tests/test_review_lanes.sh
 # Exit 0 on all-pass; non-zero with a per-test diagnostic on failure.

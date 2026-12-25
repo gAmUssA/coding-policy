@@ -64,7 +64,7 @@
 # no lane claims (a human, or Copilot where a consumer repo still enables it)
 # is reported under `other_reviews` so its body is still read
 # (rules/reviewer-feedback-reading.md); no lane gate reads it
-# (docs/adr/0067-codex-lane-owed-where-enrolled.md). An `other_reviews` entry is NOT
+# (Coding Policy ADR 0067). An `other_reviews` entry is NOT
 # collapsed against head: GitHub keeps a human CHANGES_REQUESTED active
 # across pushes until that login APPROVES or it is dismissed, and a later
 # COMMENTED review (a thread reply is one) never clears it. `state` is that

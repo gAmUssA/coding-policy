@@ -8,7 +8,7 @@
 # merge, or secret landing in a repository the operator does not own
 # (rules/external-repo-contributions.md). The target is host-qualified: a
 # hostless `--repo <owner>/<repo>` lets GH_HOST redirect the call to another
-# server (docs/adr/0008-origin-binds-github-operations.md).
+# server (Coding Policy ADR 0008).
 #
 # Accepted origin URL forms, each with or without a trailing `.git` or `/`:
 #   https://[<userinfo>@]github.com/<owner>/<repo>

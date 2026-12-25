@@ -2,7 +2,7 @@
 //! A marker tells the Stop gate's failure paths that this
 //! terminal ran `up` as a lead.
 //!
-//! Lock order (docs/adr/0036): the task's own lock, then `lead-<marker>`,
+//! Lock order (Coding Policy ADR 0036): the task's own lock, then `lead-<marker>`,
 //! then each other task's lock tried without waiting; a busy one is never
 //! read and keeps the marker.
 

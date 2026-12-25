@@ -1,4 +1,4 @@
-# The toolchain CI builds and tests with (docs/adr/0047-rexlead-in-rust.md).
+# The toolchain CI builds and tests with (Coding Policy ADR 0047).
 # Renovate renews the pin through the regex manager in .github/renovate.json.
 [toolchain]
 # renovate: datasource=github-tags depName=rust-lang/rust

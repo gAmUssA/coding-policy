@@ -1,5 +1,5 @@
 //! Agent usage read from the optional `openusage` CLI
-//! (docs/adr/0050-rex-agent-usage-from-openusage.md): `suggest` ranks and
+//! (Coding Policy ADR 0050): `suggest` ranks and
 //! excludes agent kinds by it, `status` and `board` show it.
 //!
 //! Contract of [`fetch`]: one run of `openusage` with no argument, stdin

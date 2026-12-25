@@ -154,10 +154,15 @@ skills/rex-teamlead/references/earlier-sessions.md
 - Close one only as that reference's Close one section allows
 - Never close one automatically
 
-A Stop hook (`hooks/rex-team-stop.sh`) holds the lead whose terminal ran `up`:
-it blocks the stop once while a worker's latest assignment has no delivered
-report or an obligation is open. Run `wait` and `attention`, or `stow` a handoff
-note newer than them, and the stop is allowed.
+ACR does not ship the native Stop hook (`hooks/rex-team-stop.sh`). Where active,
+it blocks the first stop in the Rex terminal that ran `up` if a worker's latest
+report is missing or an obligation is open.
+
+Before stopping, with or without the hook, run `wait --task <task> --role <role>`
+for each outstanding assignment, then `attention --task <task>`. Confirm every
+report was delivered and `open` is zero. To hand off unfinished work, run
+`stow --task <task> --note <note-file>` with a note newer than and covering
+all outstanding assignments and obligations.
 
 Proceed immediately to Step 3.
 
