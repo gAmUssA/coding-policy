@@ -197,8 +197,8 @@ entry_mode() {
 acr_manifest_text_ok() {
   local text
   text=$(cat) || return 1
-  [[ "$(printf '%s\n' "$text" | grep -c '^version:')" == 1 ]] \
-    && printf '%s\n' "$text" | grep -q '^version: [0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$'
+  [[ "$(grep -c '^version:' <<<"$text")" == 1 ]] \
+    && grep -q '^version: [0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' <<<"$text"
 }
 
 # manifest_version <ref> <path>: print the manifest's version at ref; empty
@@ -212,7 +212,7 @@ manifest_version() {
     || { echo "error: cannot read ${path} at ${ref}" >&2; return 2; }
   case "$path" in
     *.yaml)
-      printf '%s\n' "$body" | awk '/^version: / { print $2; exit }'
+      awk '/^version: / { print $2; exit }' <<<"$body"
       return 0
       ;;
   esac

@@ -274,7 +274,7 @@ test_arg_validation() {
   local err rc=0
   err=$(main gamussa coding-policy 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$err" | grep -q "usage:" || { echo "    FAIL: missing usage line, got: ${err}" >&2; return 1; }
+  grep -q "usage:" <<<"$err" || { echo "    FAIL: missing usage line, got: ${err}" >&2; return 1; }
 }
 run "missing arg exits 2 with usage" test_arg_validation
 
@@ -285,7 +285,7 @@ test_interval_zero_rejected() {
   local err rc=0
   err=$(main gamussa coding-policy 42 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$err" | grep -q "WATCH_PR_REVIEWS_INTERVAL_SEC" || { echo "    FAIL: should name INTERVAL var, got: ${err}" >&2; return 1; }
+  grep -q "WATCH_PR_REVIEWS_INTERVAL_SEC" <<<"$err" || { echo "    FAIL: should name INTERVAL var, got: ${err}" >&2; return 1; }
 }
 run "INTERVAL_SEC=0 rejected with named diagnostic" test_interval_zero_rejected
 
@@ -298,7 +298,7 @@ test_interval_gt_budget_rejected() {
   local err rc=0
   err=$(main gamussa coding-policy 42 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$err" | grep -q "cannot exceed" || { echo "    FAIL: should explain interval-vs-budget, got: ${err}" >&2; return 1; }
+  grep -q "cannot exceed" <<<"$err" || { echo "    FAIL: should explain interval-vs-budget, got: ${err}" >&2; return 1; }
 }
 run "INTERVAL_SEC > BUDGET_SEC rejected" test_interval_gt_budget_rejected
 
@@ -309,7 +309,7 @@ test_poll_failure() {
   local err rc=0
   err=$(main gamussa coding-policy 42 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$err" | grep -q "poll-pr-reviews.sh failed" || { echo "    FAIL: should name poll failure, got: ${err}" >&2; return 1; }
+  grep -q "poll-pr-reviews.sh failed" <<<"$err" || { echo "    FAIL: should name poll failure, got: ${err}" >&2; return 1; }
 }
 run "poll-pr-reviews.sh failure exits 2" test_poll_failure
 
@@ -320,7 +320,7 @@ test_non_json() {
   local err rc=0
   err=$(main gamussa coding-policy 42 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$err" | grep -q "non-JSON" || { echo "    FAIL: should flag non-JSON, got: ${err}" >&2; return 1; }
+  grep -q "non-JSON" <<<"$err" || { echo "    FAIL: should flag non-JSON, got: ${err}" >&2; return 1; }
 }
 run "non-JSON snapshot exits 2" test_non_json
 
