@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "requires": ["bash", "cp", "grep"],
+  "setup": "bash scripts/setup.sh",
+  "reset": "bash scripts/reset.sh",
+  "timeout_seconds": 10,
+  "steps": [
+    {
+      "name": "hello",
+      "run": "bash work/greet.sh",
+      "expect": "Hello, workshop!"
+    },
+    {
+      "name": "names",
+      "run": "cp steps/2-names.sh work/greet.sh && bash work/greet.sh",
+      "expect": "Hello, Grace!"
+    },
+    {
+      "name": "count",
+      "run": "cp steps/3-count.sh work/greet.sh && bash work/greet.sh",
+      "expect": "Run 1: greeted 2 people"
+    }
+  ]
+}
