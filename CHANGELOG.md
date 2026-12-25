@@ -5,6 +5,14 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.2.2 — 2026-12-25
+
+### Fixed
+
+- Accept valid large ACR manifests when validating a release and avoid early pipe exits in shell tests.
+- Remove references to checkout-only decision files from native Rex hooks.
+- Clarify that short answers need no extra read of the response guidance.
+
 ## 4.2.1 — 2026-12-25
 
 ### Fixed
