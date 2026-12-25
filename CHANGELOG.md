@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.3.1 — 2026-12-25
+
+### Fixed
+
+- **The live-code guide says what a kept rehearsal workspace holds**. Reset is attempted before the folder is kept, and generated files can be gone. Command output is not saved. The guide directs presenters to rerun the failing command off-screen. A failing offline rehearsal confirmed this.
+
 ## 4.3.0 — 2026-12-25
 
 ### Added
