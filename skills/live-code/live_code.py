@@ -2,9 +2,16 @@
 """Replay a trusted, committed demo in a fresh local workspace.
 
 Usage:
-  live_code.py rehearse   DEMO_DIR [--manifest FILE] [--slot-minutes N] [--keep] [--trust]
-  live_code.py checkpoint DEMO_DIR STEP [--trust]
-  live_code.py rescue     DEMO_DIR STEP [--into DIR] [--trust]
+  live_code.py rehearse   DEMO_DIR [--manifest FILE] [--slot-minutes N] [--keep] [RUN]
+  live_code.py checkpoint DEMO_DIR STEP [RUN]
+  live_code.py rescue     DEMO_DIR STEP [--into DIR] [RUN]
+
+RUN is one of:
+  --confirm VALUE  run only what an earlier preview listed. VALUE is that
+                   preview's "confirm" field. A different commit, manifest,
+                   action or step is refused before any demo command runs.
+  --trust          run the demo as it is now, without a preview
+Without RUN the commands are listed and nothing runs.
 
 STEP is a step name or number. DEMO_DIR is a folder in a local Git repository.
 The demo.yaml fields and checkpoint format are in references/guide.md.
@@ -17,7 +24,7 @@ setup, then runs the steps in order and looks for each step's expected text.
   rescue      replays a saved checkpoint in a new folder and keeps it
 
 Demo commands run as the current user with full access. Git isolation is not a
-sandbox. Without --trust the commands are listed and nothing runs.
+sandbox.
 
 Stdout: one JSON object with "status", except for argument errors. Demo output
 and environment values are never printed.
@@ -172,6 +179,10 @@ def parse_demo(text: str) -> Demo:
     except json.JSONDecodeError as exc:
         raise LiveCodeError(f"{MANIFEST} line {exc.lineno} is not JSON syntax. "
                             "Write it like examples/hello/demo.yaml.") from exc
+    except (RecursionError, ValueError) as exc:
+        # ValueError: Python limits the digits it converts to an integer.
+        raise LiveCodeError(f"{MANIFEST} is nested too deeply or has a number that is too long. "
+                            "Write it like examples/hello/demo.yaml.") from exc
     if isinstance(data, dict) and (type(data.get("schema_version")) is not int
                                    or data["schema_version"] != SCHEMA_VERSION):
         raise LiveCodeError(f'{MANIFEST} needs "schema_version": {SCHEMA_VERSION}. '
@@ -230,12 +241,12 @@ def locate(folder: str) -> Source:
     return Source(Path(top).resolve(), prefix, git("rev-parse", "--verify", "HEAD^{commit}", cwd=path).strip())
 
 
-def committed_demo(source: Source, commit: str) -> Demo:
+def committed_manifest(source: Source, commit: str) -> str:
     name = source.prefix + MANIFEST
     if not git("ls-tree", "--full-tree", "--name-only", commit, "--", name, cwd=source.top):
         raise LiveCodeError(f"No committed {MANIFEST} in DEMO_DIR. Commit one, or rehearse the README "
                             "commands from a file outside the project with --manifest FILE.")
-    return parse_demo(git("cat-file", "blob", f"{commit}:{name}", cwd=source.top))
+    return git("cat-file", "blob", f"{commit}:{name}", cwd=source.top)
 
 
 def check_step_commits(source: Source, base: str, steps: list[Step]) -> None:
@@ -389,9 +400,10 @@ class Replay:
 @contextmanager
 def temporary_replay(source: Source, demo: Demo, keep: bool = False) -> Iterator[Replay]:
     """Reset a run that stopped early, then remove its workspace unless asked to keep it."""
-    workspace = Path(tempfile.mkdtemp(prefix="live-code-")).resolve()
+    parent = Path(tempfile.gettempdir()).resolve()
+    require_outside(source, parent)
+    workspace = Path(tempfile.mkdtemp(prefix="live-code-", dir=parent))
     try:
-        require_outside(source, workspace)
         check_out(source, source.head, workspace)
         replay = Replay(source, demo, source.head, workspace)
         try:
@@ -429,6 +441,12 @@ def preview(demo: Demo, last: int, resets: bool) -> list[Report]:
         if step.commit:
             commands[-1]["commit"] = step.commit
     return commands + ([Report(when="reset", run=demo.reset)] if resets else [])
+
+
+def confirmation(source: Source, action: str, commit: str, step: Step, manifest: str) -> str:
+    """Identify what a preview listed. The commit covers every committed file the commands use."""
+    listed = json.dumps([action, commit, source.prefix, step.number, manifest])
+    return hashlib.sha256(listed.encode()).hexdigest()
 
 
 def seconds_of(record: Report | None) -> float:
@@ -531,11 +549,12 @@ def act(args: argparse.Namespace, report: Report) -> int:
         base = saved.commit
     if args.action == "rehearse" and args.manifest:
         try:
-            demo = parse_demo(Path(args.manifest).read_text(encoding="utf-8"))
+            manifest = Path(args.manifest).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise LiveCodeError("Cannot read the --manifest file. Check its path and encoding.") from exc
     else:
-        demo = committed_demo(source, base)
+        manifest = committed_manifest(source, base)
+    demo = parse_demo(manifest)
     step = demo.steps[-1] if args.action == "rehearse" else find_step(demo, saved.name if saved else args.step)
     if saved and step.number != saved.number:
         raise LiveCodeError("This checkpoint does not match its commit. Prepare it again.")
@@ -543,9 +562,13 @@ def act(args: argparse.Namespace, report: Report) -> int:
     report["commit"] = base
     if args.action != "rehearse":
         report.update(number=step.number, name=step.name)
-    if not args.trust:
-        report.update(status="preview", commands=preview(demo, step.number, saved is None))
-        print("live-code: nothing ran. Review the commands, then add --trust.", file=sys.stderr)
+    confirm = confirmation(source, args.action, base, step, manifest)
+    if args.confirm and args.confirm != confirm:
+        raise LiveCodeError("This is not what the preview listed. Nothing ran. Preview it again and confirm the result.")
+    if not (args.trust or args.confirm):
+        report.update(status="preview", confirm=confirm, commands=preview(demo, step.number, saved is None))
+        print("live-code: nothing ran. Review the commands, then repeat with --confirm and the confirm value, "
+              "or with --trust to run the demo as it is then.", file=sys.stderr)
         return 3
     report["checks"], problem = check_needs(demo)
     hint = "Install or set what is missing" if problem else "Run the command off-screen to see its output"
@@ -566,7 +589,7 @@ def act(args: argparse.Namespace, report: Report) -> int:
 
 def minutes(text: str) -> float:
     value = float(text)
-    if not (math.isfinite(value) and value > 0):
+    if not (math.isfinite(value * 60) and value > 0):
         raise ValueError
     return value
 
@@ -579,7 +602,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action.add_argument("demo_dir", metavar="DEMO_DIR")
         if name != "rehearse":
             action.add_argument("step", metavar="STEP", help="step name or number")
-        action.add_argument("--trust", action="store_true", help="run the demo's commands as you")
+        run = action.add_mutually_exclusive_group()
+        run.add_argument("--confirm", metavar="VALUE", help="run as you what a preview listed, if nothing changed")
+        run.add_argument("--trust", action="store_true", help="run the demo's current commands as you")
         if name == "rehearse":
             action.add_argument("--manifest", metavar="FILE", help=f"use this file instead of a committed {MANIFEST}")
             action.add_argument("--slot-minutes", type=minutes, metavar="N")

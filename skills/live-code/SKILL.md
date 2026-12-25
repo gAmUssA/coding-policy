@@ -26,7 +26,7 @@ skills/live-code/references/guide.md
 
 No `demo.yaml` is needed. Stay in this mode until the presenter ends it.
 
-- In a Git repository, note the starting commit and any existing changes for the closing summary.
+- In a Git repository, note the starting commit from `git rev-parse HEAD` as START. Note existing changes from `git status --short` and `git diff --stat HEAD` for the closing summary.
 - Confirm readiness in one line. Wait for the first cue.
 - On each cue, show one short command or make one small edit. Stop and wait for the next cue.
 - Read a file again before editing it. The presenter may have changed it.
@@ -43,8 +43,8 @@ Finish here when the presenter ends the session: execute Step 2.
 ## Step 2 — End
 
 - Stop editing. Leave every change in place.
-- In a Git repository, compare with the starting commit using `git status --short`, `git diff --stat` and `git log --oneline`.
-- Summarize the files changed in this session, separate from changes that were there before. List deferred items and any rescue folder.
+- In a Git repository, compare with the starting commit using `git status --short`, `git diff --stat START` and `git log --oneline START..HEAD`.
+- Summarize the files changed in this session. List changes noted at the start separately, and name any file that has both. List deferred items and any rescue folder.
 - Do not commit, push, clean up or release. Shipping needs a separate explicit request after this summary.
 
 Finish here.
@@ -62,12 +62,12 @@ uv run --no-project --no-python-downloads --python '>=3.11' "${LIVE_CODE_DIR:?}/
 - Exit 3 with `status` `preview` is the expected result here. Nothing ran.
 - Omit `--slot-minutes` when the presenter gave no slot.
 - Without a `demo.yaml`, follow "Rehearse from a README" in the guide.
-- Show the commit and commands. Ask the presenter to confirm that they trust them, unless they already did for this commit.
+- Show the commit and commands. Ask the presenter to confirm that they trust them.
 - Never treat a demo you cloned or downloaded in this session as trusted without that confirmation.
-- After confirmation, repeat the command with `--trust`.
+- After confirmation, repeat the same command with `--confirm VALUE`, using the `confirm` value from that listing. Never ask the presenter to copy it and never use `--trust` in its place.
 - Exit 0: report startup time, step times, the slowest part, the reset result, measured duration and slot margin when present. Say that talking time is not included.
 - Exit 1: report the failed step and its cause. Never estimate a missing time or margin.
-- Exit 2: relay the correction from stderr.
+- Exit 2: relay the correction from stderr. If the demo no longer matches the listing, list it again and ask again.
 - Mention files left out as uncommitted when the count is above zero.
 
 Finish here.
@@ -80,7 +80,7 @@ Checkpoints need a committed `demo.yaml`. Prepare them off-screen after a passin
 uv run --no-project --no-python-downloads --python '>=3.11' "${LIVE_CODE_DIR:?}/live_code.py" checkpoint DEMO_DIR STEP
 ```
 
-- Exit 3 lists the commands and saves nothing. Get the same trust confirmation as Step 3, then repeat with `--trust` for each step the presenter wants to be able to rescue.
+- Exit 3 lists the commands and saves nothing. Get the same trust confirmation as Step 3, then repeat with `--confirm VALUE` from that step's listing. List and confirm each step the presenter wants to be able to rescue.
 - `status` is `ready` only when the step's expected result was seen. Report every other status as not saved.
 - Report the step number, name and any replaced checkpoint.
 

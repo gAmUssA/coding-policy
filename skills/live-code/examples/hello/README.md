@@ -2,7 +2,7 @@
 
 A three-step greeting that runs offline. It writes only to `work/`.
 
-Requires Git, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later.
+Requires Bash, Git, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.11 or later.
 
 ## Set up
 
@@ -11,7 +11,8 @@ Set `LIVE_CODE_DIR` to the absolute path of the installed `live-code` skill fold
 ```sh
 cp -R "$LIVE_CODE_DIR/examples/hello" ~/hello-demo
 cd ~/hello-demo
-git init -q && git add . && git commit -qm "Add hello demo"
+git init -q && git add .
+git -c user.name="Demo" -c user.email="demo@example.invalid" commit -qm "Add hello demo"
 live_code() { uv run --no-project --no-python-downloads --python '>=3.11' "$LIVE_CODE_DIR/live_code.py" "$@"; }
 ```
 
@@ -21,6 +22,8 @@ live_code() { uv run --no-project --no-python-downloads --python '>=3.11' "$LIVE
 live_code rehearse . --slot-minutes 5          # list the commands, run nothing
 live_code rehearse . --slot-minutes 5 --trust  # time and verify them
 ```
+
+`--trust` runs whatever is committed at that moment. When you ask an agent, it passes `--confirm` with the value from the listing, so only the commands you saw can run.
 
 Expect `"status": "passed"`, three timed steps and a margin.
 
@@ -53,5 +56,5 @@ Each command creates a folder beside this one and prints where to continue. Your
 ## Reset
 
 ```sh
-sh scripts/reset.sh
+bash scripts/reset.sh
 ```

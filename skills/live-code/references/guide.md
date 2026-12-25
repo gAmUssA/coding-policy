@@ -57,7 +57,7 @@ Unknown fields are refused. A later schema version will keep reading version 1.
 1. Read the README's prerequisites, start, demo and reset commands.
 2. Draft a manifest in a temporary folder outside the project. Copy the commands as written and take each `expect` from output the README promises.
 3. If the README has no reset or no expected output, tell the presenter. Use `"reset": "true"` only when they confirm the demo keeps no state.
-4. Rehearse with `--manifest FILE`. List the commands and confirm trust as usual.
+4. Rehearse with `--manifest FILE`. List the commands and confirm trust as usual. Editing the draft after the listing needs a new listing.
 5. Offer the draft for the presenter to commit as `demo.yaml`. Do not add it to the project unasked.
 
 Checkpoints need the committed file.
@@ -70,7 +70,7 @@ Output from commands is checked and dropped. To see why a step failed, run its c
 
 ## Checkpoints
 
-A checkpoint marks the end of a step. It is saved only after setup and every step up to that one pass in a clean checkout. It is a Git ref in your local repository, `refs/live-code/<demo>/<number>-<name>`, that points at the verified commit. It holds no data, environment values or uncommitted files. Git owns the storage format: see [git-update-ref](https://git-scm.com/docs/git-update-ref) and [gitrepository-layout](https://git-scm.com/docs/gitrepository-layout).
+A checkpoint marks the end of a step. It is saved only after setup and every step up to that one pass in a clean checkout. It is a Git ref in your local repository, `refs/live-code/<hash>/<number>-<name>`, that points at the verified commit. `<hash>` is the first 12 hex digits of the SHA-256 of the demo folder's path in the repository with a trailing slash, such as `demos/hello/`, or of empty text at the repository root. It holds no data, environment values or uncommitted files. Git owns the storage format: see [git-update-ref](https://git-scm.com/docs/git-update-ref) and [gitrepository-layout](https://git-scm.com/docs/gitrepository-layout).
 
 - Change the demo, commit, then prepare the checkpoint again. The output names the one it replaced.
 - List them with `git for-each-ref refs/live-code`. Remove one with `git update-ref -d REF`.
@@ -82,7 +82,10 @@ Rescue replays setup and the steps up to the checkpoint in a new folder beside t
 
 Demo commands run as you. They can read your files, use your credentials and reach the network. A separate Git checkout protects your working files from accidents. It is not a sandbox. Run only demos you have reviewed.
 
-- `--trust` is required to run anything. Without it the helper lists the commands and the commit.
+- Nothing runs without `--confirm` or `--trust`. Without them the helper lists the commit, the commands and a `confirm` value.
+- `--confirm VALUE` runs only what that listing showed. If the commit, the `--manifest` file, the action or the step differs, nothing runs and you list again. Agents use this for rehearsals and checkpoints.
+- `--trust` runs the demo as it is now. Use it when you type the command yourself for a demo you trust. Rescue on stage also uses it, on the commit your checkpoint saved.
+- Neither choice is stored. The next run needs its own.
 - Keep credentials out of commands. The listing shows them as written.
 - Rescue folders share ports, containers, databases and cloud accounts with your original demo. Use separate names and ports, or stop the original first.
 - The helper never contacts a remote. New folders have no Git remote.

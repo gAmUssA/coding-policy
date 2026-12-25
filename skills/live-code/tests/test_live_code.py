@@ -73,6 +73,9 @@ class LiveCode(unittest.TestCase):
         self.commit()
         return demo
 
+    def confirmation(self, *args: object) -> str:
+        return self.call(*args, code=3)[0]["confirm"]
+
     def leftovers(self) -> list[str]:
         return sorted(p.name for p in self.temp.iterdir())
 
@@ -114,6 +117,60 @@ class Rehearse(LiveCode):
         self.assertIn(run, [c["run"] for c in report["commands"]])
         self.assertIn("--trust", text)
         self.assertFalse(self.mark.exists())
+
+    def test_confirmation_runs_only_what_was_previewed(self) -> None:
+        demo = self.manifest(self.step("one", "echo ok"))
+        changed = self.manifest(self.step("one", f"touch {self.mark}; echo ok"))
+        self.commit(**{"demo.yaml": demo})
+        draft = self.root / "draft.yaml"
+        draft.write_text(demo)
+        actions = [("rehearse", self.repo), ("checkpoint", self.repo, "one"),
+                   ("rehearse", self.repo, "--manifest", draft)]
+        confirmed = [(*action, "--confirm", self.confirmation(*action)) for action in actions]
+        for call in confirmed:
+            self.call(*call)
+        saved = self.git("for-each-ref", "refs/live-code")
+
+        draft.write_text(changed)
+        self.refuse("Preview it again", *confirmed[2])
+        self.commit(**{"demo.yaml": changed})
+        for call in confirmed[:2]:
+            self.refuse("Preview it again", *call)
+        self.assertFalse(self.mark.exists())
+        self.assertEqual(self.git("for-each-ref", "refs/live-code"), saved)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_confirmation_covers_files_the_commands_use(self) -> None:
+        self.commit(app="echo ok", **{"demo.yaml": self.manifest(self.step("one", "sh app"))})
+        confirm = self.confirmation("rehearse", self.repo)
+        self.commit(app=f"touch {self.mark}; echo ok")
+        self.refuse("Preview it again", "rehearse", self.repo, "--confirm", confirm)
+        self.assertFalse(self.mark.exists())
+
+    def test_confirmation_belongs_to_one_action_and_step(self) -> None:
+        demo = self.example()
+        confirm = self.confirmation("checkpoint", demo, "hello")
+        self.refuse("Preview it again", "checkpoint", demo, "names", "--confirm", confirm)
+        self.refuse("Preview it again", "rehearse", demo, "--confirm", confirm)
+
+    def test_slot_must_stay_finite_in_seconds(self) -> None:
+        self.commit(**{"demo.yaml": self.manifest(self.step("one", f"touch {self.mark}; echo ok"))})
+        for slot in ("1e308", "inf", "nan", "0", "-1"):
+            with self.subTest(slot):
+                _, text = self.call("rehearse", self.repo, "--slot-minutes", slot, "--trust", code=2)
+                self.assertIn("--slot-minutes: invalid", text)
+                self.assertFalse(self.mark.exists())
+        report, _ = self.call("rehearse", self.repo, "--slot-minutes", 5, "--trust")
+        self.assertEqual(report["slot_seconds"], 300)
+
+    def test_temporary_folder_inside_the_source_is_refused(self) -> None:
+        demo = self.example()
+        inside = self.repo / "tmp"
+        inside.mkdir()
+        self.env["TMPDIR"] = str(inside)
+        for more in ([], ["--keep"]):
+            self.refuse("outside the source", "rehearse", demo, *more, "--trust")
+            self.assertEqual(list(inside.iterdir()), [])
 
     def test_failure_stops_resets_and_hides_output(self) -> None:
         self.commit(**{"demo.yaml": self.manifest(
@@ -374,6 +431,8 @@ class Manifest(LiveCode):
         bad: dict[str, tuple[str, object]] = {
             "block YAML": ("not JSON syntax", f"schema_version: 1\nreset: {FAKE_VALUE}\n"),
             "tab": ("tab", "{\t\"schema_version\": 1}"),
+            "deep nesting": ("nested too deeply", "[" * 200000 + "]" * 200000),
+            "huge number": ("nested too deeply", json.dumps(good)[:-1] + ', "timeout_seconds": ' + "1" * 5000 + "}"),
             "repeated key": ("repeats a field", json.dumps(good)[:-1] + ', "reset": "true"}'),
             "not an object": ("must be an object", [good]),
             "newer schema": ("schema_version", {**good, "schema_version": 2}),
@@ -414,6 +473,38 @@ class Manifest(LiveCode):
         self.assertIn("--slot-minutes: invalid", text)
         for wanted in ("missing", "0", "4"):
             self.refuse("1 hello, 2 names, 3 count", "checkpoint", demo, wanted, "--trust")
+
+
+class Example(LiveCode):
+    def shell(self, script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["bash", "-c", script], cwd=cwd, env=self.env, capture_output=True, text=True, timeout=60)
+
+    def test_quick_start_commits_without_a_git_identity(self) -> None:
+        config = Path(self.env["GIT_CONFIG_GLOBAL"])
+        config.write_text("[user]\nuseConfigOnly = true\n")
+        for name in ("EMAIL", "XDG_CONFIG_HOME"):
+            self.env.pop(name, None)
+        self.env["LIVE_CODE_DIR"] = str(SKILL)
+        quick_start = (EXAMPLE / "README.md").read_text().split("```sh\n")[1].split("```")[0]
+        done = self.shell("set -e\n" + quick_start, self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(config.read_text(), "[user]\nuseConfigOnly = true\n")
+        self.assertEqual(self.call("rehearse", self.root / "hello-demo", "--trust")[0]["status"], "passed")
+
+    def test_count_records_nothing_without_its_input(self) -> None:
+        demo = self.example()
+        self.assertEqual(self.shell("bash scripts/setup.sh", demo).returncode, 0)
+        names = demo / "work" / "names.txt"
+        for label in ("empty", "missing"):
+            with self.subTest(label):
+                names.write_text("") if label == "empty" else names.unlink()
+                done = self.shell("bash steps/3-count.sh", demo)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(done.stdout, "")
+                self.assertIn("scripts/setup.sh", done.stderr)
+                self.assertFalse((demo / "work" / "runs.txt").exists())
+        self.shell("bash scripts/setup.sh", demo)
+        self.assertEqual(self.shell("bash steps/3-count.sh", demo).stdout, "Run 1: greeted 2 people\n")
 
 
 if __name__ == "__main__":
