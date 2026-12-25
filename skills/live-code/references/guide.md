@@ -41,6 +41,8 @@ Each step has:
 | `expect` | 1 | yes | Exact text that must appear in the output |
 | `commit` | 1 | no | Full ID of an earlier commit to switch the code to before this step |
 
+List every `env` name in the demo's `.env.example` with a placeholder value, what it is for and where to get it. Keep real values out of the repository.
+
 Commands run with `/bin/sh` in the demo folder, with your environment and no keyboard input. A command must finish. Processes it leaves in the background are stopped with it, so start a service with a tool that detaches it, such as `docker compose up -d --wait`, and stop it in `reset`.
 
 On stage you type the edit. In rehearsal `run` has to make it. Pick one:
