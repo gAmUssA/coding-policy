@@ -1,0 +1,29 @@
+---
+# cp-p0p9
+title: Add opt-in live coding presenter, rehearsal and rescue workflows
+status: completed
+type: feature
+priority: normal
+created_at: 2026-12-25T02:44:32Z
+updated_at: 2026-12-25T03:07:07Z
+---
+
+Build the approved live-code skill in a single Rex round.
+
+- [x] C1 Keep presenter mode paced, discreet and local.
+- [x] C2 Rehearse in a clean checkout with timed, verified steps and reset.
+- [x] C3 Prepare and rescue verified named steps without overwriting work.
+- [x] C4 Ship and document the skill with a runnable example and focused tests.
+
+## Boundaries
+
+| Boundary | Writer | Reader | Verification |
+|---|---|---|---|
+| `demo.yaml` schema 1, JSON syntax | presenter | `live_code.py` | `uv run --no-project --no-python-downloads --python '>=3.11' skills/live-code/tests/test_live_code.py` |
+| Helper arguments, JSON and exit codes | `live_code.py` | `SKILL.md` | same suite and an offline example run |
+| `refs/live-code/<demo>/<number>-<name>` | `checkpoint` | `rescue` | same suite, including a dirty source tree |
+| Manifests, README, ADR 0079, fragment | developer | ACR, Codex, repo checks | `scripts/check-plugin-structure.sh`, `acr validate . --json`, `scripts/tests/test_source_index.py`, `hooks/tests/test_codex_session_start.sh` |
+
+## Summary of Changes
+
+Added the opt-in `live-code` skill with present, end, rehearse, checkpoint and rescue actions. One standard-library helper replays a trusted commit in a new repository with no remote. Rehearsal runs the demo twice around its reset and reports measured times. Checkpoints are local refs saved only after a passing replay, and rescue opens one by name or number in a new folder. The offline hello example, guide, manifests, README and changelog fragment ship with it. The decision is in docs/adr/0079-live-code-replays-trusted-commits.md. Presenter mode is guidance for the agent and has no automated test.
