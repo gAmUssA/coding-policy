@@ -31,3 +31,5 @@ Added the opt-in `live-code` skill with present, end, rehearse, checkpoint and r
 Review repair: agents confirm the exact commit, manifest, action and step they previewed, while `--trust` stays available for direct use and rescue. The helper also refuses slots that overflow, malformed drafts and temporary folders inside the source without leaving anything behind. The example uses strict Bash, and its quick start needs no Git identity.
 
 Release repair: when a command ends, times out or is interrupted, its whole process group gets SIGTERM and up to 2 seconds to clean up before SIGKILL, so background processes can finish before reset. Normal steps do not wait.
+
+The example scripts can be sourced without running, and every README command can be pasted into an interactive zsh.

@@ -529,6 +529,21 @@ class Example(LiveCode):
         self.assertEqual(config.read_text(), "[user]\nuseConfigOnly = true\n")
         self.assertEqual(self.call("rehearse", self.root / "hello-demo", "--trust")[0]["status"], "passed")
 
+    def test_sourcing_a_script_runs_nothing(self) -> None:
+        demo = self.example()
+        self.assertEqual(self.shell("bash scripts/setup.sh", demo).returncode, 0)
+        work = demo / "work"
+        (work / "names.txt").write_text("Edited\n")
+        before = {p.name: p.read_text() for p in work.iterdir()}
+        scripts = sorted(str(p.relative_to(demo)) for p in demo.glob("*/*.sh") if p.parent != work)
+        self.assertEqual(len(scripts), 5)
+        for script in scripts:
+            with self.subTest(script):
+                done = self.shell(f"source {script}", demo)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+                self.assertTrue(work.is_dir())
+                self.assertEqual({p.name: p.read_text() for p in work.iterdir()}, before)
+
     def test_count_records_nothing_without_its_input(self) -> None:
         demo = self.example()
         self.assertEqual(self.shell("bash scripts/setup.sh", demo).returncode, 0)

@@ -1,3 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-echo "Hello, workshop!"
+
+main() {
+  echo "Hello, workshop!"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main
+fi

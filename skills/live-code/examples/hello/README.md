@@ -18,9 +18,11 @@ live_code() { uv run --no-project --no-python-downloads --python '>=3.11' "$LIVE
 
 ## Rehearse
 
+List the commands without running them, then time and verify them:
+
 ```sh
-live_code rehearse . --slot-minutes 5          # list the commands, run nothing
-live_code rehearse . --slot-minutes 5 --trust  # time and verify them
+live_code rehearse . --slot-minutes 5
+live_code rehearse . --slot-minutes 5 --trust
 ```
 
 `--trust` runs whatever is committed at that moment. When you ask an agent, it passes `--confirm` with the value from the listing, so only the commands you saw can run.
@@ -46,9 +48,11 @@ Say "End the live-code session" for a summary of local changes.
 
 ## Rescue
 
+Open a checkpoint by name or by step number:
+
 ```sh
-live_code rescue . names --trust   # by name
-live_code rescue . 3 --trust       # by number
+live_code rescue . names --trust
+live_code rescue . 3 --trust
 ```
 
 Each command creates a folder beside this one and prints where to continue. Your original folder stays as it was.
