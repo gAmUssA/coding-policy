@@ -7,7 +7,7 @@
 - Without origin, use the local default for local work and disclose the missing remote for any remote claim or release.
 - A failed fetch leaves remote state unknown. Resolve it before relying on freshness.
 - The default branch you start from must match what the remote currently has, not whatever the local clone was left at
-- `hooks/check-git-sync.sh` fetches at session start and fast-forwards a clean checked-out default branch that is strictly behind
+- When installed, `hooks/check-git-sync.sh` fetches at session start and fast-forwards a clean checked-out default branch that is strictly behind
 - A standalone agent or a team lead syncs any drift the hook reports instead
 - A team worker only reports that drift, never syncs it (`rules/agent-team-operation.md` Workers)
 

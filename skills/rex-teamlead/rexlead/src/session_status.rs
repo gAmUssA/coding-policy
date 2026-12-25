@@ -1,6 +1,6 @@
 //! The session-start team status: the live Rex team roster
 //! hooks/rex-team-status.sh prints at SessionStart
-//! (docs/adr/0052-rex-team-session-start-status-in-rust.md). The `rexlead`
+//! (Coding Policy ADR 0052). The `rexlead`
 //! binary runs it for the one private argument `--session-start-status`,
 //! before the `team` parser, task validation and [`crate::context::Ctx`].
 //!

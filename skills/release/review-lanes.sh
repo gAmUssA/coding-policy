@@ -7,7 +7,7 @@
 # so both author their reviews as `github-actions[bot]`. Reading "the latest
 # review by that login" would then let a clean Claude comment stand in for the
 # Codex verdict, and dismiss a blocking Codex CHANGES_REQUESTED on its strength
-# (docs/adr/0010-review-lanes.md). Each review is therefore classified into a
+# (Coding Policy ADR 0010). Each review is therefore classified into a
 # lane by its login PLUS a lane marker at the very start of its body; gating,
 # "latest verdict" and "same reviewer all-clear" are all read per lane.
 #
@@ -27,7 +27,7 @@
 # lane starts advisory (ADR 0010 trial); flipping CLAUDE_QUALITY_GATES is the
 # promotion. A reviewer outside every lane (Copilot, where a consumer repo
 # still enables it) classifies null; no lane gate reads it, and the poll
-# snapshot reports it under other_reviews (docs/adr/0067-codex-lane-owed-where-enrolled.md).
+# snapshot reports it under other_reviews (Coding Policy ADR 0067).
 #
 # Expectation: a lane's verdict is owed on a PR only where the repository
 # runs its reviewer. `workflow` is the reviewer's workflow display name, as
@@ -35,7 +35,7 @@
 # file whose presence at the PR's base or head commit enrolls the lane. The
 # Codex lane carries both: poll-pr-reviews.sh enrolls it when the file exists
 # at base or head, or its check ran on head
-# (docs/adr/0067-codex-lane-owed-where-enrolled.md). The Claude lane carries
+# (Coding Policy ADR 0067). The Claude lane carries
 # only `workflow`: it is expected exactly when its check ran on head. Gating and expectation are separate: a
 # gating lane's CHANGES_REQUESTED blocks whether or not the lane is expected.
 #

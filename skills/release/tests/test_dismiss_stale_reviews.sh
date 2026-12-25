@@ -144,7 +144,7 @@ t_already_dismissed_is_skipped() {
   assert_eq "dismissed empty" "0" "$(jq '.dismissed | length' <<<"$out")"
 }
 
-# Copilot belongs to no review lane (docs/adr/0014-retire-copilot-lane.md):
+# Copilot belongs to no review lane (Coding Policy ADR 0014):
 # its CHANGES_REQUESTED is never dismissed and never reported as gating.
 t_copilot_review_is_ignored() {
   MOCK_REVIEWS_BODY='[
@@ -232,7 +232,6 @@ t_fetch_failure_hint_is_pinned() {
   gh_hints_pinned "$err"
 }
 
-# --- review lanes (docs/adr/0010-review-lanes.md) ---
 # The Codex and Claude reviewers both post as github-actions[bot]; the body
 # marker is the only thing that tells them apart. Real-shaped review objects.
 CODEX_MARK='<!-- coding-policy:codex-policy-review:v1 -->'

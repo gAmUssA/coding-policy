@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared test helpers for the release scripts' github.com host pin
-# (docs/adr/0008-origin-binds-github-operations.md). Sourced by the suites;
+# (Coding Policy ADR 0008). Sourced by the suites;
 # defines functions only.
 #
 # A hostless `--repo owner/name` or a bare `gh api` lets GH_HOST redirect the

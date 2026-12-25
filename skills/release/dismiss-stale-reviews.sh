@@ -12,7 +12,7 @@
 #
 # "Same reviewer" means same review LANE, not same login: a Claude quality
 # review can post under the Codex login, and its clean COMMENT must never
-# dismiss a blocking Codex review (docs/adr/0010-review-lanes.md). Every review
+# dismiss a blocking Codex review (Coding Policy ADR 0010). Every review
 # from a GATING_BOTS login is classified by skills/release/review-lanes.sh
 # (login plus body marker; unmarked legacy Codex reviews fall back to the
 # codex-policy lane by login).
