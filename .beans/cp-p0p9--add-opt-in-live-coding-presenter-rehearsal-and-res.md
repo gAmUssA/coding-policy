@@ -5,7 +5,7 @@ status: completed
 type: feature
 priority: normal
 created_at: 2026-12-25T02:44:32Z
-updated_at: 2026-12-25T03:57:26Z
+updated_at: 2026-12-25T04:45:17Z
 ---
 
 Build the approved live-code skill in a single Rex round.
@@ -29,3 +29,5 @@ Build the approved live-code skill in a single Rex round.
 Added the opt-in `live-code` skill with present, end, rehearse, checkpoint and rescue actions. One standard-library helper replays a trusted commit in a new repository with no remote. Rehearsal runs the demo twice around its reset and reports measured times. Checkpoints are local refs saved only after a passing replay, and rescue opens one by name or number in a new folder. The offline hello example, guide, manifests, README and changelog fragment ship with it. The decision is in docs/adr/0079-live-code-replays-trusted-commits.md. Presenter mode is guidance for the agent and has no automated test.
 
 Review repair: agents confirm the exact commit, manifest, action and step they previewed, while `--trust` stays available for direct use and rescue. The helper also refuses slots that overflow, malformed drafts and temporary folders inside the source without leaving anything behind. The example uses strict Bash, and its quick start needs no Git identity.
+
+Release repair: when a command ends, times out or is interrupted, its whole process group gets SIGTERM and up to 2 seconds to clean up before SIGKILL, so background processes can finish before reset. Normal steps do not wait.

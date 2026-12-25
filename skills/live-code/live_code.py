@@ -62,6 +62,7 @@ MAX_TIMEOUT = 1800
 MAX_STEPS = 50
 GIT_TIMEOUT = 300
 STOP_GRACE = 2
+STOP_POLL = 0.02
 READ_BYTES = 65536
 # From `git rev-parse --local-env-vars`. An inherited GIT_DIR would aim a demo's git at the source.
 GIT_LOCAL_ENV = frozenset((
@@ -308,18 +309,35 @@ def scan(stream: IO[bytes], wanted: bytes, found: threading.Event) -> None:
         tail = tail[-len(wanted):]
 
 
+def signal_group(proc: subprocess.Popen[bytes], sig: int) -> bool:
+    """Signal the command's process group. Returns False when no running process is left in it."""
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        # macOS reports EPERM when only finished processes remain in the group.
+        return False
+    return True
+
+
 def stop_group(proc: subprocess.Popen[bytes]) -> None:
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            # macOS reports EPERM when only finished processes remain in the group.
-            break
-        try:
-            proc.wait(timeout=STOP_GRACE)
-        except subprocess.TimeoutExpired:
-            continue
-    proc.poll()
+    """Give the whole group up to STOP_GRACE to finish after SIGTERM, then kill what is left."""
+    running = True
+    try:
+        running = signal_group(proc, signal.SIGTERM)
+        give_up = time.monotonic() + STOP_GRACE
+        while running and time.monotonic() < give_up:
+            time.sleep(STOP_POLL)
+            # Linux counts a finished shell as part of the group until it is reaped.
+            proc.poll()
+            running = signal_group(proc, 0)
+    finally:
+        # Also reached when the presenter interrupts the grace period.
+        if running:
+            signal_group(proc, signal.SIGKILL)
+    try:
+        proc.wait(timeout=STOP_GRACE)
+    except subprocess.TimeoutExpired:
+        print(f"live-code: process {proc.pid} did not stop. Stop it by hand.", file=sys.stderr)
 
 
 def run_command(label: str, command: str, cwd: Path, limit: int, expect: str = "") -> tuple[Report, str | None]:

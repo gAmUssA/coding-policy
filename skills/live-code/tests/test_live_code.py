@@ -231,19 +231,57 @@ class Rehearse(LiveCode):
         self.call("rehearse", self.repo, "--trust")
         self.assert_dead(self.mark)
 
-    def test_termination_cleans_up(self) -> None:
-        self.commit(**{"demo.yaml": self.manifest(
-            self.step("one", f"echo $$ > {self.mark}; sleep 300"), reset=f"touch {self.root}/was-reset")})
+    def interrupt_when(self, ready: Path) -> None:
+        """Rehearse, then send the helper SIGTERM once a demo command has created the file."""
         with subprocess.Popen([sys.executable, str(HELPER), "rehearse", str(self.repo), "--trust"],
                               env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             give_up = time.monotonic() + WAIT_SECONDS
-            while not (self.mark.exists() and self.mark.read_text().strip()) and time.monotonic() < give_up:
+            while not ready.exists() and time.monotonic() < give_up:
                 time.sleep(0.05)
             proc.send_signal(signal.SIGTERM)
             proc.communicate(timeout=WAIT_SECONDS)
         self.assertEqual(proc.returncode, 130)
+
+    def test_termination_cleans_up(self) -> None:
+        self.commit(**{"demo.yaml": self.manifest(
+            self.step("one", f"echo $$ > {self.mark}.new; mv {self.mark}.new {self.mark}; sleep 300"),
+            reset=f"touch {self.root}/was-reset")})
+        self.interrupt_when(self.mark)
         self.assert_dead(self.mark)
         self.assertTrue((self.root / "was-reset").exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def worker(self, on_term: str) -> str:
+        """Start a background process that outlives its shell. The step goes on once it handles SIGTERM."""
+        ready = self.root / "ready"
+        return (f"rm -f {ready}; (trap '{on_term}' TERM; touch {ready}; "
+                "i=0; while [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done) & "
+                f"echo $! > {self.mark}; while [ ! -e {ready} ]; do sleep 0.01; done; echo ok")
+
+    def test_background_cleanup_finishes_before_reset(self) -> None:
+        cleaned = self.root / "cleaned"
+        run = self.worker(f"sleep 0.1; touch {cleaned}; exit")
+        reset = f"rm {cleaned} && touch {self.root}/was-reset"
+        for label, more, code, status in (("shell gone", "", 0, "passed"), ("timeout", "; wait", 1, "timed-out")):
+            with self.subTest(label):
+                self.commit(**{"demo.yaml": self.manifest(
+                    self.step("one", run + more), reset=reset, timeout_seconds=2)})
+                report, text = self.call("rehearse", self.repo, "--trust", code=code)
+                self.assertEqual(report["steps"][0]["status"], status)
+                self.assertNotIn("by hand", text)
+                (self.root / "was-reset").unlink()
+                self.assert_dead(self.mark)
+
+    def test_background_process_that_ignores_sigterm_is_killed(self) -> None:
+        self.commit(**{"demo.yaml": self.manifest(self.step("one", self.worker("")))})
+        self.call("rehearse", self.repo, "--trust")
+        self.assert_dead(self.mark)
+
+    def test_interrupt_during_shutdown_still_kills_the_group(self) -> None:
+        asked = self.root / "asked"
+        self.commit(**{"demo.yaml": self.manifest(self.step("one", self.worker(f"touch {asked}")))})
+        self.interrupt_when(asked)
+        self.assert_dead(self.mark)
         self.assertEqual(self.leftovers(), [])
 
     def test_missing_needs_stop_the_run_without_values(self) -> None:
