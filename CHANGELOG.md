@@ -5,6 +5,14 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.2.1 — 2026-12-25
+
+### Fixed
+
+- Explain how Rex leads check for unfinished work when ACR omits the Stop hook.
+- Keep installed guidance from looking up Coding Policy decisions in the consumer's repository.
+- Skip extra reference reads for short answers and routine local lookups.
+
 ## 4.2.0 — 2026-12-17
 
 ### Added
