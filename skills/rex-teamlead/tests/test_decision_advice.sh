@@ -94,7 +94,7 @@ MOCK
   for pair in '{}' 'null' "$sample$sample" '{"criterion":"c","open":"","new":"a"}' \
       '{"criterion":"c","open":"o","new":"a","log":"raw"}' 'PRIVATE'; do run_case 2 input; done
   pair="$sample"
-  http=timeout
+  http="timeout"
   run_case 1 unavailable
   http=302
   run_case 1 unavailable
@@ -132,7 +132,7 @@ MOCK
   [[ $(cat "$tmp/url") == http://127.0.0.1:8000/v1/systemone ]]
   echo '{"answers":{"duplicate":{"type":"noul","noul":1.1}}}' >"$tmp/answer"
   run_case 1 response
-  http=timeout
+  http="timeout"
   run_case 1 unavailable
   http=200
   provider=jev

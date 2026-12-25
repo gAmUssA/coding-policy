@@ -262,7 +262,7 @@ hardening_cases() {
       bad=1; echo "  step $step: rc=$RC grep-rc=$rc out=$OUT err=$ERR" >&2
     fi
     shown="$(TMPDIR="$TMP" RUSTFLAGS=--not-for-cargo bash -c "$cmd" 2>&1)"
-    { [[ "$shown" == *"$LEAK_MARK-basic"* ]] && printf '%s\n' "$shown" | grep -qxF "env: HOME LANG PATH CARGO_HOME"; } \
+    { [[ "$shown" == *"$LEAK_MARK-basic"* ]] && grep -qxF "env: HOME LANG PATH CARGO_HOME" <<<"$shown"; } \
       || { bad=1; echo "  step $step: the by-hand command showed: $shown" >&2; }
   done
   # A proxy credential in a passthrough variable is named, never printed.

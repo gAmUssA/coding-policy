@@ -3,7 +3,8 @@
 ## Scope
 
 - Governs the agent's live responses to the user, not context artifacts (rules, skills, READMEs — those follow `rules/context-artifacts.md` Writing Style)
-- Applies every turn, in every session
+- Apply the response-clarity rule on every turn.
+- Only long or multi-part reports require a separate read of this detail.
 
 ## Lead With the Action
 

@@ -155,6 +155,13 @@ main() {
   if [[ $RC -eq 0 ]] && jq -e '.ok and .shipped_changed' <<<"$OUT" >/dev/null 2>&1; then pass
   else fail "acr content change with fragment: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
+  # A version near the start of a large manifest used to leave printf with SIGPIPE.
+  printf '# %1048576s\n' '' >> "$TMP/7c/agent-plugin.yaml" || { echo "fatal: cannot extend manifest" >&2; exit 2; }
+  commit "$TMP/7c"
+  run "$TMP/7c"
+  if [[ $RC -eq 0 ]] && jq -e '.ok and .errors == []' <<<"$OUT" >/dev/null 2>&1; then pass
+  else fail "large valid ACR manifest: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
   # 7d. ACR manifest whose version line the assembler would reject -> fail, whether new or edited
   local i=0 bad
   for bad in $'schemaVersion: 2\nname: x\n' $'version: 0.8.5\nversion: 0.8.5\n' $'version:  0.8.5\n' $'version: 0.8.5 \n' $'version: v1\n'; do

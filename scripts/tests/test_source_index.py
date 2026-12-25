@@ -88,11 +88,13 @@ class InstalledGuidance(unittest.TestCase):
 
     def test_no_local_adr_citations(self) -> None:
         listing = subprocess.run(
-            ["git", "ls-files", "-z", "--", "rules", "skills"],
+            # Hook tests check the checkout's own ADRs directly.
+            ["git", "ls-files", "-z", "--", "rules", "skills", "hooks", ":(exclude)hooks/tests"],
             cwd=ROOT, capture_output=True, text=True, check=True,
         )
         paths = listing.stdout.rstrip("\0").split("\0")
         self.assertIn("skills/release/SKILL.md", paths)
+        self.assertIn("hooks/rex-team-stop.sh", paths)
         failures: list[str] = []
         for path in paths:
             for number, line in enumerate((ROOT / path).read_text(errors="replace").splitlines(), 1):
