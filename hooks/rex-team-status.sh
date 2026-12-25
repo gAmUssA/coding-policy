@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SessionStart: name the live Rex team workers and their state
-# (docs/adr/0052-rex-team-session-start-status-in-rust.md).
+# (Coding Policy ADR 0052).
 #
 # Silent outside a Rex terminal (neither REX_BLOCK nor REX_SESSION set) and in
 # a worker's terminal (REX_TEAM_TASK or REX_TEAM_ROLE set). Otherwise it runs

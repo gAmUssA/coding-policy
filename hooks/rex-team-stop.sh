@@ -2,7 +2,7 @@
 # Native Claude/Codex Stop gate for a Rex team lead; only a task record bound to
 # this terminal's REX_SESSION activates it. The gate is the `rexlead-stop`
 # binary skills/rex-teamlead/build-rexlead.sh built on first use
-# (docs/adr/0049-rexlead-cutover-to-rust.md); its stdin/stdout/exit contract is
+# (Coding Policy ADR 0049); its stdin/stdout/exit contract is
 # skills/rex-teamlead/rexlead/src/hook.rs. This hook only locates the binary
 # (`build-rexlead.sh --locate`): it never builds, fetches or waits on a lock.
 #
