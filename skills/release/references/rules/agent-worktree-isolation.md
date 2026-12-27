@@ -20,7 +20,7 @@ A Git worktree gives each writer a separate checkout and branch that share the r
 
 For a second session in the `shop` repo on task `login`, choose one command.
 
-- To create a branch from the synced default branch, run `git worktree add -b fix/login "$HOME/.worktrees/shop/login"`.
+- To create a branch, pass the synced default ref explicitly. For `main` on `origin`, run `git fetch origin && git worktree add --no-track -b fix/login "$HOME/.worktrees/shop/login" origin/main`.
 - To attach an existing branch that is not checked out elsewhere, run `git worktree add "$HOME/.worktrees/shop/login" fix/login`.
 
 Run `cd "$HOME/.worktrees/shop/login"` before making changes.
