@@ -8,6 +8,7 @@ alwaysApply: true
 
 - Read-only inspection may use the shared checkout.
 - Before any concurrent write create a separate Git worktree and branch.
+- Use `~/.worktrees/<repo>/<task>` for new task worktrees. Rex appends `-<role>`.
 - One writer per worktree.
 
 ## Cleanup

@@ -48,7 +48,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one
 | Discipline | [verify-before-done](rules/verify-before-done.md) | "Done" means a shown passing run; "should work" is not a state |
 | Discipline | [environment-changes](rules/environment-changes.md) | State a machine-level install or a new dependency before making it |
 | Communication | [response-clarity](rules/response-clarity.md) | Action first, numbered steps, plain errors, stop when complete, no preamble |
-| Concurrency | [agent-worktree-isolation](rules/agent-worktree-isolation.md) | Git worktrees for concurrent agent work; cleanup; read-only exception |
+| Concurrency | [agent-worktree-isolation](rules/agent-worktree-isolation.md) | One writer per worktree under `~/.worktrees/<repo>/`, read-only access and cleanup |
 | Teamwork | [agent-team-operation](rules/agent-team-operation.md) | Standalone work and Rex team rounds: one writer per worktree, no worker git on the shared checkout, and nonce-bound report files. The lead follows [`rex-teamlead`](skills/rex-teamlead/SKILL.md). |
 | Review | [review-severity](rules/review-severity.md) | Blocking gates the merge, advisory never does; a change request from a reviewer outside a review lane gates until resolved |
 | Review | [reviewer-feedback-reading](rules/reviewer-feedback-reading.md) | Read every reviewer's body before declaring merge-ready, `COMMENTED` included |
