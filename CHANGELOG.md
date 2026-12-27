@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.3.2 — 2026-12-27
+
+### Fixed
+
+- **New task worktrees use the same parent directory as Rex workers.** The general rule now points agents to `~/.worktrees/<repo>/<task>` even when an older worktree sits beside the repo. Both Git examples ran in a disposable repo and left the older worktree untouched.
+
 ## 4.3.1 — 2026-12-25
 
 ### Fixed
