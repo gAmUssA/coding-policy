@@ -23,6 +23,7 @@ import json,sys,os
 from pathlib import Path
 def send(obj):print(json.dumps(obj))
 args=sys.argv[1:-1]
+review_confidence='PLAUSIBLE'
 assert sys.argv[-1]=='--standalone'
 assert 'OPENAI_API_KEY' not in os.environ and 'OPENCODE_API_KEY' not in os.environ
 assert Path.cwd()==Path.home()
@@ -52,15 +53,27 @@ else:
     assert args==['run','--format','json','--model',model]
     msg=sys.stdin.read()
     assert '@' not in msg and 'private-file' not in msg
+    with Path(__file__).with_name("calls").open("a") as log:
+        print(msg.split(" ",1)[0], file=log)
     data=json.loads(msg.split(chr(10),1)[1])
     assert data['files']=={'value.py':'value = 1\\n'}
     if msg.startswith('Propose'):
-        if provider=='opencode-go':
-            assert data['untrusted_notes']=={'explorer':'trace','reviewer':'tests'}
-        text=json.dumps({'edits':[{'path':'value.py','old':'value = 1','new':'value = 2'}]})
+        answer={'edits':[{'path':'value.py','old':'value = 1','new':'value = 2'}]}
+        if 'untrusted_notes' in data:
+            assert 'verification' in msg.split(chr(10),1)[0]
+            expected={'explorer':{'confidence':'CONFIRMED','note':'trace','check':'read value'}}
+            if review_confidence!='REFUTED':
+                expected['reviewer']={'confidence':'PLAUSIBLE','note':'tests','check':'read value'}
+            assert data['untrusted_notes']==expected
+            answer['verification']={'path':'value.py','case':'read value','expected':'2'}
+        else:
+            assert provider=='omlx' and 'verification' not in msg
+        text=json.dumps(answer)
     else:
         assert provider=='omlx'
-        text='trace' if msg.startswith('Trace') else 'tests'
+        explorer=msg.startswith('Trace')
+        text=json.dumps({'confidence':'CONFIRMED' if explorer else review_confidence,
+                         'note':'trace' if explorer else 'tests','check':'read value'})
     send({'type':'text','part':{'text':text}})
     send({'type':'step_finish','part':{'reason':'stop','cost':0}})
 """
@@ -125,11 +138,26 @@ class Workflow(unittest.TestCase):
         self.http.assert_called_with("127.0.0.1", 18000, timeout=10)
         result = self.call("propose", "--file", "value.py")
         self.assertEqual(result["reports"], [])
+        self.assertNotIn("verification", result)
+        calls = self.root / "calls"
+        self.assertEqual(calls.read_text().splitlines(), ["Propose"])
+        calls.unlink()
         result = self.call(
             "propose", "--lead", "qwen4", "--helpers", "--file", "value.py"
         )
         self.assertEqual(result["helpers"], "Qwen4-35B-A3B-oQ4e-mtp")
+        self.assertCountEqual(
+            calls.read_text().splitlines(), ["Propose", "Trace", "Identify"]
+        )
         self.assertEqual([r["note"] for r in result["reports"]], ["trace", "tests"])
+        self.assertEqual(
+            [r["confidence"] for r in result["reports"]], ["CONFIRMED", "PLAUSIBLE"]
+        )
+        self.assertEqual(result["reports"][1]["check"], "read value")
+        self.assertEqual(
+            result["verification"],
+            {"path": "value.py", "case": "read value", "expected": "2"},
+        )
         self.assertEqual(Path("value.py").read_text(), "value = 1\n")
         self.git("apply", "-", stdin=result["patch"])
         self.assertEqual(Path("value.py").read_text(), "value = 2\n")
@@ -149,7 +177,53 @@ class Workflow(unittest.TestCase):
             )
             self.assertEqual(result["lead"], "opencode-go/" + model)
             self.assertEqual(result["helpers"], "Inkling-2-Mini-oQ4e-mtp")
+            self.assertEqual(result["verification"]["path"], "value.py")
             self.assertIn("+value = 2", result["patch"])
+
+    def test_refuted_input_stays_out_of_the_lead_prompt(self):
+        fixture = CONFIG.replace(
+            "review_confidence='PLAUSIBLE'", "review_confidence='REFUTED'"
+        )
+        self.cli.write_text("#!" + sys.executable + "\n" + fixture)
+        result = self.call("propose", "--helpers", "--file", "value.py")
+        self.assertEqual(result["reports"][1]["confidence"], "REFUTED")
+
+    def test_invalid_reader_evidence_and_lead_check_stop_the_proposal(self):
+        for original, replacement, diagnostic in [
+            ("review_confidence='PLAUSIBLE'", "review_confidence='APPROVED'", "reader"),
+            ("'tests','check':'read value'})", "'tests','check':''})", "reader"),
+            ("'check':'read value'})", "'check':'a'*1700})", "reader"),
+            (
+                "    send({'type':'text'",
+                "    text='bad JSON'\n    send({'type':'text'",
+                "reader",
+            ),
+            (
+                "    send({'type':'text'",
+                "    text='[]'\n    send({'type':'text'",
+                "reader",
+            ),
+            ("'verification']=", "'missing']=", "verification"),
+            ("'value.py','case'", "'other.py','case'", "verification"),
+            ("'expected':'2'", "'expected':' '", "verification"),
+        ]:
+            with self.subTest(field=original):
+                self.assertIn(original, CONFIG)
+                self.cli.write_text(
+                    "#!" + sys.executable + "\n" + CONFIG.replace(original, replacement)
+                )
+                self.call(
+                    "propose", "--helpers", "--file", "value.py", error=diagnostic
+                )
+
+    def test_verification_cannot_name_an_unchanged_input(self):
+        files = {"value.py": "value = 1\n", "other.py": "unchanged\n"}
+        proposal = {
+            "edits": [{"path": "value.py", "old": "1", "new": "2"}],
+            "verification": {"path": "other.py", "case": "read", "expected": "2"},
+        }
+        with self.assertRaisesRegex(team.Refused, "changed file"):
+            team.make_patch(files, json.dumps(proposal), assisted=True)
 
     def test_permissions_before_connections(self):
         self.call("doctor", "--lead", "kimi", error="balance")
