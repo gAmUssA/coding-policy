@@ -2,7 +2,8 @@
 
 doctor checks the selected route without inference. propose reads a task on stdin
 and explicit tracked files. Both return JSON, never edit the checkout, and exit
-1 on unavailable evidence or 2 on misuse. Local sessions use temporary homes.
+1 for refused combinations or failures and 2 for argument parsing errors.
+Local sessions use temporary homes.
 Go uses the existing OAuth store and can retain a session. See constants below.
 """
 
@@ -16,8 +17,9 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,6 +28,7 @@ GO = {"kimi": "kimi-k3.1-pro", "luna": "gpt-6-luna"}
 HOST = "127.0.0.1"
 PORT = 18000
 MAX_BYTES = 32000
+MAX_TASK = 2000
 QUOTA_LIMIT = 90
 HELPER_SECONDS = 75
 TEAM_SECONDS = 300
@@ -143,7 +146,47 @@ def completion(raw):
     return text
 
 
-def invoke(root, env, args, message, timeout):
+def stop_process_group(proc):
+    # An exited parent can leave a child holding the output pipe.
+    if proc.returncode is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        # macOS can report EPERM while the sibling is being reaped.
+        proc.wait(timeout=1)
+
+
+class ReaderGroup:
+    """Cancel active OpenCode commands and refuse late starts on reader failure."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.active = set()
+        self.cancelled = False
+
+    @contextmanager
+    def track(self, proc):
+        with self.lock:
+            if self.cancelled:
+                raise Refused("Reader cancelled after a sibling failed.")
+            self.active.add(proc)
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.active.remove(proc)
+
+    def cancel(self):
+        with self.lock:
+            self.cancelled = True
+            for proc in self.active:
+                stop_process_group(proc)
+
+
+def invoke(root, env, args, message, timeout, readers=None):
     if timeout <= 0:
         raise TimeoutError
     with subprocess.Popen(
@@ -158,17 +201,16 @@ def invoke(root, env, args, message, timeout):
         start_new_session=True,
     ) as proc:
         try:
-            result = proc.communicate(message, timeout=timeout)[0]
+            with readers.track(proc) if readers else nullcontext():
+                result = proc.communicate(message, timeout=timeout)[0]
         finally:
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+            stop_process_group(proc)
         if proc.returncode:
             raise Refused(f"OpenCode {args[0]} failed ({proc.returncode}). Run doctor.")
         return result
 
 
-def session(name, prompt=None, deadline=None):
+def session(name, prompt=None, deadline=None, readers=None):
     config = configuration(name)
     model = config["model"]
     with TemporaryDirectory() as tmp:
@@ -194,7 +236,9 @@ def session(name, prompt=None, deadline=None):
 
         def call(*args, message=""):
             left = deadline - time.monotonic() if deadline else 30
-            return invoke(root, env, args, message, left if message else min(left, 30))
+            return invoke(
+                root, env, args, message, left if message else min(left, 30), readers
+            )
 
         check_config(json.loads(call("debug", "config")), path, model)
         if name in GO:
@@ -225,12 +269,20 @@ def sources(paths):
             raise Refused(
                 "Use distinct regular source files without links, hidden paths or key files."
             )
-        if subprocess.run(
-            ["git", "ls-files", "--error-unmatch", "--", key],
+        # A directory pathspec can match tracked children of an untracked file.
+        entry = subprocess.run(
+            ["git", "ls-files", "--stage", "-z", "--", key],
             check=False,
             capture_output=True,
-        ).returncode:
-            raise Refused("Select only tracked files.")
+        )
+        metadata, _, indexed = entry.stdout.partition(b"\t")
+        if (
+            entry.returncode
+            or indexed != os.fsencode(key) + b"\0"
+            or not metadata.startswith((b"100644 ", b"100755 "))
+            or not metadata.endswith(b" 0")
+        ):
+            raise Refused("Select only tracked files with one regular index entry.")
         with path.open("rb") as f:
             raw = f.read(remaining + 1)
         remaining -= len(raw)
@@ -256,11 +308,13 @@ def make_patch(files, response):
             or not isinstance(old, str)
             or not old
             or not isinstance(new, str)
-            or changed[path].count(old) != 1
             or "\x00" in new
             or "\r" in new
         ):
             raise Refused("Invalid or ambiguous edit. Retry with narrower scope.")
+        first = changed[path].find(old)
+        if first < 0 or first != changed[path].rfind(old):
+            raise Refused("Missing or ambiguous match. Supply more surrounding text.")
         changed[path] = changed[path].replace(old, new, 1)
         if (
             not changed[path].endswith("\n")
@@ -297,7 +351,7 @@ def request(instruction, context):
     )
 
 
-def consult(model, role, context, end):
+def consult(model, role, context, end, readers=None):
     start = time.monotonic()
     try:
         text = session(
@@ -308,6 +362,7 @@ def consult(model, role, context, end):
                 context,
             ),
             end,
+            readers,
         )
     except (TimeoutError, subprocess.TimeoutExpired):
         text = ""
@@ -339,20 +394,29 @@ def run(args):
     result = {"lead": lead, "helpers": LOCAL[local] if team else None}
     if args.action == "doctor":
         return result
-    task = sys.stdin.read(2001).strip()
-    if not task or len(task) > 2000:
-        raise Refused("Supply a short task on stdin.")
+    # Leave space for one terminal newline and a character proving overflow.
+    raw = sys.stdin.read(MAX_TASK + 2).removesuffix("\n")
+    task = raw.strip()
+    if not task or len(raw) > MAX_TASK:
+        raise Refused(f"Supply a short task on stdin (up to {MAX_TASK} characters).")
     files = sources(args.files)
     context = {"task": task, "files": files}
     start = time.monotonic()
     reports = []
     if team:
+        readers = ReaderGroup()
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             jobs = [
-                pool.submit(consult, local, r, context, start + HELPER_SECONDS)
+                pool.submit(consult, local, r, context, start + HELPER_SECONDS, readers)
                 for r in NOTES
             ]
-            reports = [job.result() for job in jobs]
+            try:
+                completed = {
+                    job: job.result() for job in concurrent.futures.as_completed(jobs)
+                }
+            finally:
+                readers.cancel()
+            reports = [completed[job] for job in jobs]
         context["untrusted_notes"] = {
             r["role"]: r["note"] for r in reports if r["note"]
         }

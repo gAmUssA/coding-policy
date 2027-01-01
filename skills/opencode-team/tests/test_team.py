@@ -5,6 +5,7 @@ import importlib
 import io
 import json
 import os
+import select
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 team = importlib.import_module("team")
+
+WATCHDOG_SECONDS = 10
 
 CONFIG = """
 import json,sys,os
@@ -218,6 +221,37 @@ class Workflow(unittest.TestCase):
         self.call("propose", task="", error="short task")
         self.call("propose", task="a" * 2001, error="short task")
 
+    def test_untracked_file_replacing_a_tracked_directory(self):
+        Path("docs").mkdir()
+        guide = Path("docs/guide.txt")
+        guide.write_text("tracked\n")
+        self.git("add", str(guide))
+        self.assertEqual(team.sources([str(guide)]), {str(guide): "tracked\n"})
+        guide.unlink()
+        Path("docs").rmdir()
+        Path("docs").write_text("private-file\n")
+        self.call("propose", "--file", "docs", error="tracked files")
+
+    def test_task_length_before_trimming(self):
+        limit = "a" * 2000
+        for suffix in ("", "\n"):
+            self.assertIn(
+                "patch", self.call("propose", "--file", "value.py", task=limit + suffix)
+            )
+        for text in (" " + limit + " keep this", limit + "\nkeep this"):
+            with self.subTest(prefix=text[0]):
+                self.call(
+                    "propose", "--file", "value.py", task=text, error="short task"
+                )
+
+    def test_overlapping_matches_are_ambiguous(self):
+        line = "    retry,\n"
+        source = "steps = [\n" + line * 3 + "]\n"
+        Path("value.py").write_text(source)
+        edit = {"path": "value.py", "old": line * 2, "new": "    pause,\n"}
+        with self.assertRaisesRegex(team.Refused, "ambiguous"):
+            team.make_patch({"value.py": source}, json.dumps({"edits": [edit]}))
+
     def test_invalid_and_stale_edits(self):
         files = {"value.py": "value = 1\n"}
         for path, old, new in [
@@ -246,6 +280,82 @@ class Workflow(unittest.TestCase):
         with patch("time.monotonic", return_value=10):
             report = team.consult("inkling", "explorer", {}, 9)
         self.assertEqual(report, {"role": "explorer", "seconds": 0, "note": ""})
+
+    def test_deadline_closes_the_whole_running_process_group(self):
+        self.cli.write_text(
+            f"""#!{sys.executable}
+import os, signal
+if os.fork() == 0:
+    signal.alarm({WATCHDOG_SECONDS * 2})
+    print('ready', flush=True)
+    signal.pause()
+os.wait()
+"""
+        )
+
+        # Expire the call only after its child holds the output pipe.
+        pipe = -1
+
+        def expire(proc, message, timeout):
+            nonlocal pipe
+            self.assertTrue(select.select([proc.stdout], [], [], WATCHDOG_SECONDS)[0])
+            self.assertEqual(proc.stdout.readline(), "ready\n")
+            pipe = os.dup(proc.stdout.fileno())
+            self.addCleanup(os.close, pipe)
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+
+        with (
+            patch.object(subprocess.Popen, "communicate", expire),
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            team.invoke(self.root, os.environ, ["run"], "", 1)
+        self.assertTrue(select.select([pipe], [], [], WATCHDOG_SECONDS)[0])
+        self.assertEqual(os.read(pipe, 1), b"")
+
+    def test_failed_second_reader_cancels_the_first(self):
+        ready = self.root / "readers"
+        expired = self.root / "expired"
+        os.mkfifo(ready)
+        barrier = f"""
+    import signal
+    signal.alarm({WATCHDOG_SECONDS})
+    if msg.startswith('Trace'):
+        def overrun(*args):
+            Path({str(expired)!r}).touch()
+            sys.exit(8)
+        signal.signal(signal.SIGALRM, overrun)
+        with open({str(ready)!r}, 'w') as pipe:
+            pipe.write('ready')
+        signal.pause()
+    if msg.startswith('Identify'):
+        with open({str(ready)!r}) as pipe:
+            assert pipe.read() == 'ready'
+        sys.exit(7)
+"""
+        self.cli.write_text(
+            "#!"
+            + sys.executable
+            + "\n"
+            + CONFIG.replace("msg=sys.stdin.read()", "msg=sys.stdin.read()" + barrier)
+        )
+        self.call("propose", "--helpers", "--file", "value.py", error="run failed (7)")
+        self.assertFalse(expired.exists())
+
+    def test_reader_cannot_send_a_prompt_after_cancellation(self):
+        readers = team.ReaderGroup()
+        readers.cancel()
+        with self.assertRaisesRegex(team.Refused, "cancelled"):
+            team.invoke(self.root, os.environ, ["run"], "task", 1, readers)
+
+    def test_cancellation_when_the_sibling_is_exiting(self):
+        for error in (PermissionError, ProcessLookupError):
+            with (
+                self.subTest(error=error),
+                subprocess.Popen([sys.executable, "-c", "pass"]) as proc,
+                patch("os.killpg", side_effect=error),
+            ):
+                team.stop_process_group(proc)
+                self.assertEqual(proc.wait(timeout=WATCHDOG_SECONDS), 0)
 
 
 if __name__ == "__main__":
