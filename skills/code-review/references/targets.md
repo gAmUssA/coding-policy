@@ -21,7 +21,7 @@ For committed targets, use `git cat-file blob "$head:$file"` for context. Use `g
 
 A real path or ref named like an effort wins over the level. Prefixes such as `med`, `hig` and `xhi` are accepted before or after the target. A named target directs the review to that target alone.
 
-If a bare number also resolves to a local commit, branch or tag, the planner stops. Use the user's explicit intent to disambiguate or ask if it is unclear. Quote `'#123'` for a PR. Use `./123` for a path, `refs/heads/123` for a branch, `refs/tags/123` for a tag or the full commit ID with `^0` for a commit.
+If a bare number also names a local path, commit, branch or tag, the planner stops. Use the user's explicit intent to disambiguate or ask if it is unclear. Quote `'#123'` for a PR or `'!123'` for an MR. Use `./123` for a path, `refs/heads/123` for a branch, `refs/tags/123` for a tag or the full commit ID with `^0` for a commit.
 
 The helper omits common generated, vendored, lock and binary noise. An explicit directory becomes the root of the noise filter, so `build/` can be audited directly. Read restrictions still apply to the full path. The helper cannot classify all generated files or discover every secret. Keep security-relevant changes in scope where access permits. Never reveal secret values. Use literal repository-relative paths with `--deny`, including denied subtrees. For patterns you cannot represent safely, work from a permitted, already filtered input. If only exclusions remain, report the limitation.
 

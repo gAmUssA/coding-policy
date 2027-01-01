@@ -38,7 +38,19 @@ def git(*args: str, optional: bool = False) -> bytes:
     if proc.returncode:
         if optional and proc.returncode == 1:
             return b""
-        raise ValueError(f"git {args[0]} failed. Check the repository, revision and available history.")
+        # Git errors can include local paths and credential-bearing remote URLs.
+        diagnostic = proc.stderr.lower()
+        if b"dubious ownership" in diagnostic:
+            hint = "Verify repository ownership before reviewing."
+        elif b"not a git repository" in diagnostic:
+            hint = "Run from a Git repository root."
+        elif args[0] == "merge-base":
+            hint = "Check that the histories share an ancestor and that the clone has enough history."
+        elif b"bad object" in diagnostic or b"missing blob" in diagnostic:
+            hint = "Verify the revision and make the missing objects available."
+        else:
+            hint = "Check repository access, the revision and available history."
+        raise ValueError(f"git {args[0]} failed (exit {proc.returncode}). {hint}")
     return proc.stdout
 
 
@@ -262,9 +274,10 @@ def plan(options: argparse.Namespace) -> dict:
               "fix_requested": options.fix, "comment_requested": options.comment, "warnings": warnings}
     remote = remote_target(target)
     if remote:
-        if target.isdecimal() and Path(".git").exists() and revision(target):
-            raise ValueError(f"Ambiguous number. Use #{target} for the PR, a refs/heads/ or refs/tags/ "
-                             "name for a branch or tag, or the full commit ID followed by ^0.")
+        if target.isdecimal() and (denied(target, blocked) or os.path.lexists(target)
+                                   or (Path(".git").exists() and revision(target))):
+            raise ValueError(f"Ambiguous number. Use #{target} for the PR, ./{target} for a path, "
+                             "refs/heads/ or refs/tags/ for a branch or tag, or the full commit ID with ^0.")
         return {**result, "scope": remote, "has_diff": True}
     if git("rev-parse", "--show-prefix").strip():
         raise ValueError("Run plan from the repository root.")

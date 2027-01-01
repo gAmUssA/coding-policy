@@ -264,6 +264,27 @@ class Review(unittest.TestCase):
         self.call("select", data={"findings": []}, rc=1, error="missing field 'plan'")
         self.call("select", data={"plan": self.plan()}, rc=1, error="missing field 'findings'")
 
+    def test_numeric_file_and_directory_never_silently_request_a_remote_review(self):
+        self.write("123", "file")
+        self.write("2024/source.py", "directory")
+        for word, path in [("123", "123"), ("2024", "2024/source.py")]:
+            with self.subTest(word=word):
+                self.plan(word, "--comment", rc=1, error="./" + word)
+                self.assertEqual(self.files(self.plan("./" + word)), [path])
+                self.assertEqual(self.plan("#" + word)["scope"]["kind"], "github")
+                self.assertEqual(self.plan("!" + word)["scope"]["kind"], "gitlab")
+
+    def test_git_failure_names_the_cause_without_exposing_raw_stderr(self):
+        stub = self.repo / "git"
+        stub.write_text("#!/bin/sh\necho 'fatal: detected dubious ownership of PRIVATE_TEXT' >&2\nexit 128\n")
+        stub.chmod(0o700)
+        self.env["PATH"] = str(self.repo)
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "plan"], cwd=self.repo,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("ownership", result.stderr)
+        self.assertNotIn("PRIVATE_TEXT", result.stderr)
+
     def test_verdicts_and_exact_duplicates_never_merge_independent_bugs(self):
         one = issue()
         two = issue(summary="Empty data crashes.", trigger="An empty list triggers an index error.")
