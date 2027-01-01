@@ -24,7 +24,7 @@ code-review [low|medium|high|xhigh|max] [target] [--max-findings N|all|default] 
 Set `CODE_REVIEW_DIR` to the directory containing this installed SKILL.md. Run from the consumer repository root. Append the requested arguments as separate literal arguments. Pass `--deny PATH` for each read-denied file or directory. Never run a helper over a scope it cannot safely access.
 
 ```bash
-uv run --no-project --no-python-downloads --python '>=3.11' python "${CODE_REVIEW_DIR:?}/scripts/review_workflow.py" plan
+uv run --no-project --no-python-downloads --python '>=3.11' python -B "${CODE_REVIEW_DIR:?}/scripts/review_workflow.py" plan
 ```
 
 Both helper commands write JSON to stdout and diagnostics to stderr. Exit 0 returns a result, 1 means unavailable or invalid evidence, and 2 means invalid arguments. Neither command edits files, fetches remote data, dispatches agents or posts findings. On error, resolve the input or report the limitation and finish here.
@@ -56,7 +56,7 @@ Proceed immediately to Step 5.
 Follow `skills/code-review/references/results.md` to combine occurrences and apply visibility, limits and line anchors. For candidates, feed the selection input as JSON on stdin.
 
 ```bash
-uv run --no-project --no-python-downloads --python '>=3.11' python "${CODE_REVIEW_DIR:?}/scripts/review_workflow.py" select
+uv run --no-project --no-python-downloads --python '>=3.11' python -B "${CODE_REVIEW_DIR:?}/scripts/review_workflow.py" select
 ```
 
 Lead with findings in severity order. Give file and line, impact, trigger and a concrete fix or confirmation step. Distinguish plausible findings. Keep Coding Policy's blocking and advisory classifications under `rules/review-severity.md`. Include the reviewed scope, material warnings and limits. Only a complete review without visible issues may report a clean result.

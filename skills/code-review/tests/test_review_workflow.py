@@ -49,7 +49,7 @@ class Review(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def call(self, *args, data=None, rc=0, error=None):
-        result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.repo, env=self.env,
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), *args], cwd=self.repo, env=self.env,
                                 input=json.dumps(data), capture_output=True, text=True)
         self.assertEqual(result.returncode, rc, result.stderr)
         if rc:
@@ -104,6 +104,19 @@ class Review(unittest.TestCase):
         self.assertCountEqual(self.files(plan), [f"src/{i}.py" for i in range(32)])
         self.assertIn("app.py", self.files(self.plan(".")))
         self.assertEqual(self.files(self.plan("app.py")), ["app.py"])
+
+    def test_named_directory_is_an_audit_root_but_exclusions_still_apply_inside(self):
+        for root in ("build", "vendor/lib"):
+            for name in ("tool.py", "private.py", "dist/copied.py", "bundle.min.js"):
+                self.write(f"{root}/{name}", "sample")
+        self.commit("Build scripts and vendor sources")
+        self.assertNotIn("build/tool.py", self.files(self.plan(".")))
+        for root in ("build", "vendor/lib"):
+            self.write(f"{root}/.env", "sample")
+            result = self.plan(root + "/", "--deny", f"{root}/private.py")
+            self.assertEqual(self.files(result), [f"{root}/tool.py"])
+            self.assertEqual(self.files(self.plan(f"{root}/tool.py")), [f"{root}/tool.py"])
+            self.assertEqual(self.files(self.plan(f"{root}/bundle.min.js")), [f"{root}/bundle.min.js"])
 
     def test_branch_tag_commit_and_ranges_leave_checkout_untouched(self):
         self.git("switch", "-qc", "topic")

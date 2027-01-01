@@ -5,7 +5,7 @@ status: completed
 type: feature
 priority: normal
 created_at: 2027-01-01T15:51:02Z
-updated_at: 2027-01-01T16:24:11Z
+updated_at: 2027-01-01T16:35:02Z
 ---
 
 Adapt eamodio/code-review-skill to the plugin, preserve attribution and integrate with existing review and release rules.
@@ -21,7 +21,7 @@ Source [eamodio/code-review-skill](https://github.com/eamodio/code-review-skill/
 
 ## Evidence
 
-Twenty CLI tests passed. Disposable repositories covered net staged, unstaged and untracked changes, direct directory reviews, history, default-branch checks, denied reads, symlinks, protected findings and partial reports. Deliberately failing cases caught a flag abbreviation that enabled fixes, a new repo without HEAD and a remote URL outside a checkout.
+Twenty-one CLI tests passed. Disposable repositories covered net staged, unstaged and untracked changes, direct directory reviews, history, default-branch checks, denied reads, symlinks, protected findings and partial reports. Deliberately failing cases caught a flag abbreviation that enabled fixes, a new repo without HEAD and a remote URL outside a checkout.
 
 Read PR #279 through GitHub and inspected its patch. A synthetic draft pinned to 85448c49 mapped a deletion and addition at line 23 to opposite sides, kept context at line 22 inline and put line 1 in the body. No review was posted. GitLab number and URL handling was exercised with fixtures. glab is unavailable locally.
 
@@ -38,3 +38,7 @@ Added the code-review skill, five references, portable plan and selection comman
 - [x] Resolve numeric Git and PR ambiguity, improve selection errors and align the explicit-action wording.
 
 On this repository `6762572` resolved to a Git commit but the original planner picked a GitHub request. The corrected planner stops with disambiguation options. Explicit `#6762572` resolves as a PR and the full object ID with `^0` resolves as a commit. The action flag, JSON diagnostics and numeric-target tests all passed. The helper is executable.
+
+- [x] Honor direct audits of source directories named build or vendor while preserving exclusions below the target.
+
+A fixture reproduced the empty plan for build/ before the correction. The new test covers explicit build/ and vendor/lib/ roots, a named generated file, nested noise, denied paths and the repository-wide exclusion. Finding selection and GitHub draft formatting now live in a separate pure module. The hosted Linux log on the prior head confirmed discovery, and the README declares Python 3.11+.

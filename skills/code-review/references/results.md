@@ -39,4 +39,4 @@ Pass one JSON object to `select` on stdin. Supply the `plan` result from the sam
 
 Use the severity in words and give the location and evidence in two or three sentences. In a policy or Rex review honor the governing report format, including `blocking` or `advisory`, evidence and rule citations. Do not equate an effort label with a merge verdict. Only shown findings are eligible for any subsequent action. Never list or count hidden findings as skipped.
 
-For a completed, clean review, a short “Code review found no issues” is sufficient with the scope and any required status. State when this was a solo verification pass. `github_review` is an optional draft payload described in `skills/code-review/references/posting.md`. Its presence never authorizes submission.
+For a completed, clean review, a short “Code review found no issues” is sufficient with the scope and any required status. State when this was a solo verification pass. A `github_review` draft never authorizes submission.
