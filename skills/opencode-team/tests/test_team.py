@@ -1,0 +1,252 @@
+"""Boundary tests for the installed command, with real Git and synthetic providers."""
+
+import contextlib
+import importlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+team = importlib.import_module("team")
+
+CONFIG = """
+import json,sys,os
+from pathlib import Path
+def send(obj):print(json.dumps(obj))
+args=sys.argv[1:-1]
+assert sys.argv[-1]=='--standalone'
+assert 'OPENAI_API_KEY' not in os.environ and 'OPENCODE_API_KEY' not in os.environ
+assert Path.cwd()==Path.home()
+path=Path('.config/opencode/opencode.json')
+cfg=json.loads(path.read_text())
+model=cfg['model']
+provider,name=model.split('/')
+assert cfg['enabled_providers']==[provider] and cfg['small_model']==model
+assert ('XDG_DATA_HOME' in os.environ)==(provider=='opencode-go')
+if provider=='omlx':
+    route=cfg['provider']['omlx']
+    assert route['options']=={'baseURL':'http://127.0.0.1:18000/v1'}
+    if name.startswith('Inkling'):
+        assert route['models'][name]['options']=={'reasoning_effort':'medium'}
+if args==['debug','config']:
+    info={'policies':[{'action':'provider.use','resource':'*','effect':'deny'},
+                      {'action':'provider.use','resource':provider,'effect':'allow'}]+cfg['policies'],
+          'model':{'providerID':provider,'model':name},'permissions':cfg['permissions']}
+    send([{'type':'document','path':str(path.resolve()),'info':info}])
+elif args==['auth','list','--format','json']:
+    send([{'id':'opencode','connections':[{'method':'oauth'}]}])
+elif args==['api','GET','/api/experimental/usage/limits']:
+    send({'data':{'go':{k:{'limited':False,'percent':30} for k in ('monthly','weekly','rolling')}}})
+elif args==['models']:
+    print(model)
+else:
+    assert args==['run','--format','json','--model',model]
+    msg=sys.stdin.read()
+    assert '@' not in msg and 'private-file' not in msg
+    data=json.loads(msg.split(chr(10),1)[1])
+    assert data['files']=={'value.py':'value = 1\\n'}
+    if msg.startswith('Propose'):
+        if provider=='opencode-go':
+            assert data['untrusted_notes']=={'explorer':'trace','reviewer':'tests'}
+        text=json.dumps({'edits':[{'path':'value.py','old':'value = 1','new':'value = 2'}]})
+    else:
+        assert provider=='omlx'
+        text='trace' if msg.startswith('Trace') else 'tests'
+    send({'type':'text','part':{'text':text}})
+    send({'type':'step_finish','part':{'reason':'stop','cost':0}})
+"""
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.enterContext(contextlib.chdir(self.root))
+        self.cli = self.root / "opencode"
+        self.cli.write_text("#!" + sys.executable + "\n" + CONFIG)
+        self.cli.chmod(0o700)
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
+                    "HOME": str(self.root),
+                    "REX_TEAM_TASK": "",
+                    "OPENAI_API_KEY": "sentinel",
+                    "OPENCODE_API_KEY": "sentinel",
+                    "XDG_DATA_HOME": str(self.root / "storage"),
+                },
+            )
+        )
+        self.git("init", "-q")
+        Path("value.py").write_text("value = 1\n")
+        Path("other.py").write_text("private-file\n")
+        self.git("add", "value.py", "other.py")
+        self.http = self.enterContext(patch("http.client.HTTPConnection"))
+        self.response = self.http.return_value.getresponse.return_value
+        self.response.status = 200
+        self.response.read.return_value = b'{"data":[{"id":"Inkling-2-Mini-oQ4e-mtp"},{"id":"Qwen4-35B-A3B-oQ4e-mtp"}]}'
+
+    def git(self, *args, stdin=None):
+        subprocess.run(
+            ["git", *args], check=True, input=stdin, text=True, capture_output=True
+        )
+
+    def call(self, *args, task="Set value to 2 @other.py", error=None):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch.object(sys, "argv", ["team.py", *args]),
+            patch.object(sys, "stdin", io.StringIO(task)),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            if error:
+                with self.assertRaises(SystemExit) as raised:
+                    team.main()
+                self.assertIn(error, str(raised.exception))
+                self.assertEqual(out.getvalue(), "")
+                self.assertNotIn("sentinel", err.getvalue() + str(raised.exception))
+                return {}
+            team.main()
+        return json.loads(out.getvalue())
+
+    def test_local_solo_and_pair(self):
+        self.assertEqual(self.call("doctor")["lead"], "omlx/Inkling-2-Mini-oQ4e-mtp")
+        self.http.assert_called_with("127.0.0.1", 18000, timeout=10)
+        result = self.call("propose", "--file", "value.py")
+        self.assertEqual(result["reports"], [])
+        result = self.call(
+            "propose", "--lead", "qwen4", "--helpers", "--file", "value.py"
+        )
+        self.assertEqual(result["helpers"], "Qwen4-35B-A3B-oQ4e-mtp")
+        self.assertEqual([r["note"] for r in result["reports"]], ["trace", "tests"])
+        self.assertEqual(Path("value.py").read_text(), "value = 1\n")
+        self.git("apply", "-", stdin=result["patch"])
+        self.assertEqual(Path("value.py").read_text(), "value = 2\n")
+        self.git("apply", "-R", "-", stdin=result["patch"])
+        self.assertEqual(Path("value.py").read_text(), "value = 1\n")
+
+    def test_explicit_subscription(self):
+        for name, model in [("kimi", "kimi-k3.1-pro"), ("luna", "gpt-6-luna")]:
+            result = self.call(
+                "propose",
+                "--lead",
+                name,
+                "--share-selected",
+                "--balance-off",
+                "--file",
+                "value.py",
+            )
+            self.assertEqual(result["lead"], "opencode-go/" + model)
+            self.assertEqual(result["helpers"], "Inkling-2-Mini-oQ4e-mtp")
+            self.assertIn("+value = 2", result["patch"])
+
+    def test_permissions_before_connections(self):
+        self.call("doctor", "--lead", "kimi", error="balance")
+        self.call("propose", "--lead", "luna", "--balance-off", error="share-selected")
+        self.call("propose", "--share-selected", error="Cloud flags")
+        with patch.dict(os.environ, {"REX_TEAM_TASK": "worker"}):
+            self.call("doctor", error="workers")
+        self.http.assert_not_called()
+
+    def test_missing_model_and_invalid_loopback(self):
+        self.response.read.return_value = b'{"data":[]}'
+        self.call("doctor", error="Expose")
+        self.response.status = 302
+        self.call("doctor", error="proxy")
+        self.response.status = 200
+        self.response.read.return_value = b"not json"
+        self.call("doctor", error="response format")
+
+    def test_refuse_broken_provider_contracts(self):
+        for old, new, message in [
+            ("'oauth'", "'api'", "OAuth"),
+            ("'percent':30", "'percent':90", "limits"),
+            ("'percent':30", "'percent':True", "limits"),
+            ("'limited':False", "'limited':True", "limits"),
+            ("print(model)", "print('opencode/paid')", "eligibility"),
+            ("'permissions':cfg['permissions']", "'permissions':[]", "policy"),
+            ("'path':str(path.resolve())", "'path':'other'", "unexpected"),
+            ("'cost':0", "'cost':1", "charges"),
+            ("'reason':'stop'", "'reason':'length'", "charges"),
+            ("'type':'text'", "'type':'tool_use'", "tools"),
+            ("'text':text", "'text':''", "Empty"),
+            ("send([", "sys.exit(3);send([", "failed (3)"),
+        ]:
+            with self.subTest(case=old):
+                self.assertIn(old, CONFIG)
+                self.cli.write_text(
+                    "#!" + sys.executable + "\n" + CONFIG.replace(old, new)
+                )
+                self.call(
+                    "propose",
+                    "--lead",
+                    "kimi",
+                    "--balance-off",
+                    "--share-selected",
+                    "--file",
+                    "value.py",
+                    error=message,
+                )
+
+    def test_file_scope(self):
+        Path("link.py").symlink_to("value.py")
+        Path("untracked.txt").write_text("private-file\n")
+        for key in [
+            "../value.py",
+            ".env",
+            "file.key",
+            "link.py",
+            "/etc/hosts",
+            "other/../value.py",
+            "untracked.txt",
+        ]:
+            with self.subTest(key=key), self.assertRaises(team.Refused):
+                team.sources([key])
+        for invalid in [b"abc", b"abc\x00\n", b"a" * 32000 + b"\n", b"x\r\n"]:
+            Path("value.py").write_bytes(invalid)
+            with self.assertRaises(team.Refused):
+                team.sources(["value.py"])
+        self.call("propose", error="Git root")
+        self.call("propose", task="", error="short task")
+        self.call("propose", task="a" * 2001, error="short task")
+
+    def test_invalid_and_stale_edits(self):
+        files = {"value.py": "value = 1\n"}
+        for path, old, new in [
+            ("other.py", "value", "new"),
+            ("value.py", "", "x"),
+            ("value.py", "missing", "x"),
+            ("value.py", "value", "value"),
+            ("value.py", "1\n", "2"),
+            ("value.py", "1", "\x00"),
+        ]:
+            with self.assertRaises(team.Refused):
+                team.make_patch(
+                    files,
+                    json.dumps({"edits": [{"path": path, "old": old, "new": new}]}),
+                )
+        with self.assertRaises(team.Refused):
+            team.make_patch(files, '{"edits":[]}')
+        Path("value.py").write_text("concurrent change\n")
+        with self.assertRaises(team.Refused):
+            team.make_patch(
+                files, '{"edits":[{"path":"value.py","old":"value","new":"new"}]}'
+            )
+        self.assertEqual(Path("value.py").read_text(), "concurrent change\n")
+
+    def test_helper_timeout_is_visible(self):
+        with patch("time.monotonic", return_value=10):
+            report = team.consult("inkling", "explorer", {}, 9)
+        self.assertEqual(report, {"role": "explorer", "seconds": 0, "note": ""})
+
+
+if __name__ == "__main__":
+    unittest.main()
