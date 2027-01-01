@@ -355,6 +355,18 @@ class Workflow(unittest.TestCase):
             report = team.consult("inkling", "explorer", {}, 9)
         self.assertEqual(report, {"role": "explorer", "seconds": 0, "note": ""})
 
+    def test_lead_still_checks_a_case_when_both_readers_time_out(self):
+        fixture = CONFIG.replace(
+            "assert data['untrusted_notes']==expected",
+            "assert data['untrusted_notes']=={}",
+        )
+        self.cli.write_text("#!" + sys.executable + "\n" + fixture)
+        with patch.object(team, "HELPER_SECONDS", 0):
+            result = self.call("propose", "--helpers", "--file", "value.py")
+        self.assertEqual([r["note"] for r in result["reports"]], ["", ""])
+        self.assertEqual(result["verification"]["path"], "value.py")
+        self.assertEqual((self.root / "calls").read_text().splitlines(), ["Propose"])
+
     def test_deadline_closes_the_whole_running_process_group(self):
         for parent_exits in (False, True):
             with self.subTest(parent_exits=parent_exits):
