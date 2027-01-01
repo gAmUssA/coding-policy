@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.6.1 — 2027-01-01
+
+### Fixed
+
+- **OpenCode Team** checks exact tracked file names, rejects overlapping matches and refuses oversized tasks before they lose instructions. A failed reader stops its sibling. The guide clarifies Go reader use and the CLI distinguishes argument errors from refused requests.
+
 ## 4.6.0 — 2027-01-01
 
 ### Added
