@@ -67,6 +67,7 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one
 
 | Skill | Description |
 |-------|-------------|
+| [ci-audit](skills/ci-audit/SKILL.md) | On request, measure GitHub Actions wait time and runner minutes. Find repeated work and rank up to three experiments with coverage checks. |
 | [release](skills/release/SKILL.md) | Ship a branch: readiness checks, PR, local or hosted policy review plus the advisory Claude quality lane, watch to a verdict, address feedback, merge on green, cleanup, and publish confirmation for plugin repos. |
 | [onboard-repo](skills/onboard-repo/SKILL.md) | Install or update guidance with ACR. Opt into local Rex or hosted Codex PR review or a web launch check separately. Refresh templates without rotating credentials. |
 | [design-dashboards](skills/design-dashboards/SKILL.md) | Design or review a dashboard around a decision. Use the [guide](skills/design-dashboards/references/dashboard-design-principles.md) for chart choices, comparison baselines and stale data. |
