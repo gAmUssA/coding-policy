@@ -15,7 +15,7 @@ Process steps in order. Do not skip ahead.
 
 Work in the current session. Effort controls depth. A Rex worker follows its assigned target, write limits and report format. Never dispatch from a review or claim an independent check you performed yourself. Keep this review separate from `rules/ci-safety.md` and the release watcher.
 
-Use the user's explicit target and flags. With no target, review the current branch plus local changes. A path, including `.`, requests a direct audit.
+Use the user's explicit target and flags. Map an equivalent explicit request to fix or post to `--fix` or `--comment`. With no target, review the current branch plus local changes. A path, including `.`, requests a direct audit.
 
 ```text
 code-review [low|medium|high|xhigh|max] [target] [--max-findings N|all|default] [--include-nits] [--include-pre-existing] [--fix] [--comment]
@@ -61,7 +61,7 @@ uv run --no-project --no-python-downloads --python '>=3.11' python "${CODE_REVIE
 
 Lead with findings in severity order. Give file and line, impact, trigger and a concrete fix or confirmation step. Distinguish plausible findings. Keep Coding Policy's blocking and advisory classifications under `rules/review-severity.md`. Include the reviewed scope, material warnings and limits. Only a complete review without visible issues may report a clean result.
 
-Without explicit action flags, finish here. On a partial review stop before any action. For `--comment` proceed immediately to Step 6. For `--fix` alone proceed immediately to Step 7.
+Without explicit action flags or an equivalent explicit request, finish here. On a partial review stop before any action. For `--comment` proceed immediately to Step 6. For `--fix` alone proceed immediately to Step 7.
 
 ## Step 6 — Post the requested feedback
 

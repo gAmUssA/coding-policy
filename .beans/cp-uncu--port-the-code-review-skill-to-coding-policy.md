@@ -5,7 +5,7 @@ status: completed
 type: feature
 priority: normal
 created_at: 2027-01-01T15:51:02Z
-updated_at: 2027-01-01T16:13:38Z
+updated_at: 2027-01-01T16:24:11Z
 ---
 
 Adapt eamodio/code-review-skill to the plugin, preserve attribution and integrate with existing review and release rules.
@@ -21,7 +21,7 @@ Source [eamodio/code-review-skill](https://github.com/eamodio/code-review-skill/
 
 ## Evidence
 
-Eighteen CLI tests passed. Disposable repositories covered net staged, unstaged and untracked changes, direct directory reviews, history, default-branch checks, denied reads, symlinks, protected findings and partial reports. Deliberately failing cases caught a flag abbreviation that enabled fixes, a new repo without HEAD and a remote URL outside a checkout.
+Twenty CLI tests passed. Disposable repositories covered net staged, unstaged and untracked changes, direct directory reviews, history, default-branch checks, denied reads, symlinks, protected findings and partial reports. Deliberately failing cases caught a flag abbreviation that enabled fixes, a new repo without HEAD and a remote URL outside a checkout.
 
 Read PR #279 through GitHub and inspected its patch. A synthetic draft pinned to 85448c49 mapped a deletion and addition at line 23 to opposite sides, kept context at line 22 inline and put line 1 in the body. No review was posted. GitLab number and URL handling was exercised with fixtures. glab is unavailable locally.
 
@@ -32,3 +32,9 @@ The skill validator, plugin checks and ACR verification passed. Separate consume
 ## Summary of Changes
 
 Added the code-review skill, five references, portable plan and selection commands, tests and the MIT notice. Registered it for ACR and native clients. [ADR 0082](../docs/adr/0082-portable-code-review.md) explains the solo execution model. Review defaults to local findings. Fixing and posting require explicit user intent.
+
+## PR #283
+
+- [x] Resolve numeric Git and PR ambiguity, improve selection errors and align the explicit-action wording.
+
+On this repository `6762572` resolved to a Git commit but the original planner picked a GitHub request. The corrected planner stops with disambiguation options. Explicit `#6762572` resolves as a PR and the full object ID with `^0` resolves as a commit. The action flag, JSON diagnostics and numeric-target tests all passed. The helper is executable.

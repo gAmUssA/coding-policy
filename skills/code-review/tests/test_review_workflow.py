@@ -48,12 +48,14 @@ class Review(unittest.TestCase):
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD")
 
-    def call(self, *args, data=None, rc=0):
+    def call(self, *args, data=None, rc=0, error=None):
         result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.repo, env=self.env,
                                 input=json.dumps(data), capture_output=True, text=True)
         self.assertEqual(result.returncode, rc, result.stderr)
         if rc:
             self.assertTrue(result.stderr)
+            if error:
+                self.assertIn(error, result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             self.assertEqual(result.stdout, "")
             return {}
@@ -232,6 +234,22 @@ class Review(unittest.TestCase):
         self.assertEqual(gl["scope"]["project"], "team/group/repo")
         self.assertNotIn("guidance", gl)
         self.plan("https://github.com/../repo/pull/1", rc=1)
+
+    def test_a_number_with_a_local_revision_requires_a_choice(self):
+        self.write("new.py", "new")
+        tip = self.commit("Topic")
+        self.git("tag", "2024")
+        self.git("branch", "4417290")
+        for word, ref in [("2024", "refs/tags/2024"), ("4417290", "refs/heads/4417290")]:
+            with self.subTest(word=word):
+                self.plan(word, "--comment", rc=1, error="#" + word)
+                self.assertEqual(self.plan("#" + word)["scope"]["kind"], "github")
+                self.assertEqual(self.plan(ref)["scope"]["head"], tip)
+        self.assertEqual(self.plan("!2024")["scope"]["kind"], "gitlab")
+
+    def test_incomplete_selection_identifies_the_missing_field(self):
+        self.call("select", data={"findings": []}, rc=1, error="missing field 'plan'")
+        self.call("select", data={"plan": self.plan()}, rc=1, error="missing field 'findings'")
 
     def test_verdicts_and_exact_duplicates_never_merge_independent_bugs(self):
         one = issue()

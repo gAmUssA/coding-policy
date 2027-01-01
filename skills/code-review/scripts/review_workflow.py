@@ -150,6 +150,7 @@ def blobs(commit: str, names: list[str], warnings: list[str]) -> dict[str, tuple
             result[raw.decode()] = oid.decode(), int(size)
     return result
 
+
 def local_target(target: str, default: str, blocked: list[str], warnings: list[str]) -> tuple[dict, set[str]]:
     path = safe_path(target) if target else ""
     if path and denied(path, blocked):
@@ -270,6 +271,9 @@ def plan(options: argparse.Namespace) -> dict:
               "fix_requested": options.fix, "comment_requested": options.comment, "warnings": warnings}
     remote = remote_target(target)
     if remote:
+        if target.isdecimal() and Path(".git").exists() and revision(target):
+            raise ValueError(f"Ambiguous number. Use #{target} for the PR, a refs/heads/ or refs/tags/ "
+                             "name for a branch or tag, or the full commit ID followed by ^0.")
         return {**result, "scope": remote, "has_diff": True}
     if git("rev-parse", "--show-prefix").strip():
         raise ValueError("Run plan from the repository root.")
@@ -285,6 +289,7 @@ def plan(options: argparse.Namespace) -> dict:
     return {**result, "scope": scope, "has_diff": has_diff, "guidance": rules,
             "groups": [paths[i:i + GROUP_SIZE] for i in range(0, len(paths), GROUP_SIZE)],
             "untracked": sorted(new.intersection(paths)), "skipped": skipped}
+
 
 def anchor(patch: str, line: int, side: str) -> bool:
     """Check a single GitHub file patch. A truncated hunk must fall back to the body."""
@@ -422,7 +427,11 @@ def main() -> int:
     try:
         result = plan(options) if options.action == "plan" else select(json.load(sys.stdin))
         print(json.dumps(result, allow_nan=False))
-    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+    except KeyError as exc:
+        print(f"code-review: missing field {exc}. Supply the plan and verified findings as JSON on stdin.",
+              file=sys.stderr)
+        return 1
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError) as exc:
         print(f"code-review: {exc}", file=sys.stderr)
         return 1
     return 0
