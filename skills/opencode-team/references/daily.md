@@ -58,6 +58,20 @@ printf '%s\n' 'Round each invoice line to cents before summing.' |
 
 For an approved public task, run `coding_policy_team doctor --lead kimi --balance-off` first. For the proposal replace `--helpers` with `--lead kimi --balance-off --share-selected`. Never pass `--share-selected` for unapproved content. Neither route reads the rest of the repository into the prompt. Temporary configurations deny model tools. If a reader times out its note is empty. The lead still works within the shared time budget. A reader error cancels its sibling and stops the request.
 
+## Read an assisted result
+
+The two readers run in parallel. Each reports one claim in `reports[]`. The `note` gives the trigger and evidence. The `check` suggests a small example that can settle it. A timeout leaves an empty `note` with no confidence or check.
+
+| Reader confidence | How to use it |
+|---|---|
+| `CONFIRMED` | Trace the reported failure against the selected code. |
+| `PLAUSIBLE` | Check the missing fact before acting on the risk. |
+| `REFUTED` | Keep the reason in the report. The driver omits the claim from the lead's input. |
+
+In the same reply as its edits, the lead checks one case by inspection. Read `verification.path`, `verification.case` and `verification.expected`. The driver checks that the path changed and the descriptions contain text. Only running the case can establish the observed result. A malformed report or missing verification stops the proposal. Solo requests retain the original response without `verification`.
+
+For example, a retry after a lost acknowledgement can call a provider twice. Check whether the provider recorded only one receipt. A second network call alone cannot establish a duplicate delivery.
+
 ## Review, test and undo
 
 After a successful proposal, extract the patch with [jq](https://jqlang.org/). Read it before applying it. Confirm only the intended files and lines are present.
