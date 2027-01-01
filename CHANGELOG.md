@@ -5,6 +5,16 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.7.0 — 2027-01-01
+
+### Added
+
+- **OpenCode Team** pairs each reader claim with confidence and a concrete check. The lead supplies one verification case in its existing reply. See ADR 0084.
+
+### Fixed
+
+- **Reader cancellation** preserves the first failure when the operating system refuses a process group signal.
+
 ## 4.6.1 — 2027-01-01
 
 ### Fixed
