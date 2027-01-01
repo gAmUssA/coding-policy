@@ -65,9 +65,12 @@ Review the plugin hooks with `/hooks` in Codex, then start a new thread. Use one
 
 ### Skills
 
+For OpenCode, see [setup and daily use](skills/opencode-team/references/daily.md). The helper uses Python 3.11+ and the standard library.
+
 | Skill | Description |
 |-------|-------------|
 | [code-review](skills/code-review/SKILL.md) | Review local changes, Git revisions, a PR, an MR or a path. Choose `low` through `max` effort. Report locally by default. Request `--fix` or `--comment` explicitly. [Adapted from Eric Amodio's skill](skills/code-review/NOTICE.md). |
+| [opencode-team](skills/opencode-team/SKILL.md) | Check oMLX and request a patch for selected files. Use Inkling solo, ask two local readers or choose a Go subscription lead. |
 | [ci-audit](skills/ci-audit/SKILL.md) | On request, measure GitHub Actions wait time and runner minutes. Find repeated work and rank up to three experiments with coverage checks. |
 | [release](skills/release/SKILL.md) | Ship a branch: readiness checks, PR, local or hosted policy review plus the advisory Claude quality lane, watch to a verdict, address feedback, merge on green, cleanup, and publish confirmation for plugin repos. |
 | [onboard-repo](skills/onboard-repo/SKILL.md) | Install or update guidance with ACR. Opt into local Rex or hosted Codex PR review or a web launch check separately. Refresh templates without rotating credentials. |

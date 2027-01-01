@@ -6,6 +6,8 @@ For a requested CI performance review, use `Skill(skill: "ci-audit")`. Keep it o
 
 When asked for Coding Policy's code review, use `Skill(skill: "code-review")`. Preserve independent policy and quality review gates.
 
+For an explicit OpenCode team request, use `Skill(skill: "opencode-team")`. Keep the current agent as the sole checkout writer.
+
 @../rules/commit-conventions.md
 @../rules/sync-before-work.md
 @../rules/testing-standards.md
