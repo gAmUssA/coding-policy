@@ -163,5 +163,7 @@ artifacts:
       path: skills/design-dashboards
     - id: live-code
       path: skills/live-code
+    - id: ci-audit
+      path: skills/ci-audit
     - id: rex-teamlead
       path: skills/rex-teamlead

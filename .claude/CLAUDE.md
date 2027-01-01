@@ -2,6 +2,8 @@
 
 This repo IS `gamussa/coding-policy`. The rule files below are the source-of-truth plugin content, imported directly so the maintainer always reads and edits the live versions, never a generated copy.
 
+For a requested CI performance review, use `Skill(skill: "ci-audit")`. Keep it out of routine releases.
+
 @../rules/commit-conventions.md
 @../rules/sync-before-work.md
 @../rules/testing-standards.md
