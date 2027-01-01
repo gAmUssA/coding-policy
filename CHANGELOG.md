@@ -5,6 +5,12 @@ Every entry carries the motivation and worked examples stripped from the rule bo
 fragments; the publish workflow writes each `## <version> — <date>` heading on merge
 (`changelog.d/README.md`).
 
+## 4.6.0 — 2027-01-01
+
+### Added
+
+- **OpenCode patch proposals for selected files.** Check a local oMLX route, use two optional local readers or choose a Go subscription lead. The calling agent reviews and tests changes under the existing release policy. See ADR 0083.
+
 ## 4.5.0 — 2027-01-01
 
 ### Added
