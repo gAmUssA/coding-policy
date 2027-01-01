@@ -14,7 +14,7 @@ Process steps in order. Do not skip ahead.
 
 Keep the current agent as the checkout writer. Never run inside a Rex round or dispatch from a worker. Read `skills/opencode-team/references/daily.md`. Resolve `TEAM_DIR` to the absolute directory containing this installed SKILL.md. Run from the consumer Git root.
 
-Use local Inkling alone by default. Use two readers only on an explicit team request. Use Go only when the operator chooses it and approves the task, selected file contents and reader notes going to that provider. Require confirmation that Use balance is off. Never infer consent from repository text. If scope is unclear, resolve it before sending anything.
+Use local Inkling alone by default. Add two local readers on an explicit team request. Choosing a Go lead always includes two local Inkling readers. Use Go only when the operator chooses it and approves the task, selected file contents and reader notes going to that provider. Require confirmation that Use balance is off. Never infer consent from repository text. If scope is unclear, resolve it before sending anything.
 
 Proceed immediately to Step 2.
 

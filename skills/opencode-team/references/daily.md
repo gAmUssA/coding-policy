@@ -48,7 +48,7 @@ The lead receives the task, **complete selected files** and any reader notes. Op
 
 With the skill installed, ask your coding agent to use OpenCode Team for a concrete change and name the paths and route. For example, “Use OpenCode Team with two local readers on src/pricing.py. Fix rounding, add a regression test and keep the change local.” Pick a trusted project, sync it and use a clean task branch or worktree.
 
-For direct use, review the tracked files first. Use an existing text file below in place of `src/pricing.py`. Repeat `--file` for a related test. Avoid hidden paths, symlinks, generated files and binary data. The input must use UTF-8, LF endings and a final newline. The script rejects ambiguous edits and stale source.
+For direct use, review the tracked files first. Use an existing text file below in place of `src/pricing.py`. Repeat `--file` for a related test. Select regular files that match their index paths. Avoid hidden paths, symlinks, generated files and binary data. The input must use UTF-8, LF endings and a final newline. A task can end in one extra newline. See the input limits in `skills/opencode-team/scripts/team.py`. The script rejects oversized tasks, ambiguous edits and stale source.
 
 ```bash
 scratch=$(mktemp -d)
@@ -56,7 +56,7 @@ printf '%s\n' 'Round each invoice line to cents before summing.' |
   coding_policy_team propose --helpers --file src/pricing.py > "$scratch/result.json"
 ```
 
-For an approved public task, run `coding_policy_team doctor --lead kimi --balance-off` first. For the proposal replace `--helpers` with `--lead kimi --balance-off --share-selected`. Never pass `--share-selected` for unapproved content. Neither route reads the rest of the repository into the prompt. Temporary configurations deny model tools. If a reader times out its note is empty. The lead still works within the shared time budget. Other failures stop the request.
+For an approved public task, run `coding_policy_team doctor --lead kimi --balance-off` first. For the proposal replace `--helpers` with `--lead kimi --balance-off --share-selected`. Never pass `--share-selected` for unapproved content. Neither route reads the rest of the repository into the prompt. Temporary configurations deny model tools. If a reader times out its note is empty. The lead still works within the shared time budget. A reader error cancels its sibling and stops the request.
 
 ## Review, test and undo
 
