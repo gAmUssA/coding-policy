@@ -155,8 +155,8 @@ def stop_process_group(proc):
     except ProcessLookupError:
         return
     except PermissionError:
-        # macOS can report EPERM while the sibling is being reaped.
-        proc.wait(timeout=1)
+        # macOS can refuse a group signal during exit. kill checks the child first.
+        proc.kill()
 
 
 class ReaderGroup:

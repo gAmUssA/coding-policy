@@ -282,13 +282,24 @@ class Workflow(unittest.TestCase):
         self.assertEqual(report, {"role": "explorer", "seconds": 0, "note": ""})
 
     def test_deadline_closes_the_whole_running_process_group(self):
+        for parent_exits in (False, True):
+            with self.subTest(parent_exits=parent_exits):
+                self.check_group_timeout(parent_exits)
+
+    def check_group_timeout(self, parent_exits):
         self.cli.write_text(
             f"""#!{sys.executable}
 import os, signal
+reader, writer = os.pipe()
 if os.fork() == 0:
     signal.alarm({WATCHDOG_SECONDS * 2})
+    os.close(writer)
+    if {parent_exits}:
+        assert os.read(reader, 1) == b''
     print('ready', flush=True)
     signal.pause()
+if {parent_exits}:
+    os._exit(0)
 os.wait()
 """
         )
@@ -313,6 +324,9 @@ os.wait()
         self.assertEqual(os.read(pipe, 1), b"")
 
     def test_failed_second_reader_cancels_the_first(self):
+        self.check_reader_failure()
+
+    def check_reader_failure(self):
         ready = self.root / "readers"
         expired = self.root / "expired"
         os.mkfifo(ready)
@@ -351,11 +365,20 @@ os.wait()
         for error in (PermissionError, ProcessLookupError):
             with (
                 self.subTest(error=error),
-                subprocess.Popen([sys.executable, "-c", "pass"]) as proc,
+                subprocess.Popen(
+                    [sys.executable, "-c", "import os; os._exit(0)"],
+                    stdout=subprocess.PIPE,
+                ) as proc,
                 patch("os.killpg", side_effect=error),
             ):
+                assert proc.stdout is not None
+                self.assertEqual(proc.stdout.read(), b"")
                 team.stop_process_group(proc)
                 self.assertEqual(proc.wait(timeout=WATCHDOG_SECONDS), 0)
+
+    def test_group_signal_refused_does_not_hide_the_reader_error(self):
+        with patch("os.killpg", side_effect=PermissionError):
+            self.check_reader_failure()
 
 
 if __name__ == "__main__":
