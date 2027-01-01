@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from collections.abc import Iterable
@@ -111,9 +112,9 @@ class DiagnosticsScope(unittest.TestCase):
     """pyrightconfig.json's include list, files or directories, covers every tracked module."""
 
     def tracked_python(self) -> list[str]:
-        listing = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT,
+        listing = subprocess.run(["git", "ls-files", "-z", "*.py"], cwd=ROOT,
                                  capture_output=True, text=True, check=True)
-        return sorted(listing.stdout.split())
+        return sorted(filter(None, listing.stdout.split("\0")))
 
     def included(self) -> list[str]:
         return sorted(json.loads(PYRIGHT.read_text())["include"])
@@ -139,6 +140,25 @@ class DiagnosticsScope(unittest.TestCase):
     def test_every_included_path_exists(self):
         missing = [path for path in self.included() if not (ROOT / path).exists()]
         self.assertEqual(missing, [], "pyrightconfig.json includes a path that does not exist")
+
+    def test_pyright_reports_an_error_in_each_tracked_module(self) -> None:
+        # A configured directory can still be invisible to the installed Pyright.
+        paths = self.tracked_python()
+        self.assertTrue(paths)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / PYRIGHT.name).write_bytes(PYRIGHT.read_bytes())
+            for path in paths:
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('probe: int = "wrong type"\n')
+            result = subprocess.run(["pyright", "--outputjson"], cwd=root,
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr or result.stdout)
+            errors = json.loads(result.stdout)["generalDiagnostics"]
+            caught = {str(Path(d["file"]).relative_to(root)) for d in errors
+                      if d.get("rule") == "reportAssignmentType" and d["severity"] == "error"}
+            self.assertEqual(set(paths), caught, "Pyright missed planted assignment errors")
 
 
 class GeneratedLockFileTest(unittest.TestCase):

@@ -65,7 +65,7 @@ def claude_failure_hint(stdout: str, stderr: str) -> str:
         (("rate_limit_error", "api error: 429"),
          "provider rate limit; wait, then re-run the review"),
         (("model_not_found", "invalid model", "does not exist or you do not have access"),
-         "model unavailable; check the pinned MODEL in .github/claude-review/review.py"),
+         "model unavailable; check the pinned MODEL in ci/claude-review/review.py"),
         (("prompt is too long", "prompt too long", "context_length_exceeded", "request too large",
           "maximum context length", "api error: 413"),
          "review prompt exceeds the input limit; split the change and re-run the review"),

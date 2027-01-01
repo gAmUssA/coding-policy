@@ -62,6 +62,11 @@ runs:
       working-directory: skills/rex-teamlead/rexlead
       run: cargo clippy --all-targets --locked -- -D warnings
 
+    - name: Exercise the guard with real Cargo
+      if: inputs.suite != 'bootstrap'
+      shell: bash
+      run: bash scripts/tests/test_run_cargo_tests.sh
+
     # The guard fails a run that executed zero tests, not only a failing one.
     - name: cargo test
       if: inputs.suite != 'bootstrap'

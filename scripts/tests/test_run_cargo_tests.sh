@@ -4,8 +4,7 @@
 #
 # A stub cargo (CARGO_BIN) prints $FAKE_CARGO_OUT and exits $FAKE_CARGO_RC,
 # logging its argv and working directory. Where `uname -s` is Darwin, the
-# real crate also runs through the real cargo, once as written and once with
-# every test marked #[ignore].
+# real cargo also runs a dependency-free project with two test targets.
 #
 # Covers:
 #   1. tests ran           -> exit 0, ok true, passed sums every binary
@@ -18,7 +17,7 @@
 #                             directory, is exit 2 with cargo not run
 #   8. cleanup failure     -> a temp file rm cannot remove keeps the verdict
 #                             and exit, adds one warning naming the file
-#   9. real crate (macOS)  -> passes as written, fails all-ignored
+#   9. real cargo (macOS)  -> counts active tests, fails all-ignored and a failing target
 #
 # Run: bash scripts/tests/test_run_cargo_tests.sh
 set -uo pipefail
@@ -47,6 +46,38 @@ guard() { # [env assignments...] -- <args...>
   shift
   OUT="$(env "${envs[@]}" bash "$SCRIPT" "$@" 2>"$TMP/err")"; RC=$?
   ERR="$(cat "$TMP/err")"
+}
+
+real_cargo() {
+  local real="$TMP/guard project"
+  mkdir -p "$real/src" "$real/tests" || die "could not create $real"
+  cp "$ROOT/skills/rex-teamlead/rexlead/rust-toolchain.toml" "$real/" || die "could not copy the pin"
+  printf '[package]\nname = "guard-probe"\nversion = "0.1.0"\nedition = "2021"\n' > "$real/Cargo.toml" || die "manifest"
+  printf 'pub fn value() -> u8 { 2 }\n' > "$real/src/lib.rs" || die "library"
+  (cd "$real" && cargo generate-lockfile --offline) || die "could not lock the test project"
+
+  # The full crate runs in place. These targets exercise Cargo's actual multi-binary summaries.
+  real_case "$real" both "" "" 2 0 2
+  real_case "$real" ignored "#[ignore]" "#[ignore]" 2 1 0
+  real_case "$real" mixed "#[ignore]" "" 2 0 1
+  real_case "$real" failing "" "" 3 1 1
+}
+
+real_case() {
+  local real="$1" name="$2" unit="$3" integration="$4" expected="$5" exit_code="$6" count="$7"
+  printf 'pub fn value() -> u8 { 2 }\n#[test] %s fn unit() { assert_eq!(value(), 2); }\n' "$unit" \
+    > "$real/src/lib.rs" || die "unit test"
+  printf '#[test] %s fn integration() { assert_eq!(guard_probe::value(), %s); }\n' "$integration" "$expected" \
+    > "$real/tests/integration.rs" || die "integration test"
+  guard CARGO_TARGET_DIR="$TMP/target" CARGO_NET_OFFLINE=true -- "$real/Cargo.toml"
+  if [[ $RC -eq $exit_code ]] && jq -e --argjson count "$count" --argjson rc "$exit_code" \
+      '.passed == $count and .ok == ($rc == 0)' <<<"$OUT" >/dev/null \
+      && [[ "$name" != ignored || "$ERR" == *"cargo ran zero tests"* ]] \
+      && [[ "$name" != failing || "$ERR" == *"test result: FAILED."* ]]; then
+    pass
+  else
+    fail "real cargo $name: expected exit $exit_code and $count passed, got $RC $OUT $ERR"
+  fi
 }
 
 main() {
@@ -130,32 +161,9 @@ STUB
   fi
 
   if [[ "$(uname -s)" == Darwin ]]; then
-    command -v cargo >/dev/null || { fail "cargo is required on macOS — install Rust 1.100+"; }
-    local real="$TMP/real"
-    mkdir -p "$real" || die "could not create $real"
-    cp -R "$ROOT/skills/rex-teamlead/rexlead/Cargo.toml" "$ROOT/skills/rex-teamlead/rexlead/Cargo.lock" \
-      "$ROOT/skills/rex-teamlead/rexlead/rust-toolchain.toml" \
-      "$ROOT/skills/rex-teamlead/rexlead/src" "$ROOT/skills/rex-teamlead/rexlead/tests" "$real/" || die "could not copy the crate"
-    # These suites read the skill and the hooks beside the crate, which the copy lacks; they run in place.
-    rm "$real/tests/registered.rs" "$real/tests/status_reader.rs" \
-      || die "could not drop the in-place suites from the copy"
-    guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"
-    local as_written=$RC passed_written
-    if (( as_written != 0 )); then
-      # Name the failing tests: cargo's own output is otherwise dropped with ERR.
-      grep -E '^test .* FAILED$|panicked at' <<<"$ERR" >&2 || echo "  (no failing test named in cargo's output)" >&2
-    fi
-    passed_written="$(jq -r .passed <<<"$OUT")"
-    local f files
-    files="$(find "$real/src" "$real/tests" -name '*.rs')" || die "could not list the copied sources"
-    while IFS= read -r f; do
-      sed -i.orig 's/#\[test\]/#[test] #[ignore]/' "$f" || die "could not mark $f ignored"
-    done <<< "$files"
-    guard CARGO_TARGET_DIR="$TMP/target" -- "$real/Cargo.toml"
-    if [[ $as_written -eq 0 && "$passed_written" -gt 0 && $RC -eq 1 ]] && jq -e '.passed == 0' <<<"$OUT" >/dev/null; then
-      pass; else fail "real crate: expected a pass as written and a refusal all-ignored, got $as_written/$passed_written then rc=$RC out=$OUT"; fi
+    real_cargo
   else
-    echo "note: skipped the real-cargo case; it runs on macOS only" >&2
+    echo "note: skipped the real-cargo cases on this platform" >&2
   fi
 
   echo "test-summary: passed=${PASS} failed=${FAIL} token=${SUMMARY_TOKEN}"

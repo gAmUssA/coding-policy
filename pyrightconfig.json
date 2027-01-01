@@ -4,7 +4,7 @@
     "skills",
     "hooks",
     "evals",
-    ".github/claude-review"
+    "ci/claude-review"
   ],
   "exclude": [
     "**/node_modules",

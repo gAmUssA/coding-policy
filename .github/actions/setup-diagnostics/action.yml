@@ -4,10 +4,17 @@ description: >-
   language-diagnostics gate (rules/language-diagnostics.md). Versions are
   pinned for reproducible findings (rules/dependency-management.md).
 
+inputs:
+  pyright-only:
+    description: Install just the pinned Pyright for the discovery test.
+    required: false
+    default: "false"
+
 runs:
   using: composite
   steps:
     - name: Install shellcheck (pinned)
+      if: inputs.pyright-only != 'true'
       shell: bash
       run: |
         set -euo pipefail
