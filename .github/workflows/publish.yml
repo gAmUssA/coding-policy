@@ -1,36 +1,7 @@
 name: Publish Plugin
 
-# Assigns the version on every push to main (docs/adr/0003-version-on-merge.md)
-# and publishes nowhere unless ACR_PUBLISH is on: Tessl is retired
-# (docs/adr/0064-stop-publishing-to-tessl.md) and the ACR path is wired but off
-# (docs/adr/0065-acr-publish-path-behind-a-switch.md). PRs never edit the manifest
-# version or add a CHANGELOG heading; each one carries changelog.d/ fragments
-# instead, gated pre-merge by tests.yml's changelog-fragment job.
-#
-# Steps, in order:
-#   1. The `rust` job checks out the CURRENT tip of main, not the triggering SHA:
-#      a run queued behind another release must see the release commit that run
-#      pushed, or it would re-assemble fragments already consumed. It runs the
-#      Rust checks on that tip on a macOS Apple Silicon runner and passes the
-#      tip's SHA on; the `publish` job checks out exactly that SHA
-#      (docs/adr/0057). scripts/check-gated-tip.sh fails the job when a release
-#      commit already sits after that SHA (an earlier attempt pushed it): re-run
-#      ALL jobs of the push run, never only the failed ones. Only a push run
-#      pushes; a dispatch is a dry run. A merge that lands meanwhile is fine:
-#      push-release.sh lands the release commit on the new tip from a throwaway
-#      worktree.
-#   2. Diagnostics and unit suites, as defense-in-depth over tests.yml.
-#   3. scripts/assemble-release.sh: with pending fragments it bumps the
-#      manifests from the highest of their versions, heads a CHANGELOG entry
-#      and deletes the fragments; with none it changes nothing.
-#   4. scripts/push-release.sh (only after an assembly): commits
-#      `chore(release): <version>` as github-actions[bot] and pushes to main.
-#      A push made with the workflow's GITHUB_TOKEN does not trigger new
-#      workflow runs, so the release commit cannot loop back into this workflow.
-#   5. ACR publication, only while the repository variable ACR_PUBLISH is `true`
-#      (docs/adr/0065): scripts/install-acr.sh installs the pinned acr, then
-#      scripts/publish-acr.sh tags the release commit and runs `acr publish`. A
-#      release commit that landed on a newer tip is not published; re-run ALL jobs.
+# A queued release may start after an earlier one has consumed fragments.
+# Pin the current main once, then validate and assemble that immutable source (ADR 0080).
 
 on:
   push:
@@ -46,18 +17,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  rust:
-    # macos-15 is an arm64 image, the one platform rexlead builds on (docs/adr/0047-rexlead-in-rust.md).
-    # Move this label to the next arm64 macOS image when GitHub retires it.
-    runs-on: macos-15
+  pin:
+    runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.pin.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # main on a push; a dispatch is a dry run that pins its own branch, so a change to this
-          # workflow can run end to end before it merges, with no push and no publication.
-          ref: ${{ github.event_name == 'push' && 'main' || github.ref }}
+          ref: ${{ github.event_name == 'push' && 'refs/heads/main' || github.sha }}
+          persist-credentials: false
       - name: Pin the source the checks run on
         id: pin
         run: |
@@ -67,28 +35,39 @@ jobs:
             exit 1
           fi
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/rust-checks
 
-  publish:
-    needs: rust
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
+  rust:
+    needs: pin
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.rust.outputs.sha }}
-          fetch-depth: 0
+          ref: ${{ needs.pin.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/rust-checks
+        with:
+          suite: crate
 
-      - name: No release commit since the checked source
-        env:
-          GATED_SHA: ${{ needs.rust.outputs.sha }}
-          BRANCH: ${{ github.event_name == 'push' && 'main' || github.ref_name }}
-        run: bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$BRANCH"
+  bootstrap:
+    needs: pin
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pin.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/rust-checks
+        with:
+          suite: bootstrap
 
-      # Defense-in-depth: tests.yml already gates PRs, but this workflow runs
-      # independently on push to main — block the release on either failing
-      # here too. Static checks first.
+  linux:
+    needs: pin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pin.outputs.sha }}
+          persist-credentials: false
       - uses: ./.github/actions/setup-diagnostics
       - name: Run language diagnostics
         run: bash scripts/run-diagnostics.sh
@@ -104,7 +83,26 @@ jobs:
           version: "0.13.1"
 
       - name: Run unit tests
-        run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh
+        run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh --parallel
+
+  publish:
+    needs: [pin, rust, bootstrap, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.pin.outputs.sha }}
+          fetch-depth: 0
+
+      - name: No release commit since the checked source
+        env:
+          GATED_SHA: ${{ needs.pin.outputs.sha }}
+          BRANCH: ${{ github.event_name == 'push' && 'main' || github.ref_name }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GATED_SHA"
+          bash scripts/check-gated-tip.sh "$GATED_SHA" origin "$BRANCH"
 
       - name: Assemble pending changelog fragments
         id: assemble

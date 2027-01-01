@@ -23,9 +23,8 @@ name: Tests
 #   4. changelog-fragment — PR only: a change to shipped content carries a
 #      changelog.d/ fragment, and the PR edits no manifest version and adds no
 #      CHANGELOG version heading; publish.yml assigns the version on merge.
-# publish.yml reruns diagnostics + the suites before release as
-# defense-in-depth, and its own `rust` job runs the same Rust checks on the
-# exact source it releases (docs/adr/0057).
+# The publishing queue can advance past a push. Independently verify the
+# pinned source before release (docs/adr/0080).
 on:
   pull_request:
   push:
@@ -68,10 +67,9 @@ jobs:
           # renovate: datasource=github-releases depName=astral-sh/uv
           version: "0.13.1"
       - name: Run unit test suites
-        run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh
+        run: uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tests.sh --parallel
 
-  # Decides whether the macOS jobs run: a pull request that changes no Rust
-  # of the skip list skips them (scripts/rust-relevant-changes.sh); every other event runs them.
+  # Only PRs limited to the skip list in scripts/rust-relevant-changes.sh skip macOS.
   changes:
     runs-on: ubuntu-latest
     outputs:

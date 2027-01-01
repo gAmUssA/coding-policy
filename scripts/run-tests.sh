@@ -46,7 +46,9 @@
 #     On a setup error an "error" string field is added and suites=0.
 #   stderr: human-readable per-suite progress and each suite's own output.
 #
-# Usage: scripts/run-tests.sh [base-dir]
+# Usage: scripts/run-tests.sh [--parallel] [base-dir]
+#   --parallel  Run skills/ and all remaining suites concurrently. Requires jq
+#               and two populated groups. The default runs serially.
 #   base-dir   Directory to search for suites. Defaults to the repo root
 #              (the script's parent's parent). The optional arg exists so
 #              the runner's own test can point it at a fixture tree.
@@ -212,6 +214,8 @@ temp_failed() {
 }
 
 main() {
+  local parallel=0
+  if [[ "${1:-}" == --parallel ]]; then parallel=1; shift; fi
   local base="${1:-}" here
   if ! here="$(dirname "${BASH_SOURCE[0]}")" || ! here="$(cd "$here" 2>/dev/null && pwd)"; then
     local msg="cannot resolve the runner's own directory from ${BASH_SOURCE[0]} — check that \`dirname\` runs and the directory is searchable, then rerun"
@@ -311,6 +315,72 @@ main() {
   echo "Running ${#suites[@]} test suite(s):" >&2
   echo "" >&2
 
+  if (( parallel )); then
+    run_parallel "$base" "${suites[@]}"
+  else
+    run_group serial "${suites[@]}"
+  fi
+}
+
+parallel_error() {
+  echo "run-tests: $1" >&2
+  printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "$1")"
+  return 2
+}
+
+# Each suite belongs to one group. Discovery has already sorted each file class.
+run_parallel() {
+  local base="${1%/}" s prev="" a b pid_a pid_b ra=0 rb=0 combined
+  shift
+  local skills=() other=()
+  for s in "$@"; do
+    if [[ "$s" == "$prev" ]]; then
+      parallel_error "duplicate suite $s"
+      return 2
+    fi
+    prev="$s"
+    if [[ "$s" == "$base"/skills/* ]]; then skills+=("$s"); else other+=("$s"); fi
+  done
+  if (( ${#skills[@]} == 0 || ${#other[@]} == 0 )); then
+    parallel_error "empty group in parallel mode — use serial mode for a partial tree"
+    return 2
+  fi
+  if ! command -v jq >/dev/null; then
+    parallel_error "parallel mode requires jq"
+    return 2
+  fi
+  if ! a="$(mktemp)"; then temp_failed; return 2; fi
+  if ! b="$(mktemp)"; then discard "$a"; temp_failed; return 2; fi
+  run_group skills "${skills[@]}" >"$a" & pid_a=$!
+  run_group other "${other[@]}" >"$b" & pid_b=$!
+  wait "$pid_a" || ra=$?
+  wait "$pid_b" || rb=$?
+
+  # An interrupted or incomplete group cannot count as a pass, even with exit zero.
+  if ! combined="$(jq -cen --slurpfile a "$a" --slurpfile b "$b" \
+      --argjson na "${#skills[@]}" --argjson nb "${#other[@]}" --argjson ra "$ra" --argjson rb "$rb" '
+    def complete($n; $rc):
+      length == 1 and (.[0] |
+        .suites == $n and .passed + .failed == $n and
+        (.failures | length) == .failed and
+        (if .failed == 0 then $rc == 0 else $rc == 1 end));
+    select(($a | complete($na; $ra)) and ($b | complete($nb; $rb))) |
+    {suites: ($na+$nb), passed: ($a[0].passed+$b[0].passed),
+     failed: ($a[0].failed+$b[0].failed), failures: ($a[0].failures+$b[0].failures | sort)}
+  ')"; then
+    discard "$a"; discard "$b"
+    parallel_error "incomplete parallel results (skills exit $ra, other exit $rb) — check the group diagnostics"
+    return 2
+  fi
+  discard "$a"; discard "$b"
+  printf '%s\n' "$combined"
+  (( ra == 0 && rb == 0 ))
+}
+
+run_group() {
+  local group="$1" s
+  shift
+  local suites=("$@")
   # A dispatcher fault (interpreter absent, unknown suite type) is NOT a test
   # verdict. Folding it into `failed` would report "1 suite failed" for a
   # runner that never executed the suite at all — a red CI pointing at
@@ -338,7 +408,7 @@ main() {
     # A nonce, not a secret: it only has to differ from any token a nested
     # run hands out.
     n=$((n + 1))
-    token="$$-${n}-${RANDOM}${RANDOM}"
+    token="$$-${group}-${n}-${RANDOM}${RANDOM}"
     TEST_SUMMARY_TOKEN="$token" run_suite "$s" > "$suite_out" 2>&1 || suite_rc=$?
     cat "$suite_out" >&2
     if [[ -n "$DISPATCH_FAULT_SUITE" ]]; then
