@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Confirm no release commit landed on the branch since the commit the Rust checks ran on.
 #
-# .github/workflows/publish.yml pins the tip of main in its `rust` job and checks that commit out in
+# .github/workflows/publish.yml pins the tip of main in its `pin` job and checks that commit out in
 # its `publish` job. A merge that lands meanwhile is fine: push-release.sh lands the release commit
 # on the new tip without moving the checkout. A release commit pushed since the pin is not: a re-run
 # of failed jobs reuses the pin, would assemble the fragments a release commit already consumed,
@@ -22,7 +22,7 @@ main() {
   fi
   local gated="$1" remote="${2:-origin}" branch="${3:-main}" tip
   [[ "$gated" =~ ^[0-9a-f]{40}$ ]] \
-    || { echo "error: '${gated}' is not a full commit SHA — pass the SHA the rust job recorded" >&2; return 2; }
+    || { echo "error: '${gated}' is not a full commit SHA — pass the SHA the pin job recorded" >&2; return 2; }
   command -v git >/dev/null 2>&1 || { echo "error: git is not installed or not on PATH — install git or add it to PATH, then re-run" >&2; return 2; }
   command -v jq >/dev/null 2>&1 \
     || { echo "error: jq is not installed; install with 'brew install jq' (macOS) or 'apt install jq' (Debian/Ubuntu) and re-run" >&2; return 2; }

@@ -534,6 +534,75 @@ for fake in nodirname baddirname; do
 done
 rm -rf "$base" "$tools" "$errf"
 
+parallel_run() {
+  OUT="$("$RUNNER" --parallel "$base" 2>"$base/runner.log")"; CODE=$?
+}
+
+make_base
+add_suite "$base" alpha 0
+parallel_run
+if [[ "$CODE" == 2 ]] && jq -e '.suites == 0 and (.error | contains("empty group"))' <<<"$OUT" >/dev/null; then
+  pass "parallel rejects an empty group"
+else fail "empty group: code=$CODE out=$OUT"; fi
+
+add_py_suite "$base" beta 0
+mkdir -p "$base/new area/tests" || die "could not create a second test group"
+mv "$base/skills/beta/tests/test_beta.py" "$base/new area/tests/test_beta.py" || die "move python suite"
+invoke "$base"
+serial=$OUT
+parallel_run
+if [[ "$CODE" == 0 && "$serial" == "$OUT" ]] && jq -e '.suites == 2 and .passed == 2' <<<"$OUT" >/dev/null; then
+  pass "both groups agree with serial discovery, including new roots and spaces"
+else fail "parallel differs from serial: code=$CODE out=$OUT serial=$serial"; fi
+
+UV_BIN="$base/absent" parallel_run
+if [[ "$CODE" == 2 ]] && grep -q 'absent.*not found' "$base/runner.log" \
+    && jq -e '.suites == 0 and (.error | contains("other exit 2"))' <<<"$OUT" >/dev/null; then
+  pass "a missing interpreter in either group is a setup error"
+else fail "lost dispatch error: code=$CODE out=$OUT"; fi
+
+add_sh_body "$base" silent 'exit 0'
+add_suite "$base" broken 2
+mv "$base/skills/broken/tests/test_broken.sh" "$base/new area/tests/" || die "move broken suite"
+parallel_run
+if [[ "$CODE" == 1 ]] && jq -e '.suites == 4 and .passed == 2 and .failed == 2 and
+  (.failures | map(split("/")[-1]) | sort == ["test_broken.sh","test_silent.sh"])' <<<"$OUT" >/dev/null; then
+  pass "missing proof and a failing suite in separate groups both survive the join"
+else fail "lost parallel failures: code=$CODE out=$OUT"; fi
+
+mkdir "$base/bin" || die "fake discovery"
+cat > "$base/bin/find" <<'FIND' || die "fake find"
+#!/bin/sh
+printf '%s\0%s\0' "$1/skills/alpha/tests/test_alpha.sh" "$1/skills/alpha/tests/test_alpha.sh"
+FIND
+chmod +x "$base/bin/find" || die "fake find mode"
+PATH="$base/bin:$PATH" parallel_run
+if [[ "$CODE" == 2 ]] && jq -e '.suites == 0 and (.error | contains("duplicate"))' <<<"$OUT" >/dev/null; then
+  pass "duplicate discovered paths fail before dispatch"
+else fail "duplicate: code=$CODE out=$OUT"; fi
+rm -rf "$base"
+
+make_base
+mkdir -p "$base/skills/probe/tests" "$base/scripts/probe/tests" || die "two groups"
+for group in skills scripts; do
+  cat > "$base/$group/probe/tests/test_$group.sh" <<'PROBE' || die "probe"
+mkdir "$MEETING/${0##*/}" || exit 1
+for _ in {1..100}; do
+  if [[ -d "$MEETING/test_scripts.sh" && -d "$MEETING/test_skills.sh" ]]; then
+    echo "test-summary: passed=1 failed=0 token=$TEST_SUMMARY_TOKEN"
+    exit 0
+  fi
+  sleep 0.05
+done
+exit 1
+PROBE
+done
+MEETING="$base" parallel_run
+if [[ "$CODE" == 0 ]] && jq -e '.passed == 2' <<<"$OUT" >/dev/null; then
+  pass "each group observes the other running, once per suite"
+else fail "group handshake: code=$CODE out=$OUT"; fi
+rm -rf "$base"
+
 echo ""
 echo "run-tests.sh: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"
 echo "test-summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} token=${SUMMARY_TOKEN}"

@@ -56,7 +56,7 @@ real_cargo() {
   printf 'pub fn value() -> u8 { 2 }\n' > "$real/src/lib.rs" || die "library"
   (cd "$real" && cargo generate-lockfile --offline) || die "could not lock the test project"
 
-  # The full crate runs in place. These targets exercise Cargo's actual multi-binary summaries.
+  # This offline fixture covers two Cargo targets. The separate Cargo suite tests Rex in place.
   real_case "$real" both "" "" 2 0 2
   real_case "$real" ignored "#[ignore]" "#[ignore]" 2 1 0
   real_case "$real" mixed "#[ignore]" "" 2 0 1

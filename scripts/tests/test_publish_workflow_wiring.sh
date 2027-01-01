@@ -32,6 +32,33 @@ main() {
   PARSED=$(ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))' "$WF") \
     || { echo "fatal: cannot parse $WF" >&2; exit 2; }
 
+  # Every release job must check the same commit, even if a queued run starts on a later main.
+  # shellcheck disable=SC2016 # Compare literal Actions expressions.
+  if jq -e --arg pin '${{ needs.pin.outputs.sha }}' '
+    def required: .if == null and (.["continue-on-error"] // false) == false;
+    .jobs as $jobs |
+    .concurrency["cancel-in-progress"] == false and .permissions.contents == "read" and
+    $jobs.pin.outputs.sha == "${{ steps.pin.outputs.sha }}" and
+    ($jobs.pin.steps[0].with.ref | contains("refs/heads/main") and contains("github.sha")) and
+    (["rust", "bootstrap", "linux"] | all(.[]; $jobs[.] | .needs == "pin")) and
+    ([$jobs.pin, $jobs.rust, $jobs.bootstrap, $jobs.linux] | all(.[];
+       required and all(.steps[]; required))) and
+    ($jobs.publish.needs | sort == ["bootstrap", "linux", "pin", "rust"]) and
+    $jobs.publish.permissions.contents == "write" and
+    ([$jobs | to_entries[] | select(.key != "publish") | .value.permissions.contents] |
+      all(.[]; . == null or . == "read")) and
+    ([$jobs.rust, $jobs.bootstrap, $jobs.linux, $jobs.publish] | all(.[];
+       .steps[0].with.ref == $pin and required)) and
+    ([$jobs.rust, $jobs.bootstrap] | all(.[];
+       .steps[1].uses == "./.github/actions/rust-checks" and .steps[1].with.cache != "true")) and
+    $jobs.rust.steps[1].with.suite == "crate" and
+    $jobs.bootstrap.steps[1].with.suite == "bootstrap" and
+    ([$jobs.linux.steps[].run // ""] | map(select(contains("scripts/run-"))) |
+      length == 2 and (.[0] | contains("scripts/run-diagnostics.sh")) and
+      (.[1] | contains("scripts/run-tests.sh --parallel"))) and
+    ($jobs.publish.steps[1] | required and .env.GATED_SHA == $pin and (.run | contains("scripts/check-gated-tip.sh")))
+  ' <<<"$PARSED" >/dev/null; then pass; else fail "parallel release checks must pin and gate publication"; fi
+
   for name in "Decide whether the version is unreleased" "Publish" "Rehearse the ACR publish"; do
     cond=$(step "$name" '.if // ""')
     if [[ "$cond" == *"vars.ACR_PUBLISH == 'true'"* ]]; then pass; else fail "'$name' is not gated on ACR_PUBLISH: '$cond'"; fi

@@ -108,6 +108,8 @@ uv run --no-project --no-python-downloads --python '>=3.11' bash scripts/run-tes
 bash scripts/check-plugin-structure.sh  # manifests, declared rules and skills, skill front matter
 ```
 
+For the Linux CI layout, append `--parallel` to the test command. The runner discovers suites once and runs `skills/` alongside the rest. Omitting the flag runs the same inventory serially. Both groups must report complete results. [ADR 0080](docs/adr/0080-parallel-release-checks.md) covers the release checks and the shared commit.
+
 
 Every PR that changes shipped content adds a changelog fragment, `changelog.d/<name>.md`, carrying its semver `bump` and its CHANGELOG entry (format: [changelog.d/README.md](changelog.d/README.md)). A PR never edits a manifest `version` or adds a `## <version>` heading; `scripts/check-changelog-fragment.sh` enforces both in CI:
 
