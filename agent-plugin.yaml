@@ -165,5 +165,7 @@ artifacts:
       path: skills/live-code
     - id: ci-audit
       path: skills/ci-audit
+    - id: code-review
+      path: skills/code-review
     - id: rex-teamlead
       path: skills/rex-teamlead

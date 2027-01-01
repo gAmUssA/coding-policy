@@ -4,6 +4,8 @@ This repo IS `gamussa/coding-policy`. The rule files below are the source-of-tru
 
 For a requested CI performance review, use `Skill(skill: "ci-audit")`. Keep it out of routine releases.
 
+When asked for Coding Policy's code review, use `Skill(skill: "code-review")`. Preserve independent policy and quality review gates.
+
 @../rules/commit-conventions.md
 @../rules/sync-before-work.md
 @../rules/testing-standards.md
